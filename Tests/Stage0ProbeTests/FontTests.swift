@@ -75,7 +75,7 @@ struct FontTests {
   }
 
   /// U+9AA8 is written with its inner corner on the left in Japan and on the right in Taiwan.
-  @Test(.enabled(if: Machine.isLinux, "a Mac has no Noto collection"))
+  @Test(.enabled(if: Machine.isLinux, "Noto's collection is where debian/packages.txt installs it"))
   func theFaceIndexChoosesTheFaceOfACollection() throws {
     let path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
     let fonts = try FontRegistry(missingGlyphs: .refused)
@@ -89,10 +89,10 @@ struct FontTests {
     #expect(try image(frame("骨", ["Noto Sans CJK TC"]), fonts) == taiwanese)
   }
 
-  /// Either system has a color emoji font, of one weight.
+  /// The machine has a color emoji font, of one weight.
   @Test func aWeightThatTheMachineLacksIsRefused() throws {
     let fonts = try FontRegistry(missingGlyphs: .refused)
-    let family = Machine.isLinux ? "Noto Color Emoji" : "Apple Color Emoji"
+    let family = "Noto Color Emoji"
     try fonts.registerSystemFamily(family, weights: [.regular])
     // Each by itself, as Fontconfig answers a bold one with a face to be thickened and a medium one with the regular.
     #expect(throws: FontError.self) { try fonts.registerSystemFamily(family, weights: [.medium]) }

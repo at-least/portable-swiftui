@@ -1,11 +1,8 @@
 import Foundation
+import Impeller
 import OneUI
 import OneUIImpeller
 import OneUISDL
-
-#if os(Linux)
-  import Impeller
-#endif
 
 /// A measurement of the event loop, the window or the memory, each in a process of its own. It prints `name=value`
 /// lines, and the tests hold the budgets.
@@ -348,70 +345,61 @@ private func driveInputMethod() throws {
 /// A surface that leaves the size to the program, as every one of Wayland's does.
 @MainActor
 private func drawWithUndefinedExtent() throws {
-  #if os(Linux)
-    let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
-    print("device=\(try context.vulkanDeviceName())")
-    print(
-      "extensions-of-impeller=\(Context.instanceExtensionsOfImpeller.sorted().joined(separator: " "))"
-    )
-    let sizes = [Impeller.PixelSize(width: 640, height: 480), PixelSize(width: 801, height: 333)]
-    let swapchain = try VulkanSwapchain.headless(context: context, size: sizes[0])
-    for size in sizes {
-      swapchain.size = size
-      let builder = try DisplayListBuilder()
-      builder.draw(try Paint(Impeller.Color(red: 1, green: 0, blue: 0)))
-      let surface = try swapchain.nextSurface()
-      try surface.draw(try builder.build())
-      try surface.present()
-      let images = swapchain.imageSize.map { "\($0.width)x\($0.height)" } ?? "none"
-      print("wanted-\(size.width)x\(size.height)=\(images)")
-    }
-  #else
-    throw ProbeError(
-      description: "undefined-extent is about Vulkan's surfaces, which Linux alone uses here")
-  #endif
+  let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
+  print("device=\(try context.vulkanDeviceName())")
+  print(
+    "extensions-of-impeller=\(Context.instanceExtensionsOfImpeller.sorted().joined(separator: " "))"
+  )
+  let sizes = [Impeller.PixelSize(width: 640, height: 480), PixelSize(width: 801, height: 333)]
+  let swapchain = try VulkanSwapchain.headless(context: context, size: sizes[0])
+  for size in sizes {
+    swapchain.size = size
+    let builder = try DisplayListBuilder()
+    builder.draw(try Paint(Impeller.Color(red: 1, green: 0, blue: 0)))
+    let surface = try swapchain.nextSurface()
+    try surface.draw(try builder.build())
+    try surface.present()
+    let images = swapchain.imageSize.map { "\($0.width)x\($0.height)" } ?? "none"
+    print("wanted-\(size.width)x\(size.height)=\(images)")
+  }
 }
 
 /// The memory of the process as fonts are registered and characters drawn, then the same ones over and over, through a
 /// swapchain as a window's frames are.
 @MainActor
 private func measureFontMemory() throws {
-  #if os(Linux)
-    let registry = try FontRegistry(missingGlyphs: .refused)
-    print("start-bytes=\(try residentBytes())")
-    let family = "Noto Sans CJK TC"
-    try registry.registerSystemFamily(family, weights: [.regular, .bold])
-    print("registered-bytes=\(try residentBytes())")
-    // Only now, as the graphics driver's own threads go on taking memory for a while after its first frame.
-    let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
-    let swapchain = try VulkanSwapchain.headless(
-      context: context, size: PixelSize(width: 800, height: 800))
-    let encoder = SceneEncoder(fonts: registry)
-    let style = TextStyle(
-      families: [family], size: 20, color: OneUI.Color(red: 0, green: 0, blue: 0))
-    func draw(_ text: String) throws {
-      let list = try encoder.displayList(
-        for: [.text(text, style, at: OneUI.Point(x: 0, y: 0), width: 800)], scale: 1)
-      let surface = try swapchain.nextSurface()
-      try surface.draw(list)
-      try surface.present()
+  let registry = try FontRegistry(missingGlyphs: .refused)
+  print("start-bytes=\(try residentBytes())")
+  let family = "Noto Sans CJK TC"
+  try registry.registerSystemFamily(family, weights: [.regular, .bold])
+  print("registered-bytes=\(try residentBytes())")
+  // Only now, as the graphics driver's own threads go on taking memory for a while after its first frame.
+  let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
+  let swapchain = try VulkanSwapchain.headless(
+    context: context, size: PixelSize(width: 800, height: 800))
+  let encoder = SceneEncoder(fonts: registry)
+  let style = TextStyle(
+    families: [family], size: 20, color: OneUI.Color(red: 0, green: 0, blue: 0))
+  func draw(_ text: String) throws {
+    let list = try encoder.displayList(
+      for: [.text(text, style, at: OneUI.Point(x: 0, y: 0), width: 800)], scale: 1)
+    let surface = try swapchain.nextSurface()
+    try surface.draw(list)
+    try surface.present()
+  }
+  for _ in 0..<20 { try draw("一") }
+  print("one-character-bytes=\(try residentBytes())")
+  let characters = (0..<1_200).compactMap { Unicode.Scalar(0x4E00 + $0).map(Character.init) }
+  func drawAll() throws {
+    for start in stride(from: 0, to: characters.count, by: 300) {
+      try draw(String(characters[start..<min(start + 300, characters.count)]))
     }
-    for _ in 0..<20 { try draw("一") }
-    print("one-character-bytes=\(try residentBytes())")
-    let characters = (0..<1_200).compactMap { Unicode.Scalar(0x4E00 + $0).map(Character.init) }
-    func drawAll() throws {
-      for start in stride(from: 0, to: characters.count, by: 300) {
-        try draw(String(characters[start..<min(start + 300, characters.count)]))
-      }
-    }
-    try drawAll()
-    print("first-pass-bytes=\(try residentBytes())")
-    for _ in 0..<250 { try drawAll() }
-    print("thousand-more-frames-bytes=\(try residentBytes())")
-    print("characters=\(Set(characters).count)")
-  #else
-    throw ProbeError(description: "font-memory draws through Vulkan's headless surface")
-  #endif
+  }
+  try drawAll()
+  print("first-pass-bytes=\(try residentBytes())")
+  for _ in 0..<250 { try drawAll() }
+  print("thousand-more-frames-bytes=\(try residentBytes())")
+  print("characters=\(Set(characters).count)")
 }
 
 /// What the process keeps of each image drawn with no window.

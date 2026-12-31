@@ -16,7 +16,7 @@ struct PixelTests {
   }
 
   /// The pixels of these tests are lavapipe's on Linux: another driver may round otherwise.
-  @Test(.enabled(if: Machine.isLinux, "only Linux draws through Vulkan"))
+  @Test(.enabled(if: Machine.isLinux, "lavapipe is Linux's software Vulkan driver"))
   func theDriverIsLavapipe() throws {
     let name = try OffscreenRenderer(fonts: try TestFonts.registry()).deviceName()
     #expect(
@@ -78,7 +78,7 @@ struct PixelTests {
   }
 
   /// Read back by another program's decoder.
-  @Test(.enabled(if: Machine.isLinux, "python3 is asked, which a Mac does not have by itself"))
+  @Test(.enabled(if: Machine.isLinux, "python3 is asked, which only the Linux machines install"))
   func thePNGHoldsThePixels() async throws {
     let image = PixelImage(width: 2, height: 1, bytes: [255, 0, 0, 255, 0, 64, 0, 128])
     let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")

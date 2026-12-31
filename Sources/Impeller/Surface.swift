@@ -21,17 +21,6 @@ public final class WindowSurface: Surface {
     try succeeded(presented, in: "ImpellerSurfacePresent")
   }
 
-  #if os(macOS)
-    /// Wraps the `CAMetalDrawable` at this address. Its layer's device has to be the context's.
-    @unsafe
-    public init(context: Context, metalDrawable: UnsafeMutableRawPointer) throws(ImpellerError) {
-      let pointer = unsafe ImpellerSurfaceCreateWrappedMetalDrawableNew(
-        context.pointer, metalDrawable)
-      let created = unsafe try created(pointer, by: "ImpellerSurfaceCreateWrappedMetalDrawableNew")
-      unsafe super.init(MainThreadHandle(created) { unsafe ImpellerSurfaceRelease($0) })
-    }
-  #endif
-
   override init(_ handle: MainThreadHandle) { super.init(handle) }
 }
 

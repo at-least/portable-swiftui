@@ -1,5 +1,5 @@
 {
-  "systems": ["linux", "macOS"],
+  "systems": ["linux"],
   "parts": [
     {
       "part": "repo",
@@ -7,9 +7,10 @@
       "checks": [
         {
           "check": "no-merge-markers",
+          "reads": ["README.md", "AGENTS.md", "PLAN.md", "debian/packages.txt"],
           "refuse-lines": {
             "pattern": "^(<<<<<<<|=======|>>>>>>>)",
-            "among": ["README.md", "AGENTS.md", "PLAN.md", "debian/packages.txt", "macos/packages.txt"]
+            "among": ["README.md", "AGENTS.md", "PLAN.md", "debian/packages.txt"]
           },
           "fix": "resolve the git conflict marker above"
         }
@@ -17,15 +18,14 @@
       "steps": [
         {
           "step": "package-lists",
-          "why": "confirm debian/packages.txt and macos/packages.txt stay valid under the section format",
+          "why": "confirm debian/packages.txt stays valid under the section format",
           "run": [
             "awk",
             "/^# (build|run|server)[[:space:]]*$/ { s=$2; next } { sub(/#.*/, \"\") } NF && s == \"\" { exit 1 }",
-            "debian/packages.txt",
-            "macos/packages.txt"
+            "debian/packages.txt"
           ],
-          "reads": ["debian/packages.txt", "macos/packages.txt"],
-          "fix": "put every package under a # build, # run or # server heading in debian/packages.txt and macos/packages.txt"
+          "reads": ["debian/packages.txt"],
+          "fix": "put every package under a # build, # run or # server heading in debian/packages.txt"
         }
       ]
     },
@@ -47,6 +47,16 @@
           "why": "a test inside #if is missing on the other system and nobody is told, where a disabled one is named with its reason",
           "refuse-lines": { "pattern": "^\\s*#(if|else|elseif|endif)\\b", "among": ["Tests"], "endings": [".swift"] },
           "fix": "write @Test(.enabled(if: Machine.isLinux, \"<why the other system cannot run it>\")) and put the system's own calls behind a function of TestSupport"
+        },
+        {
+          "check": "no-apple-branch",
+          "why": "AGENTS.md, Platforms: macOS is not a target, so a branch for it is compiled by nobody",
+          "refuse-lines": {
+            "pattern": "\\bos\\(macOS\\)|\\bcanImport\\((Metal|CoreText|AppKit|UIKit|QuartzCore)\\)|^\\s*import (Metal|CoreText|AppKit|UIKit|QuartzCore)\\b",
+            "among": ["Sources"],
+            "endings": [".swift"]
+          },
+          "fix": "delete the branch and what it alone used: macOS is not a target (AGENTS.md, Platforms)"
         },
         {
           "check": "core-is-memory-safe",

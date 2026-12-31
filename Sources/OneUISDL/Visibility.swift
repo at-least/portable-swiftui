@@ -4,7 +4,7 @@ struct Visibility: Equatable {
   enum Obstacle: Hashable {
     case hidden
     case minimized
-    /// Covered or on another workspace, where the window system says so (Wayland's "suspended", macOS). X11 does not.
+    /// Covered or on another workspace, where the window system says so (Wayland's "suspended"). X11 does not.
     case occluded
   }
 

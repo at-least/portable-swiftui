@@ -15,14 +15,9 @@ public final class OffscreenRenderer {
     encoder = SceneEncoder(fonts: fonts)
   }
 
-  /// The Vulkan driver's name for what it draws with; lavapipe's begins with "llvmpipe". On macOS "Metal", as Impeller
-  /// has no call that names its device there.
+  /// The Vulkan driver's name for what it draws with; lavapipe's begins with "llvmpipe".
   public func deviceName() throws -> String {
-    #if os(Linux)
-      try context.vulkanDeviceName()
-    #else
-      "Metal"
-    #endif
+    try context.vulkanDeviceName()
   }
 
   /// The frame on a transparent page. `size` is in points, `scale` the number of pixels in one.

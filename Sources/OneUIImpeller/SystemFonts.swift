@@ -1,10 +1,8 @@
 import OneUI
 
+// Fontconfig alone: Windows finds its fonts through DirectWrite, which its bring-up adds here.
 #if os(Linux)
   import CFontconfig
-#else
-  import CoreText
-  import Foundation
 #endif
 
 /// Finds a font family's file among those installed on the machine.
@@ -64,46 +62,6 @@ enum SystemFonts {
         unsafe FcPatternGetInteger(match, FC_INDEX, 0, &index) == FcResultMatch
       else { throw notFound(names.first) }
       return Face(path: unsafe String(cString: path), index: Int(index))
-    }
-  #else
-    static func face(family: String, weight: FontWeight) throws(FontError) -> Face {
-      func notFound(_ found: String?) -> FontError {
-        .notOnThisSystem(family: family, weight: weight, found: found)
-      }
-      // CoreText's weights run from -1 to 1; these are those of NSFont.Weight.
-      let trait: Double =
-        switch weight {
-        case .regular: 0
-        case .medium: 0.23
-        case .semibold: 0.3
-        case .bold: 0.4
-        }
-      let traits = [kCTFontWeightTrait as String: trait]
-      let attributes: [String: Any] = [
-        kCTFontFamilyNameAttribute as String: family, kCTFontTraitsAttribute as String: traits,
-      ]
-      let font = CTFontCreateWithFontDescriptor(
-        CTFontDescriptorCreateWithAttributes(attributes as CFDictionary), 0, nil)
-      let found = CTFontCopyFamilyName(font) as String
-      guard found == family, let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL else {
-        throw notFound(found)
-      }
-      let traitsFound = CTFontCopyTraits(font) as? [String: Any]
-      let traitFound = traitsFound?[kCTFontWeightTrait as String] as? Double
-      guard let traitFound, abs(traitFound - trait) < 0.03 else {
-        throw notFound(
-          "\(family) of CoreText's weight \(traitFound.map { "\($0)" } ?? "unknown"), wanted \(trait)"
-        )
-      }
-      // A collection's descriptors come in the order of its faces.
-      let name = CTFontCopyPostScriptName(font) as String
-      let faces =
-        CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] ?? []
-      let index = faces.firstIndex {
-        CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String == name
-      }
-      guard let index else { throw notFound("\(found), but no face \(name) in \(url.path)") }
-      return Face(path: url.path, index: index)
     }
   #endif
 }

@@ -38,7 +38,6 @@ struct ConsumerTests {
 
       let package = Package(
         name: "consumer",
-        platforms: [.macOS(.v15)],
         dependencies: [.package(url: "\(library.absoluteString)", exact: "1.0.0")],
         targets: [
           .executableTarget(

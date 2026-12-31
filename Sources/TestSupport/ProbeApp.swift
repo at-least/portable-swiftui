@@ -35,9 +35,6 @@ public enum ProbeApp: Sendable {
   public enum Display: Sendable {
     /// SDL's driver without windows.
     case dummy
-    /// The driver SDL chooses by itself. On macOS only its Cocoa driver waits in the application's run loop, which
-    /// serves the main queue there.
-    case system
     /// An X11 server of the run's own with no screen behind it.
     case virtual
   }
@@ -50,7 +47,6 @@ public enum ProbeApp: Sendable {
     let command: Command
     switch display {
     case .dummy: command = Command(app, [probe], environment: ["SDL_VIDEODRIVER": "dummy"])
-    case .system: command = Command(app, [probe])
     case .virtual:
       let screen = "-screen 0 1280x800x24 -nolisten tcp"
       command = Command(

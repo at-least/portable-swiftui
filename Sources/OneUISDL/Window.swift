@@ -3,12 +3,6 @@ import Impeller
 public import OneUI
 import OneUIImpeller
 
-#if os(macOS)
-  import Foundation
-  import Metal
-  import QuartzCore
-#endif
-
 @MainActor
 @safe
 public final class Window {
@@ -20,12 +14,7 @@ public final class Window {
   private let wake: () -> Void
   private var visibility = Visibility()
   private var needsDisplay = true
-
-  #if os(Linux)
-    private var swapchain: VulkanSwapchain?
-  #else
-    private var metalView: SDL_MetalView?
-  #endif
+  private var swapchain: VulkanSwapchain?
 
   public private(set) var geometry: WindowGeometry
   /// How many frames were shown.
@@ -44,11 +33,7 @@ public final class Window {
     // SDL counts the size in its own units, of which X11 with a scale of 2 has two in a point.
     let unitsPerPoint = Double(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()))
     try sdl(unitsPerPoint > 0, "SDL_GetDisplayContentScale")
-    #if os(Linux)
-      let graphics = kSDLWindowVulkan
-    #else
-      let graphics = kSDLWindowMetal
-    #endif
+    let graphics = kSDLWindowVulkan
     let created = unsafe SDL_CreateWindow(
       title, Int32((size.width * unitsPerPoint).rounded()),
       Int32((size.height * unitsPerPoint).rounded()),
@@ -86,7 +71,7 @@ public final class Window {
     var area = SDL_Rect(
       x: Int32(units.x.rounded(.down)), y: Int32(units.y.rounded(.down)),
       w: Int32(max(1, units.width.rounded(.up))),
-      h: Int32(units.height.rounded(.up)))
+      h: Int32(max(1, units.height.rounded(.up))))
     try unsafe sdl(SDL_SetTextInputArea(handle, &area, 0), "SDL_SetTextInputArea")
   }
 
@@ -122,13 +107,7 @@ public final class Window {
 
   /// What the images the window is shown from measure. It is `geometry.pixels` once the frame after a resize is shown.
   public var imageSize: OneUI.PixelSize? {
-    #if os(Linux)
-      swapchain?.imageSize.map { OneUI.PixelSize(width: $0.width, height: $0.height) }
-    #else
-      layer.map {
-        OneUI.PixelSize(width: Int($0.drawableSize.width), height: Int($0.drawableSize.height))
-      }
-    #endif
+    swapchain?.imageSize.map { OneUI.PixelSize(width: $0.width, height: $0.height) }
   }
 
   var canDraw: Bool {
@@ -139,26 +118,11 @@ public final class Window {
     guard canDraw else { return }
     needsDisplay = false
     let frame = try encoder.displayList(for: try onDraw(), scale: geometry.pixelsPerPoint)
-    #if os(Linux)
-      guard let swapchain else { return }
-      swapchain.size = Impeller.PixelSize(geometry.pixels)
-      let surface = try swapchain.nextSurface()
-      try surface.draw(frame)
-      try surface.present()
-    #else
-      try autoreleasepool {
-        guard let layer, let context else { return }
-        layer.drawableSize = CGSize(width: geometry.pixels.width, height: geometry.pixels.height)
-        guard let drawable = layer.nextDrawable() else { throw MetalError.noDrawable }
-        // The address alone would not keep the drawable until Impeller has it.
-        try withExtendedLifetime(drawable) {
-          let address = unsafe Unmanaged.passUnretained(drawable).toOpaque()
-          let surface = unsafe try WindowSurface(context: context, metalDrawable: address)
-          try surface.draw(frame)
-          try surface.present()
-        }
-      }
-    #endif
+    guard let swapchain else { return }
+    swapchain.size = Impeller.PixelSize(geometry.pixels)
+    let surface = try swapchain.nextSurface()
+    try surface.draw(frame)
+    try surface.present()
     frameCount += 1
   }
 
@@ -181,12 +145,7 @@ public final class Window {
     guard let window = unsafe handle else { return }
     unsafe handle = nil
     // What draws into the window goes before the window.
-    #if os(Linux)
-      swapchain = nil
-    #else
-      if let metalView = unsafe metalView { unsafe SDL_Metal_DestroyView(metalView) }
-      unsafe metalView = nil
-    #endif
+    swapchain = nil
     unsafe SDL_DestroyWindow(window)
     context = nil
     // The program's closures usually hold the window that holds them.
@@ -207,61 +166,26 @@ public final class Window {
       pixelsPerUnit: Double(density))
   }
 
-  #if os(Linux)
-    static func vulkanInstanceExtensions() throws -> [String] {
-      var count: UInt32 = 0
-      guard let names = unsafe SDL_Vulkan_GetInstanceExtensions(&count) else {
-        throw SDLError("SDL_Vulkan_GetInstanceExtensions")
-      }
-      return (0..<Int(count)).compactMap { index in
-        unsafe names[index].map { unsafe String(cString: $0) }
-      }
+  static func vulkanInstanceExtensions() throws -> [String] {
+    var count: UInt32 = 0
+    guard let names = unsafe SDL_Vulkan_GetInstanceExtensions(&count) else {
+      throw SDLError("SDL_Vulkan_GetInstanceExtensions")
     }
+    return (0..<Int(count)).compactMap { index in
+      unsafe names[index].map { unsafe String(cString: $0) }
+    }
+  }
 
-    private func attach(to window: OpaquePointer, by context: Context) throws {
-      var surface: VkSurfaceKHR?
-      let made = unsafe SDL_Vulkan_CreateSurface(
-        window, try context.vulkanInstance(), nil, &surface)
-      guard made, let surface = unsafe surface else { throw SDLError("SDL_Vulkan_CreateSurface") }
-      swapchain = unsafe try VulkanSwapchain(
-        context: context, surface: surface, size: Impeller.PixelSize(geometry.pixels))
-    }
-  #else
-    private var layer: CAMetalLayer? {
-      guard let metalView = unsafe metalView, let layer = unsafe SDL_Metal_GetLayer(metalView)
-      else { return nil }
-      return unsafe Unmanaged<CAMetalLayer>.fromOpaque(layer).takeUnretainedValue()
-    }
-
-    private func attach(to window: OpaquePointer, by context: Context) throws {
-      unsafe metalView = unsafe SDL_Metal_CreateView(window)
-      guard let layer else { throw SDLError("SDL_Metal_CreateView") }
-      // Impeller takes the system's default device too, and a drawable of another device cannot be drawn on.
-      guard let device = MTLCreateSystemDefaultDevice() else { throw MetalError.noDevice }
-      layer.device = device
-      layer.pixelFormat = .bgra8Unorm
-      layer.framebufferOnly = false
-    }
-  #endif
+  private func attach(to window: OpaquePointer, by context: Context) throws {
+    var surface: VkSurfaceKHR?
+    let made = unsafe SDL_Vulkan_CreateSurface(
+      window, try context.vulkanInstance(), nil, &surface)
+    guard made, let surface = unsafe surface else { throw SDLError("SDL_Vulkan_CreateSurface") }
+    swapchain = unsafe try VulkanSwapchain(
+      context: context, surface: surface, size: Impeller.PixelSize(geometry.pixels))
+  }
 }
 
-#if os(Linux)
-  extension Impeller.PixelSize {
-    fileprivate init(_ size: OneUI.PixelSize) { self.init(width: size.width, height: size.height) }
-  }
-#endif
-
-#if os(macOS)
-  public enum MetalError: Error, Equatable, Sendable, CustomStringConvertible {
-    case noDevice
-    case noDrawable
-
-    public var description: String {
-      switch self {
-      case .noDevice: "MTLCreateSystemDefaultDevice found no Metal device on this Mac"
-      case .noDrawable:
-        "CAMetalLayer.nextDrawable gave nothing within its second, though the window was not said to be covered"
-      }
-    }
-  }
-#endif
+extension Impeller.PixelSize {
+  fileprivate init(_ size: OneUI.PixelSize) { self.init(width: size.width, height: size.height) }
+}

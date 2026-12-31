@@ -11,6 +11,8 @@ let strict: [SwiftSetting] = [
 let library: [SwiftSetting] = strict + [.treatWarning("ExplicitSendable", as: .error)]
 let linux = TargetDependencyCondition.when(platforms: [.linux])
 
+// SwiftPM has no platform for Linux or Windows, and nothing of this package is built for macOS: the line names the
+// deployment target alone, which OneGate's standard asks of every Swift package.
 let package = Package(
   name: "swift-one-ui",
   platforms: [.macOS(.v15)],
@@ -29,7 +31,7 @@ let package = Package(
     .target(name: "CDispatchMainQueue"),
     .target(
       name: "Impeller",
-      dependencies: ["CImpeller", .target(name: "CVulkan", condition: linux)],
+      dependencies: ["CImpeller", "CVulkan"],
       swiftSettings: library),
     .target(name: "OneUI", swiftSettings: library),
     .target(

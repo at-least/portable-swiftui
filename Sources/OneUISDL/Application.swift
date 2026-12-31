@@ -28,7 +28,7 @@ public final class Application {
     }
   }
 
-  /// SDL's name for the window system in use: "wayland", "x11", "cocoa" or "dummy".
+  /// SDL's name for the window system in use: "wayland", "x11" or "dummy".
   public var videoDriver: String {
     unsafe SDL_GetCurrentVideoDriver().map { unsafe String(cString: $0) } ?? "none"
   }
@@ -67,9 +67,6 @@ public final class Application {
       madeContext = nil
       SDL_Quit()
     }
-    #if os(macOS)
-      try drawDuringLiveResize()
-    #endif
     while true {
       // In this order: work that comes to the main queue after it was run leaves its wake event for the wait below. Run
       // before the events are taken, that event would be taken with them and the work would wait for the next one.
@@ -106,12 +103,8 @@ public final class Application {
 
   private func context() throws -> Context {
     if let madeContext { return madeContext }
-    #if os(Linux)
-      try sdl(SDL_Vulkan_LoadLibrary(nil), "SDL_Vulkan_LoadLibrary")
-      let context = try Context.vulkan(instanceExtensions: try Window.vulkanInstanceExtensions())
-    #else
-      let context = try Context.metal()
-    #endif
+    try sdl(SDL_Vulkan_LoadLibrary(nil), "SDL_Vulkan_LoadLibrary")
+    let context = try Context.vulkan(instanceExtensions: try Window.vulkanInstanceExtensions())
     madeContext = context
     return context
   }
@@ -125,44 +118,4 @@ public final class Application {
     guard let target = unsafe SDL_GetWindowFromEvent(&event) else { return }
     try unsafe windows[SDL_GetWindowID(target)]?.handle(event)
   }
-
-  #if os(macOS)
-    /// While the user drags a window's edge macOS keeps the thread in a loop of its own, inside SDL's wait. SDL calls an
-    /// event watch from there.
-    private func drawDuringLiveResize() throws {
-      try unsafe sdl(
-        SDL_AddEventWatch(drawExposedWindow, Unmanaged.passUnretained(self).toOpaque()),
-        "SDL_AddEventWatch")
-    }
-
-    fileprivate func drawNow(_ id: SDL_WindowID) {
-      guard let window = windows[id], failure == nil else { return }
-      do {
-        try window.updateGeometry()
-        window.setNeedsDisplay()
-        try window.drawIfNeeded()
-      } catch {
-        failure = error
-      }
-    }
-  #endif
 }
-
-#if os(macOS)
-  /// A function of the file, as SDL calls it on whichever thread sends an event, where a closure written in a method of
-  /// `Application` would belong to the main actor and stop the program.
-  private func drawExposedWindow(
-    application: UnsafeMutableRawPointer?, event: UnsafeMutablePointer<SDL_Event>?
-  ) -> Bool {
-    guard SDL_IsMainThread(), let application = unsafe application,
-      let event = unsafe event?.pointee,
-      unsafe event.type == SDL_EVENT_WINDOW_EXPOSED.rawValue
-    else { return true }
-    nonisolated(unsafe) let address: UnsafeMutableRawPointer = unsafe application
-    let window = unsafe event.window.windowID
-    MainActor.assumeIsolated {
-      unsafe Unmanaged<Application>.fromOpaque(address).takeUnretainedValue().drawNow(window)
-    }
-    return true
-  }
-#endif

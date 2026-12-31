@@ -7,25 +7,20 @@ struct EventLoopTests {
   private let wakeBudget = 100.0
 
   @Test func aDetachedTaskReachesTheMainActorWhileTheLoopWaits() async throws {
-    let report = try await ProbeApp.run(
-      "latency", on: Machine.isLinux ? .dummy : .system)
+    let report = try await ProbeApp.run("latency", on: .dummy)
     #expect(try report.number("changes") == 25)
     #expect(try report.number("hop-max-ms") < wakeBudget)
   }
 
   @Test func aLoopThatCannotServeTheMainActorSaysSo() async throws {
-    let report = try await ProbeApp.run(
-      "nested-run", on: Machine.isLinux ? .dummy : .system)
+    let report = try await ProbeApp.run("nested-run", on: .dummy)
     #expect(try report.text("error").contains("Call it from synchronous code of main.swift"))
     // The loop that was refused has not taken SDL from the one it was called in.
     #expect(try report.text("driver-after") != "none")
   }
 }
 
-@Suite(
-  .serialized,
-  .enabled(
-    if: Machine.isLinux, "the virtual display is an X11 server; a Mac shows these on its own"))
+@Suite(.serialized, .enabled(if: Machine.isLinux, "the virtual display is an X11 server"))
 struct WindowLoopTests {
   private let wakeBudget = 100.0
 
@@ -89,7 +84,8 @@ struct WindowLoopTests {
   }
 }
 
-@Suite(.enabled(if: Machine.isLinux, "only Linux draws through Vulkan"))
+@Suite(
+  .enabled(if: Machine.isLinux, "it measures Impeller's surface extensions for X11 and Wayland"))
 struct VulkanTests {
   /// Wayland's surfaces have no size of their own either.
   @Test func aSurfaceOfUndefinedExtentIsDrawnAtTheWindowsSize() async throws {

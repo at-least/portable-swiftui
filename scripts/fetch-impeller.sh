@@ -21,26 +21,44 @@ fi
 
 system="$(uname -s)"
 processor="$(uname -m)"
-machine="${system}-${processor}"
-case "${machine}" in
-  Linux-x86_64)
+case "${system}" in
+  Linux) platform=linux ;;
+  # Git Bash, MSYS2 and Cygwin, the shells that run this script on Windows.
+  MINGW* | MSYS* | CYGWIN*) platform=windows ;;
+  *)
+    echo "fetch-impeller: no pinned Impeller for ${system}; add its rid and SHA256 to scripts/fetch-impeller.sh" >&2
+    exit 1
+    ;;
+esac
+case "${platform}-${processor}" in
+  linux-x86_64)
     rid=linux-x64
     wanted=bacf9a052e47c74fcade8e0c90fe8b2c5e77ab9011ad4d34831fc9aea2d2e31a
     ;;
-  Linux-aarch64)
+  linux-aarch64)
     rid=linux-arm64
     wanted=3541134958326809e1ecce4bcd99e7da90f2be46b901ddd3d32a898e67796eea
     ;;
-  Darwin-arm64)
-    rid=osx-arm64
-    wanted=d2a02020f87a7587b8e36d6e27a0a6eb8bf8160907bf67c8e1ff07d6f7546730
+  windows-x86_64)
+    rid=win-x64
+    wanted=3f997497e02521a6b674582120fcd7cf3b89bd7609cb146f10e00e32f456223b
     ;;
-  Darwin-x86_64)
-    rid=osx-x64
-    wanted=e42dbde310cdab1c4b46db0137850677eb979e98c60bf811794fef7331ce12b8
+  windows-aarch64)
+    rid=win-arm64
+    wanted=cdd3e278840370ed8734137b112daf028081467f1f155f5509f0b43d2f5a1c63
     ;;
   *)
-    echo "fetch-impeller: no pinned Impeller for ${machine}; add its rid and SHA256 to scripts/fetch-impeller.sh" >&2
+    echo "fetch-impeller: no pinned Impeller for ${platform}-${processor}; add its rid and SHA256 to scripts/fetch-impeller.sh" >&2
+    exit 1
+    ;;
+esac
+
+# What the archive holds below lib/: Linux names the library as a libtool one, Windows as impeller.dll.
+case "${rid}" in
+  linux-*) library='libimpeller.*' ;;
+  win-*) library='impeller.dll' ;;
+  *)
+    echo "fetch-impeller: no library name is known for ${rid}" >&2
     exit 1
     ;;
 esac
@@ -56,11 +74,7 @@ else
   address="${base}/impeller-${release}-${rid}.tar.gz"
   echo "fetch-impeller: fetching ${address}"
   curl --fail --silent --show-error --location --max-time 300 --output "${work}/archive.tar.gz" "${address}"
-  if command -v sha256sum >/dev/null; then
-    found="$(sha256sum "${work}/archive.tar.gz")"
-  else
-    found="$(shasum -a 256 "${work}/archive.tar.gz")"
-  fi
+  found="$(sha256sum "${work}/archive.tar.gz")"
   found="${found%% *}"
   if [[ "${found}" != "${wanted}" ]]; then
     echo "fetch-impeller: ${address} has SHA256 ${found}, wanted ${wanted}; the archive is refused." >&2
@@ -69,15 +83,9 @@ else
   fi
   mkdir "${work}/${rid}"
   tar -xzf "${work}/archive.tar.gz" -C "${work}/${rid}" --strip-components=1
-  if [[ ! -f "${work}/${rid}/include/impeller.h" ]] || ! ls "${work}/${rid}"/lib/libimpeller.* >/dev/null; then
-    echo "fetch-impeller: ${address} holds no include/impeller.h or no lib/libimpeller below its one top folder" >&2
+  if [[ ! -f "${work}/${rid}/include/impeller.h" ]] || ! ls "${work}/${rid}/lib/${library}" >/dev/null; then
+    echo "fetch-impeller: ${address} holds no include/impeller.h or no lib/${library} below its one top folder" >&2
     exit 1
-  fi
-  if [[ "${rid}" == osx-* ]]; then
-    # The library calls itself @rpath/libimpeller.dylib and SwiftPM passes no -rpath, so it is given its absolute path,
-    # which every program linked against it then records. Changing it breaks the signature, so it is signed again.
-    install_name_tool -id "${store}/${rid}/lib/libimpeller.dylib" "${work}/${rid}/lib/libimpeller.dylib"
-    codesign --force --sign - "${work}/${rid}/lib/libimpeller.dylib"
   fi
   echo "${wanted}" >"${work}/${rid}/archive.sha256"
   rm -rf "${store:?}/${rid}"
