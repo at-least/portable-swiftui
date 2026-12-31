@@ -1,0 +1,5 @@
+module CImpeller [system] {
+  header "shim.h"
+  link "impeller"
+  export *
+}

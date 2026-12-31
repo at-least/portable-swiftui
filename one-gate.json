@@ -3,7 +3,7 @@
   "parts": [
     {
       "part": "repo",
-      "why": "repository configuration checked before Stage 0 adds the Swift package",
+      "why": "what holds of the repository's files whatever the package does",
       "checks": [
         {
           "check": "no-merge-markers",
@@ -26,6 +26,102 @@
           ],
           "reads": ["debian/packages.txt", "macos/packages.txt"],
           "fix": "put every package under a # build, # run or # server heading in debian/packages.txt and macos/packages.txt"
+        }
+      ]
+    },
+    {
+      "part": "package",
+      "why": "the Swift package, built and tested against the pinned Impeller",
+      "checks": [
+        {
+          "check": "one-manifest-for-everybody",
+          "why": "a package with an unsafe flag cannot be a dependency, and a file left out of a build is compiled by nobody",
+          "refuse-lines": {
+            "pattern": "unsafeFlags|\\bexclude:|\\bsources:|^\\s*#(if|else|elseif|endif)\\b",
+            "among": ["Package.swift"]
+          },
+          "fix": "take the line out: say what one system alone needs by condition: .when(platforms:), link a C library by a systemLibrary's pkgConfig, and let each target own its whole folder"
+        },
+        {
+          "check": "tests-run-on-both",
+          "why": "a test inside #if is missing on the other system and nobody is told, where a disabled one is named with its reason",
+          "refuse-lines": { "pattern": "^\\s*#(if|else|elseif|endif)\\b", "among": ["Tests"], "endings": [".swift"] },
+          "fix": "write @Test(.enabled(if: Machine.isLinux, \"<why the other system cannot run it>\")) and put the system's own calls behind a function of TestSupport"
+        },
+        {
+          "check": "core-is-memory-safe",
+          "why": "C is confined to the modules that wrap it, and OneUI imports none of them",
+          "refuse-lines": {
+            "pattern": "\\bunsafe\\b|@unsafe|@safe\\b|^\\s*((public|package|internal|private|fileprivate|@\\w+)\\s+)*import\\s+(?!Observation\\b)\\w+",
+            "among": ["Sources/OneUI"],
+            "endings": [".swift"]
+          },
+          "fix": "move what needs C, a window, a font or the graphics device into OneUIImpeller or OneUISDL, and give OneUI a value"
+        },
+        {
+          "check": "unsafe-is-confined",
+          "why": "AGENTS.md: C interop stays in the modules that wrap it",
+          "refuse-lines": {
+            "pattern": "\\bunsafe\\b|@unsafe|@safe\\b",
+            "among": ["Sources/OneUIImpeller", "Sources/Stage0ProbeApp", "Sources/TestSupport"],
+            "endings": [".swift"],
+            "except": ["Sources/OneUIImpeller/SystemFonts.swift"]
+          },
+          "fix": "move the call into Sources/Impeller or Sources/OneUISDL and give this module a safe function"
+        },
+        {
+          "check": "one-impeller-pin",
+          "why": "the container installs Impeller by itself, and the script takes an installed one without looking at it",
+          "run": ["scripts/check-impeller-pin.sh"],
+          "reads": ["scripts/check-impeller-pin.sh", "scripts/fetch-impeller.sh", "one-gate.Dockerfile"],
+          "fix": "write the release and the SHA256 of linux-x64 in scripts/fetch-impeller.sh into one-gate.Dockerfile too"
+        },
+        {
+          "check": "impeller",
+          "why": "SwiftPM finds the pinned Impeller by the files that this writes into the folder of the part",
+          "run": ["scripts/fetch-impeller.sh", "{folder}/impeller"],
+          "reads": ["scripts/fetch-impeller.sh"],
+          "stops-after": 330,
+          "fix": "see the script's message above; a changed SHA256 is compared with the release's SHA256SUMS before the pin is changed"
+        },
+        {
+          "check": "build",
+          "run": ["swift", "build", "--build-tests"],
+          "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
+          "reads": ["Package.swift", "Sources", "Tests"],
+          "stops-after": 900,
+          "fix": "mend what the compiler says above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "core",
+          "swift-test": { "package": ".", "targets": ["OneUITests"] },
+          "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
+          "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
+          "reads-its-sources": true,
+          "stops-after": 300,
+          "stops-when-silent": 60
+        },
+        {
+          "step": "consumer",
+          "why": "a step of its own, as its builds would slow the probes that measure milliseconds",
+          "swift-test": { "package": ".", "targets": ["ConsumerTests"] },
+          "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
+          "reads": ["Package.swift", "Sources", "Tests", "scripts"],
+          "reads-its-sources": true,
+          "stops-after": 500,
+          "stops-when-silent": 450
+        },
+        {
+          "step": "stage-0-probes",
+          "why": "PLAN.md, section 2: each probe has its budget in its test",
+          "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"] },
+          "environment": { "PKG_CONFIG_PATH": "{folder}/impeller", "VK_LOADER_DRIVERS_SELECT": "lvp_icd*" },
+          "reads": ["Package.swift", "Sources", "scripts/fetch-impeller.sh"],
+          "reads-its-sources": true,
+          "stops-after": 300,
+          "stops-when-silent": 60
         }
       ]
     }

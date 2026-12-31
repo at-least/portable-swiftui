@@ -23,14 +23,20 @@ App ──► OneUIComponents (Sequoia theme + controls) ──► OneUI (pure S
   - Multi-surface root (`ViewGraph` supporting multiple surface roots) from Stage 1.
   - `AccessibilityInfo` (`role`, `label`, `value`, `bounds`, `actions`) on every `Node` for future OS bridges and direct agent testing.
   - Immutable, comparable `DrawOp` values emitted by `Node`s.
-  - Single unified text index/range conversion type bridging SDL UTF-8 byte offsets, Swift `String.Index`/graphemes, and `ImpellerParagraph` units (including IME preedit inside grapheme clusters); no bare `Int` offsets across boundaries.
+  - Single unified text index/range conversion type bridging SDL's Unicode scalar offsets (`SDL_TextEditingEvent` counts scalars, not UTF-8 bytes), Swift `String.Index`/graphemes, and `ImpellerParagraph` units (including IME preedit inside grapheme clusters); no bare `Int` offsets across boundaries.
 - **`OneUIImpeller`**: Translates `DrawOp` to `ImpellerDisplayList`, implements `OffscreenSurface` + pixel readback, and owns font discovery/registration (independent of SDL so headless tests use it directly). Supports a strict test mode that loads only repo-bundled test fonts and fails on missing glyphs without host fallback. Verifies mmap vs heap copy and bounds registered face/glyph memory.
 - **`OneUISDL`**: Sole owner of the main-thread event loop.
   - Integrates Swift Concurrency `MainActor` execution with `SDL_WaitEvent` so background `Task` hops to `@MainActor` wake SDL via `SDL_PushEvent` without polling on both Linux and macOS.
   - When a window is occluded or minimized, avoids blocking `MainActor` on FIFO present or `nextDrawable`.
-  - Linux Vulkan: verifies `ImpellerContextCreateVulkanNew` enables `SDL_Vulkan_GetInstanceExtensions`, retrieves `vk_instance` via `ImpellerContextGetVulkanInfo`, creates `VkSurfaceKHR` via `SDL_Vulkan_CreateSurface`, and handles Wayland undefined `currentExtent` and fractional scaling (`1.25x`, `1.5x`) on resize.
-  - macOS Metal: binds `CAMetalLayer` from `SDL_Metal_CreateView`, verifies `CAMetalLayer.device` matches Impeller's `MTLDevice`, wraps every frame in `autoreleasepool`, and handles live resize nested event loops.
+  - Takes the events first and runs the main queue after them, in every round of the loop: the other order lets `SDL_PollEvent` swallow a wake, and the loop then sleeps with work queued.
+  - Lets go of the graphics context before the process exits, as Impeller's worker threads crash in `exit()` otherwise.
+  - Linux Vulkan: `VulkanInterposer` (in `Impeller`) stands between Impeller and the loader, as `impeller.h` can set neither a swapchain's size nor further instance extensions. Its comment says what it does and which export of Impeller would end it.
+  - macOS Metal: binds `CAMetalLayer` from `SDL_Metal_CreateView`, sets its `device` to the system's default one (which Impeller takes too, and has no call to confirm), wraps every frame in `autoreleasepool`, and handles live resize nested event loops.
 - **`OneUIComponents`**: Includes macOS Sequoia Light/Dark theme (no separate single-user theme module), continuous squircle corners (Swift path fallback if C interop lacks superellipse, with blur/shadow frame-time budget), multi-layer blur shadows, in-window backdrop blur, and controls (`Button`, `Toggle` Switch/Checkbox, `RadioGroup`, `Slider`, `ProgressView`, `TextField`, `SearchField`, `SegmentedControl`, fixed-row-height virtualized `List` that discards offscreen row `@State` to keep memory strictly O(visible rows)).
+
+### How C libraries are linked
+
+Each C library is a `systemLibrary` target with a `pkgConfig` name, so neither this package nor one that depends on it has a flag. `scripts/fetch-impeller.sh` puts the pinned Impeller and an `impeller.pc` into `.impeller/`, and `scripts/with-impeller.sh <command>` runs a command with `PKG_CONFIG_PATH` set to it. A program records the library's absolute path, by its install name on macOS and by a link-time stub on Linux, so it starts with no `LD_LIBRARY_PATH`. Two other designs were tried: a `dlopen` shim, which would declare every function a second time and still has to find the library at run time; and an `-rpath` in `impeller.pc`, which SwiftPM drops.
 
 ## 2. Stage 0: Vertical Go/No-Go Spike
 
@@ -47,6 +53,19 @@ Before writing `ViewGraph` or components, build a minimal vertical slice on Linu
 | P1 | **Headless offscreen readback**: Linux `lavapipe` and macOS Metal over SSH rendering known color patches | Context creation fails, or RGBA channel/alpha/row-order mismatch |
 | P1 | **macOS stability & external consumer**: sustained redraw (`autoreleasepool`) and a fresh external SwiftPM package depending on `swift-one-ui` | Drawable memory grows continuously, or external consumer requires `unsafeFlags` or undocumented steps |
 | P2 | **Sequoia visual budget**: continuous rounded-rect path, backdrop blur, and multi-layer shadow frame time | Exceeds pre-set per-frame time budget |
+
+### What Stage 0 found on Linux
+
+The measured budgets are in the tests of `Tests/Stage0ProbeTests`. macOS has not been run yet: its sources have been compiled by nobody.
+
+- **Go on Linux**: main loop and `MainActor`, swapchain and resize on X11, font isolation, font memory, offscreen readback, external consumer.
+- **Go, with parts not run yet**: Vulkan validation (the layer was silent when run by hand; no test runs it), an occluded window (simulated by SDL's event) and a minimized one (not run), resize on Wayland (run by hand under a headless compositor at scale 1; fractional scales not run), and the input method (run with the events SDL would send; no Fcitx5 or IBus engine has typed into it).
+- **Text layout, Go with one gap**: Impeller answers glyph bounds and line metrics, from which `TextLayout` computes carets and selection rectangles. It has no letter spacing at all, which nothing above it can make up for without breaking shaping.
+- **A window hidden with no `suspended` state from its Wayland compositor** can still block the main thread in Vulkan's acquire or present, whose wait Impeller does not bound. SDL reports nothing in that case.
+- **An offscreen image on Vulkan leaves memory behind** (`anOffscreenImageStillLeavesMemoryBehind`); a window's frame does not.
+- **`Size`, `Rect` and `Point` are also names of macOS's `MacTypes.h`**: a file that imports `OneUI` and Foundation there has to write `OneUI.Size`. Whether the public types keep these names is decided before Stage 1 builds on them.
+
+A patch of our own to Impeller would be: a setter of the swapchain's size, a bound on the wait for its next image, letter spacing, `GetRectsForRange`, a query of unresolved glyphs, freeing after an offscreen draw, and a check of `ImpellerMapping.on_release`, which the header calls nullable and which crashes when null.
 
 ### Fallback Paths if Stage 0 Fails
 - **Text P0 fails**: evaluate Skia + thin C shim (`SkParagraph` exposes full selection rect and caret APIs), accepting C++ build maintenance.

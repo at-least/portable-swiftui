@@ -15,7 +15,7 @@ Each decision below stands until the owner changes it.
 - **Windowing and platform I/O**: SDL3 is the single cross-platform layer for windows, HiDPI, Vulkan/Metal surface creation, keyboard/pointer/scroll events, CJK IME (`text-input-v3` on Wayland, X11, Cocoa), clipboard, and file dialogs.
 - **Visual design language and naming**: The default component kit targets **macOS Sequoia (macOS 15)**. Naming macOS Sequoia explicitly in this repository's documents, theme types, and tests is an explicit exception approved by the owner.
 - **Sequoia visual reference measurements**: When measuring authentic macOS 15 Sequoia metrics (control sizes, colors, corner radii, typography, shadows), measure inside a pinned **macOS 15 Tart VM** on a Mac worker rather than against a host running a newer macOS release.
-- **Module direction**: `OneUISDL -> OneUI <- OneUIImpeller -> Impeller -> CImpeller`, with `OneUIComponents -> OneUI`. `OneUI` has zero windowing, GPU, or host-font dependencies and emits immutable, comparable `DrawOp` values. `unsafe` C interop is confined to `CImpeller`, `Impeller`, `CSDL3`, and `OneUISDL`.
+- **Module direction**: `OneUISDL -> OneUI <- OneUIImpeller -> Impeller -> CImpeller`, with `OneUIComponents -> OneUI`. `OneUI` has zero windowing, GPU, or host-font dependencies and emits immutable, comparable `DrawOp` values. `unsafe` C interop is confined to `CImpeller`, `Impeller`, `CVulkan`, `CSDL3`, `CDispatchMainQueue`, `OneUISDL`, and `CFontconfig` with the one file that calls it, `Sources/OneUIImpeller/SystemFonts.swift`.
 - **Single-tree rendering (not native-widget `AppBackend`)**: Impeller is a 2D GPU and paragraph renderer, not a native widget toolkit. Views reconcile into a single persistent `ViewGraph` of `Node`s that hold state, layout results, hit-testing, accessibility metadata (`role`, `label`, `value`, `bounds`, `actions`), and emit `DrawOp`s.
 - **Full-frame replay**: Never use `LoadAction::kLoad` for partial swapchain repaints (swapchain images rotate). `needsPaint` gates whether `DisplayList` is rebuilt and presented; every presented frame replays its full `DisplayList`.
 - **SwiftUI-style DSL trade-off**: We keep SwiftUI-style `View` / `@ViewBuilder` / modifier chains because agents know the idioms well, despite builder type chains being heavier on the type-checker. We guard this with type-check time budget tests and `@available(*, unavailable, message:)` declarations for unsupported common SwiftUI APIs.
@@ -35,6 +35,14 @@ one-gate passed        # before a tag: HEAD passed the whole gate on Linux and m
 ```
 
 Each push to `main` runs Linux's full gate on GitHub Actions (`.github/workflows/gate.yml`). `one-gate.Dockerfile` defines the Linux container image; `debian/packages.txt` and `macos/packages.txt` list the Debian 13 and Homebrew packages installed by `dotfiles-setup --system`.
+
+## By hand
+
+```
+scripts/with-impeller.sh swift build
+scripts/with-impeller.sh swift test --filter <test>
+scripts/with-impeller.sh swift run Stage0ProbeApp          # the window; with a probe's name, that measurement
+```
 
 ## On macOS
 

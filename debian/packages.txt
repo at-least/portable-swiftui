@@ -4,14 +4,18 @@
 #   run    what a consumer loads at run time
 
 # build
-# curl and pkg-config fetch pinned Impeller artifacts and locate system C libraries
-curl pkg-config
+# curl fetches the pinned Impeller, binutils' nm lists what it exports, and pkg-config finds the C libraries
+curl binutils pkg-config
 # SDL3, Fontconfig, and Vulkan development headers for CSDL3, system font discovery, and Impeller Vulkan
 libsdl3-dev libfontconfig-dev libvulkan-dev
 # Mesa Vulkan drivers (including lavapipe software Vulkan) for headless Linux rendering tests
 mesa-vulkan-drivers
-# Noto CJK fonts for CJK font discovery verification
-fonts-noto-cjk
+# Noto CJK and color emoji fonts, which the tests of the machine's own fonts look for by name
+fonts-noto-cjk fonts-noto-color-emoji
+# An X11 server with no screen, which the window tests open their windows on (xvfb-run needs xauth)
+xvfb xauth
+# PixelTests reads a PNG back with it
+python3
 
 # run
 libc6 libstdc++6 libgcc-s1 libfontconfig1 libvulkan1 libsdl3-0
