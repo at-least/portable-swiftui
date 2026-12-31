@@ -1,0 +1,205 @@
+public import Observation
+
+/// A key for accessing and overriding a typed value propagated down a `ViewGraph` subtree.
+@MainActor
+public protocol EnvironmentKey {
+  associatedtype Value
+  static var defaultValue: Value { get }
+}
+
+private struct AnyEnvironmentEntry {
+  let value: Any
+  private let equalityCheck: @MainActor (Any) -> Bool
+
+  @MainActor
+  init<V>(_ value: V) {
+    self.value = value
+    if let equatable = value as? any Equatable {
+      self.equalityCheck = { other in
+        openEquatableCheck(equatable, other)
+      }
+    } else if type(of: value) is AnyClass {
+      let lhsObject = value as AnyObject
+      self.equalityCheck = { other in
+        guard type(of: other) is AnyClass else { return false }
+        return ObjectIdentifier(lhsObject) == ObjectIdentifier(other as AnyObject)
+      }
+    } else {
+      self.equalityCheck = { _ in false }
+    }
+  }
+
+  @MainActor
+  func isEqual(to other: AnyEnvironmentEntry) -> Bool {
+    equalityCheck(other.value)
+  }
+}
+
+@MainActor
+private func openEquatableCheck<T: Equatable>(_ lhs: T, _ rhs: Any) -> Bool {
+  guard let rhsTyped = rhs as? T else { return false }
+  return lhs == rhsTyped
+}
+
+/// A collection of environment values propagated down a `ViewGraph` hierarchy.
+@MainActor
+public struct EnvironmentValues {
+  private var storage: [ObjectIdentifier: AnyEnvironmentEntry] = [:]
+
+  public init() {}
+
+  public subscript<K: EnvironmentKey>(_ key: K.Type) -> K.Value {
+    get {
+      if let entry = storage[ObjectIdentifier(key)], let typed = entry.value as? K.Value {
+        return typed
+      }
+      return K.defaultValue
+    }
+    set {
+      storage[ObjectIdentifier(key)] = AnyEnvironmentEntry(newValue)
+    }
+  }
+
+  internal subscript<T: AnyObject & Observable>(observableType type: T.Type) -> T? {
+    get {
+      guard let entry = storage[ObjectIdentifier(type)] else { return nil }
+      return entry.value as? T
+    }
+    set {
+      let key = ObjectIdentifier(type)
+      if let newValue {
+        storage[key] = AnyEnvironmentEntry(newValue)
+      } else {
+        storage.removeValue(forKey: key)
+      }
+    }
+  }
+
+  internal func differs(from other: EnvironmentValues) -> Bool {
+    if storage.count != other.storage.count {
+      return true
+    }
+    for (key, lhsEntry) in storage {
+      guard let rhsEntry = other.storage[key] else { return true }
+      if !lhsEntry.isEqual(to: rhsEntry) {
+        return true
+      }
+    }
+    return false
+  }
+}
+
+private struct AppearsActiveKey: EnvironmentKey {
+  static let defaultValue = true
+}
+
+private struct IsEnabledKey: EnvironmentKey {
+  static let defaultValue = true
+}
+
+extension EnvironmentValues {
+  /// Whether the enclosing window or surface currently appears active (focused).
+  public var appearsActive: Bool {
+    get { self[AppearsActiveKey.self] }
+    set { self[AppearsActiveKey.self] = newValue }
+  }
+
+  /// Whether interactive controls in the current subtree are enabled.
+  public var isEnabled: Bool {
+    get { self[IsEnabledKey.self] }
+    set { self[IsEnabledKey.self] = newValue }
+  }
+}
+
+@MainActor
+internal final class EnvironmentBox {
+  var values: EnvironmentValues?
+}
+
+@MainActor
+private final class EnvironmentPropertyBox {
+  var nodeEnvironmentBox: EnvironmentBox?
+}
+
+/// A property wrapper that reads a value from a mounted view's inherited `EnvironmentValues`.
+///
+/// Accessing `wrappedValue` before the enclosing view is mounted in a `ViewGraph` traps immediately.
+@MainActor
+@propertyWrapper
+public struct Environment<Value>: GraphBindableProperty {
+  private let readValue: @MainActor (EnvironmentValues) -> Value
+  private let box = EnvironmentPropertyBox()
+
+  public init(_ keyPath: KeyPath<EnvironmentValues, Value>) {
+    self.readValue = { values in values[keyPath: keyPath] }
+  }
+
+  public init(_ objectType: Value.Type) where Value: AnyObject & Observable {
+    self.readValue = { values in
+      guard let object = values[observableType: objectType] else {
+        fatalError(
+          "SwiftOneUI: No observable object of type \(objectType) found in EnvironmentValues. Provide one with .environment(_:) on an ancestor view."
+        )
+      }
+      return object
+    }
+  }
+
+  public var wrappedValue: Value {
+    guard let values = box.nodeEnvironmentBox?.values else {
+      fatalError(
+        "SwiftOneUI: @Environment<\(Value.self)> wrappedValue was read before its view was mounted in a ViewGraph. Mount the view via ViewGraph.addSurface(_:) and read @Environment only inside body or lifecycle callbacks of a mounted view."
+      )
+    }
+    return readValue(values)
+  }
+
+  internal func bind(to node: Node, in graph: ViewGraph, slotIndex: inout Int) {
+    box.nodeEnvironmentBox = node.environmentBox
+  }
+}
+
+/// A view wrapper that transforms `EnvironmentValues` for its wrapped subtree alone.
+@MainActor
+public struct EnvironmentModifierView<Content: View>: View {
+  public var content: Content
+  internal let transform: @MainActor (inout EnvironmentValues) -> Void
+
+  internal init(
+    content: Content,
+    transform: @escaping @MainActor (inout EnvironmentValues) -> Void
+  ) {
+    self.content = content
+    self.transform = transform
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: EnvironmentModifierView is reconciled directly by ViewGraph.")
+  }
+}
+
+extension View {
+  /// Overrides a single environment value for this view's subtree without affecting siblings.
+  public func environment<V>(
+    _ keyPath: WritableKeyPath<EnvironmentValues, V>,
+    _ value: V
+  ) -> EnvironmentModifierView<Self> {
+    EnvironmentModifierView(content: self) { values in
+      values[keyPath: keyPath] = value
+    }
+  }
+
+  /// Places an `@Observable` object into the environment for this view's subtree.
+  public func environment<T: AnyObject & Observable>(
+    _ object: T?
+  ) -> EnvironmentModifierView<Self> {
+    EnvironmentModifierView(content: self) { values in
+      values[observableType: T.self] = object
+    }
+  }
+
+  /// Disables or enables interactive controls in this view's subtree via `EnvironmentValues.isEnabled`.
+  public func disabled(_ disabled: Bool) -> EnvironmentModifierView<Self> {
+    environment(\.isEnabled, !disabled)
+  }
+}

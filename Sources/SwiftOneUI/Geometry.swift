@@ -62,10 +62,41 @@ public struct Color: Hashable, Sendable {
   public var blue: Double
   public var alpha: Double
 
-  public init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
+  public var opacity: Double {
+    get { alpha }
+    set { alpha = newValue }
+  }
+
+  public init(red: Double, green: Double, blue: Double, opacity: Double = 1) {
+    self.red = red
+    self.green = green
+    self.blue = blue
+    self.alpha = opacity
+  }
+
+  public init(red: Double, green: Double, blue: Double, alpha: Double) {
     self.red = red
     self.green = green
     self.blue = blue
     self.alpha = alpha
   }
+
+  /// Returns a copy of this color with its opacity multiplied by `opacity`.
+  public func opacity(_ opacity: Double) -> Color {
+    Color(red: red, green: green, blue: blue, opacity: alpha * opacity)
+  }
+
+  public static let clear = Color(red: 0, green: 0, blue: 0, opacity: 0)
+  public static let black = Color(red: 0, green: 0, blue: 0)
+  public static let white = Color(red: 1, green: 1, blue: 1)
+  /// macOS Sequoia default system red in sRGB.
+  public static let red = Color(red: 1, green: 0.231, blue: 0.188)
+  /// macOS Sequoia default system green in sRGB.
+  public static let green = Color(red: 0.157, green: 0.804, blue: 0.255)
+  /// macOS Sequoia default system blue in sRGB.
+  public static let blue = Color(red: 0, green: 0.478, blue: 1)
+  /// Default foreground color for primary content in light appearance.
+  public static let primary = Color(red: 0, green: 0, blue: 0, opacity: 0.85)
+  /// Default foreground color for secondary content in light appearance.
+  public static let secondary = Color(red: 0, green: 0, blue: 0, opacity: 0.5)
 }
