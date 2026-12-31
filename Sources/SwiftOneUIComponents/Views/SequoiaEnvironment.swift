@@ -25,6 +25,11 @@ private struct ProgressViewStyleKey: EnvironmentKey {
   static let defaultValue = SequoiaProgressStyle.linear
 }
 
+@MainActor
+private struct TextFieldStyleKey: EnvironmentKey {
+  static let defaultValue = SequoiaTextFieldStyle.roundedBorder
+}
+
 extension EnvironmentValues {
   /// The active macOS 15 Sequoia visual theme for controls and material surfaces in this subtree.
   public var sequoiaTheme: SequoiaTheme {
@@ -54,6 +59,12 @@ extension EnvironmentValues {
   public var progressViewStyle: SequoiaProgressStyle {
     get { self[ProgressViewStyleKey.self] }
     set { self[ProgressViewStyleKey.self] = newValue }
+  }
+
+  /// The default style applied to `TextField` and `SecureField` views in this subtree.
+  public var textFieldStyle: SequoiaTextFieldStyle {
+    get { self[TextFieldStyleKey.self] }
+    set { self[TextFieldStyleKey.self] = newValue }
   }
 }
 
@@ -122,5 +133,10 @@ extension View {
   /// Sets the style for `ProgressView` views within this view's subtree.
   public func progressViewStyle(_ style: SequoiaProgressStyle) -> EnvironmentModifierView<Self> {
     environment(\.progressViewStyle, style)
+  }
+
+  /// Sets the style for `TextField` and `SecureField` views within this view's subtree.
+  public func textFieldStyle(_ style: SequoiaTextFieldStyle) -> EnvironmentModifierView<Self> {
+    environment(\.textFieldStyle, style)
   }
 }
