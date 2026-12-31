@@ -2,6 +2,7 @@ import Foundation
 import Impeller
 import Observation
 import SwiftOneUI
+import SwiftOneUIComponents
 import SwiftOneUIImpeller
 import SwiftOneUIPlatform
 
@@ -22,6 +23,7 @@ enum Probe: String, CaseIterable {
   case fontMemory = "font-memory"
   case offscreenMemory = "offscreen-memory"
   case stage1ViewGraph = "stage1-viewgraph"
+  case stage2Controls = "stage2-controls"
 
   @MainActor
   func run() throws {
@@ -40,6 +42,7 @@ enum Probe: String, CaseIterable {
     case .fontMemory: try measureFontMemory()
     case .offscreenMemory: try measureOffscreenMemory()
     case .stage1ViewGraph: try runStage1ViewGraphProbe()
+    case .stage2Controls: try runStage2ControlsProbe()
     }
   }
 }
@@ -617,6 +620,153 @@ private func runStage1ViewGraphProbe() throws {
       return findAccessibilityNode(label: "TapButton", in: tree)?.info.value == "1"
     }
     print("taps_after_click=1")
+  }
+  print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
+}
+
+// MARK: - Stage 2 End-to-End Sequoia Controls Probe
+
+@MainActor
+private struct Stage2ControlsProbeView: View {
+  @State private var clicks = 0
+  @State private var toggleOn = false
+  @State private var sliderValue = 0.25
+  @State private var segmentIndex = 0
+  @State private var radioChoice = "a"
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .center, spacing: 10) {
+        Button("Increment", style: .borderedProminent) {
+          clicks += 1
+        }
+        Text("Clicks: \(clicks)")
+          .font(.body)
+          .accessibilityLabel("ClicksValue")
+          .accessibilityValue("\(clicks)")
+        Spacer()
+        Toggle("Sync", isOn: $toggleOn, style: .switch)
+      }
+      Slider("Level", value: $sliderValue, in: 0...1)
+        .frame(width: 240)
+      HStack(alignment: .center, spacing: 12) {
+        SegmentedControl(label: "Mode", segments: ["One", "Two"], selectedIndex: $segmentIndex)
+        RadioGroup(
+          label: "Choice",
+          options: [
+            SequoiaRadioOption(id: "a", label: "Alpha"),
+            SequoiaRadioOption(id: "b", label: "Beta"),
+          ],
+          selection: $radioChoice,
+          axis: .horizontal)
+      }
+      List(0..<1_000_000, rowHeight: 24, overscanRows: 2) { row in
+        Text("Row \(row)").font(.caption)
+      }
+      .frame(width: 440, height: 96)
+      .accessibilityLabel("MillionList")
+    }
+    .padding(16)
+    .background(Color(red: 0.94, green: 0.94, blue: 0.95))
+  }
+}
+
+@MainActor
+private func runStage2ControlsProbe() throws {
+  let (fonts, families) = try systemFonts()
+  let application = try Application(fonts: fonts)
+  let host = try application.makeWindow(
+    title: "Stage 2 Controls",
+    size: SwiftOneUI.Size(width: 520, height: 420),
+    fontFamilies: families,
+    rootView: Stage2ControlsProbeView())
+  let window = host.window
+
+  try run(application) {
+    print("driver=\(application.videoDriver)")
+    try await waitForFirstFrame(window)
+
+    // 1. Click Increment button via accessibility bounds.
+    guard let tree1 = host.graph.accessibilityTree(for: host.surfaceID),
+      let button = findAccessibilityNode(label: "Increment", in: tree1)
+    else {
+      throw ProbeError(description: "missing Increment button node")
+    }
+    let buttonCenter = SwiftOneUI.Point(
+      x: button.info.bounds.x + button.info.bounds.width / 2,
+      y: button.info.bounds.y + button.info.bounds.height / 2)
+    let beforeClick = window.frameCount
+    host.handleEvent(.pointerDown(buttonCenter, button: .primary, clickCount: 1))
+    host.handleEvent(.pointerUp(buttonCenter, button: .primary))
+    try await waitForCondition("Increment click repaint") {
+      guard window.frameCount > beforeClick,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "ClicksValue", in: tree)?.info.value == "1"
+    }
+    print("clicks=1")
+
+    // 2. Click Sync toggle switch.
+    guard let tree2 = host.graph.accessibilityTree(for: host.surfaceID),
+      let toggle = findAccessibilityNode(label: "Sync", in: tree2)
+    else {
+      throw ProbeError(description: "missing Sync toggle node")
+    }
+    let toggleCenter = SwiftOneUI.Point(
+      x: toggle.info.bounds.x + toggle.info.bounds.width / 2,
+      y: toggle.info.bounds.y + toggle.info.bounds.height / 2)
+    let beforeToggle = window.frameCount
+    host.handleEvent(.pointerDown(toggleCenter, button: .primary, clickCount: 1))
+    host.handleEvent(.pointerUp(toggleCenter, button: .primary))
+    try await waitForCondition("Sync toggle repaint") {
+      guard window.frameCount > beforeToggle,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "Sync", in: tree)?.info.value == "on"
+    }
+    print("toggle_state=on")
+
+    // 3. Press Slider, drag past right edge, and release to verify capture clamping.
+    guard let tree3 = host.graph.accessibilityTree(for: host.surfaceID),
+      let slider = findAccessibilityNode(label: "Level", in: tree3)
+    else {
+      throw ProbeError(description: "missing Level slider node")
+    }
+    let sliderCenter = SwiftOneUI.Point(
+      x: slider.info.bounds.x + slider.info.bounds.width / 2,
+      y: slider.info.bounds.y + slider.info.bounds.height / 2)
+    let pastRight = SwiftOneUI.Point(x: slider.info.bounds.maxX + 40, y: sliderCenter.y)
+    let beforeSlider = window.frameCount
+    host.handleEvent(.pointerDown(sliderCenter, button: .primary, clickCount: 1))
+    host.handleEvent(.pointerDragged(pastRight))
+    host.handleEvent(.pointerUp(pastRight, button: .primary))
+    try await waitForCondition("Slider drag clamp repaint") {
+      guard window.frameCount > beforeSlider,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "Level", in: tree)?.info.value == "1"
+    }
+    print("slider_value=1")
+
+    // 4. Press Tab and verify focus manager assigns a focused control.
+    host.handleEvent(.keyDown(.tab, []))
+    print("tab_focused=\(host.graph.focusedID(for: host.surfaceID) != nil)")
+
+    // 5. Scroll 1,000,000-row List deep and verify mounted node count stays O(visible).
+    guard let tree5 = host.graph.accessibilityTree(for: host.surfaceID),
+      let listNode = findAccessibilityNode(label: "MillionList", in: tree5)
+    else {
+      throw ProbeError(description: "missing MillionList accessibility node")
+    }
+    let listCenter = SwiftOneUI.Point(
+      x: listNode.info.bounds.x + listNode.info.bounds.width / 2,
+      y: listNode.info.bounds.y + listNode.info.bounds.height / 2)
+    let beforeScroll = window.frameCount
+    host.handleEvent(.scroll(deltaX: 0, deltaY: 120_000, at: listCenter))
+    try await waitForCondition("List scroll repaint") {
+      window.frameCount > beforeScroll
+    }
+    print("mounted_nodes_after_scroll=\(host.graph.mountedNodeCount(for: host.surfaceID))")
   }
   print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
 }

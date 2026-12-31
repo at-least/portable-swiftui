@@ -62,7 +62,10 @@ let package = Package(
       swiftSettings: library),
     .executableTarget(
       name: "Stage0ProbeApp",
-      dependencies: ["SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUIPlatform", "Impeller"],
+      dependencies: [
+        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
+        "Impeller",
+      ],
       swiftSettings: strict),
     .target(
       name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
@@ -76,8 +79,8 @@ let package = Package(
     .testTarget(
       name: "Stage0ProbeTests",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUIPlatform", "Impeller", "TestSupport",
-        "Stage0ProbeApp",
+        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
+        "Impeller", "TestSupport", "Stage0ProbeApp",
       ],
       resources: [.copy("Snapshots")],
       swiftSettings: strict),
