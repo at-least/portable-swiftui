@@ -30,6 +30,10 @@ struct Stage3GalleryAndFieldsTests {
 
     let renderer = try OffscreenRenderer(fonts: fonts)
     let image = try renderer.image(of: ops, size: size)
+    try #require(image.width == 640)
+    try #require(image.height == 520)
+    // Text rasterization differs between Linux and Windows backends; keep Linux baselines Linux-only.
+    guard Machine.isLinux else { return }
     let status = try PixelSnapshot.verify(
       image, named: snapshotName, in: snapshotsDirectory, tolerance: .tight)
     switch status {

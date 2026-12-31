@@ -72,6 +72,10 @@ struct Stage1EndToEndTests {
 
     let renderer = try OffscreenRenderer(fonts: fonts)
     let image = try renderer.image(of: ops, size: size)
+    #expect(image.width == 320)
+    #expect(image.height == 180)
+    // Text rasterization differs between Linux and Windows backends; keep Linux baselines Linux-only.
+    guard Machine.isLinux else { return }
     let status = try PixelSnapshot.verify(
       image, named: "stage1-declarative-card", in: snapshotsDirectory, tolerance: .tight)
     switch status {
