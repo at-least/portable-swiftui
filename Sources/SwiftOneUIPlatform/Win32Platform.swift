@@ -1,5 +1,6 @@
 #if os(Windows)
   import CVulkan
+  import Foundation
   import Impeller
   import SwiftOneUI
   import SwiftOneUIImpeller
@@ -13,7 +14,6 @@
   let win32WmImeStartComposition: UINT = 0x010D
   let win32WmImeEndComposition: UINT = 0x010E
   let win32WmImeComposition: UINT = 0x010F
-  let win32PerMonitorAwareV2: DPI_AWARENESS_CONTEXT? = unsafe DPI_AWARENESS_CONTEXT(bitPattern: -4)
 
   @MainActor private var win32DpiAwarenessConfigured = false
   @MainActor private var win32WindowClassRegistered = false
@@ -31,7 +31,7 @@
       return "Win32 error \(code)"
     }
     defer { _ = unsafe LocalFree(raw) }
-    let text = String(
+    let text = unsafe String(
       decoding: unsafe UnsafeBufferPointer(start: raw, count: Int(length)), as: UTF16.self)
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -71,7 +71,8 @@
   func win32EnsureDpiAwareness() {
     guard !win32DpiAwarenessConfigured else { return }
     win32DpiAwarenessConfigured = true
-    _ = unsafe SetProcessDpiAwarenessContext(win32PerMonitorAwareV2)
+    let perMonitorAwareV2: DPI_AWARENESS_CONTEXT? = unsafe DPI_AWARENESS_CONTEXT(bitPattern: -4)
+    _ = unsafe SetProcessDpiAwarenessContext(perMonitorAwareV2)
   }
 
   @MainActor
@@ -81,8 +82,8 @@
     let classUTF16 = Array(win32WindowClassName.utf16) + [0]
     let atom = classUTF16.withUnsafeBufferPointer { namePtr -> ATOM in
       var windowClass = unsafe WNDCLASSEXW()
-      windowClass.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
-      windowClass.style = UINT(CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS)
+      unsafe windowClass.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
+      unsafe windowClass.style = UINT(CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS)
       unsafe windowClass.lpfnWndProc = win32WindowProc
       unsafe windowClass.hInstance = unsafe hinstance
       unsafe windowClass.hCursor = unsafe LoadCursorW(nil, win32MakeIntResource(32512))
@@ -120,6 +121,7 @@
 
   /// Matches the C layout of `VkWin32SurfaceCreateInfoKHR` so `CVulkan` never has to include `<windows.h>` inside a
   /// Clang module (which collides with `WinSDK` under Swift on Windows).
+  @unsafe
   private struct Win32SurfaceCreateInfoKHR {
     var sType: VkStructureType
     var pNext: UnsafeRawPointer?
@@ -130,7 +132,7 @@
 
   private typealias Win32CreateSurfaceProc =
     @convention(c) (
-      VkInstance?, UnsafePointer<Win32SurfaceCreateInfoKHR>?, UnsafePointer<VkAllocationCallbacks>?,
+      VkInstance?, UnsafeRawPointer?, UnsafePointer<VkAllocationCallbacks>?,
       UnsafeMutablePointer<VkSurfaceKHR?>?
     ) -> VkResult
 
@@ -152,7 +154,9 @@
       hinstance: hinstance,
       hwnd: hwnd)
     var vkSurface: VkSurfaceKHR?
-    let result = unsafe create(instance, &info, nil, &vkSurface)
+    let result = withUnsafePointer(to: &info) { infoPtr in
+      unsafe create(instance, UnsafeRawPointer(infoPtr), nil, &vkSurface)
+    }
     guard result == VK_SUCCESS, let vkSurface = unsafe vkSurface else {
       throw PlatformError.vulkanSurfaceFailed(
         reason: "vkCreateWin32SurfaceKHR failed with VkResult \(result.rawValue)")
@@ -164,7 +168,7 @@
     _ hwnd: HWND?, _ msg: UINT, _ wParam: WPARAM, _ lParam: LPARAM
   ) -> LRESULT {
     guard let hwnd = unsafe hwnd else {
-      return unsafe DefWindowProcW(nil, msg, wParam, lParam)
+      return DefWindowProcW(nil, msg, wParam, lParam)
     }
 
     if msg == UINT(WM_NCCREATE) {
@@ -206,9 +210,9 @@
           let params = unsafe UnsafeMutablePointer<NCCALCSIZE_PARAMS>(bitPattern: Int(lParam))
         {
           let dpi = unsafe GetDpiForWindow(hwnd)
-          let padded = unsafe GetSystemMetricsForDpi(Int32(SM_CXPADDEDBORDER), dpi)
-          let frameX = unsafe GetSystemMetricsForDpi(Int32(SM_CXSIZEFRAME), dpi) + padded
-          let frameY = unsafe GetSystemMetricsForDpi(Int32(SM_CYSIZEFRAME), dpi) + padded
+          let padded = GetSystemMetricsForDpi(Int32(SM_CXPADDEDBORDER), dpi)
+          let frameX = GetSystemMetricsForDpi(Int32(SM_CXSIZEFRAME), dpi) + padded
+          let frameY = GetSystemMetricsForDpi(Int32(SM_CYSIZEFRAME), dpi) + padded
           unsafe params.pointee.rgrc.0.left += frameX
           unsafe params.pointee.rgrc.0.top += frameY
           unsafe params.pointee.rgrc.0.right -= frameX
@@ -308,8 +312,8 @@
       case UINT(WM_MOUSEMOVE):
         if !isTrackingMouseLeave {
           var eventTrack = unsafe TRACKMOUSEEVENT()
-          eventTrack.cbSize = DWORD(MemoryLayout<TRACKMOUSEEVENT>.size)
-          eventTrack.dwFlags = DWORD(TME_LEAVE)
+          unsafe eventTrack.cbSize = DWORD(MemoryLayout<TRACKMOUSEEVENT>.size)
+          unsafe eventTrack.dwFlags = DWORD(TME_LEAVE)
           unsafe eventTrack.hwndTrack = unsafe hwnd
           if unsafe TrackMouseEvent(&eventTrack) {
             isTrackingMouseLeave = true
@@ -433,7 +437,7 @@
         return 0
 
       case UINT(WM_PAINT):
-        var paint = PAINTSTRUCT()
+        var paint = unsafe PAINTSTRUCT()
         _ = unsafe BeginPaint(hwnd, &paint)
         _ = unsafe EndPaint(hwnd, &paint)
         needsDisplay = true
@@ -495,7 +499,7 @@
         var updatedChrome = chromeState
         updatedChrome.pressedButton = nil
         setWin32ChromeState(updatedChrome)
-        _ = unsafe ReleaseCapture()
+        _ = ReleaseCapture()
         needsDisplay = true
         dispatchEvent(.chromeChanged(updatedChrome))
         if hit == .trafficLight(pressedButton) {
@@ -514,7 +518,7 @@
       let wasDragging = isDraggingContent
       if button == .primary && isDraggingContent {
         isDraggingContent = false
-        _ = unsafe ReleaseCapture()
+        _ = ReleaseCapture()
       }
       if wasDragging || hit == .content {
         dispatchEvent(.pointerUp(win32ContentPoint(from: point), button: button))

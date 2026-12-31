@@ -22,7 +22,7 @@
         count += 1
       }
       let buffer = unsafe UnsafeBufferPointer(start: units, count: count)
-      return String(decoding: buffer, as: UTF16.self)
+      return unsafe String(decoding: buffer, as: UTF16.self)
     }
 
     @unsafe

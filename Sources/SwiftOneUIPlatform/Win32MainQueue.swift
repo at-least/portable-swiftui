@@ -37,7 +37,7 @@
 
     /// Runs all work queued on libdispatch's main queue.
     func drainAndRun() {
-      unsafe _dispatch_main_queue_callback_4CF(nil)
+      _dispatch_main_queue_callback_4CF(nil)
     }
 
     /// Throws when the main queue is already being served by an outer caller, inside which it cannot run recursively.

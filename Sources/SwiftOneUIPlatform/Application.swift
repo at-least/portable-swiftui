@@ -283,7 +283,7 @@ public final class Application {
       while true {
         var msg = unsafe MSG()
         while unsafe PeekMessageW(&msg, nil, 0, 0, UINT(PM_REMOVE)) {
-          if msg.message == UINT(WM_QUIT) {
+          if unsafe msg.message == UINT(WM_QUIT) {
             return
           }
           _ = unsafe TranslateMessage(&msg)
@@ -298,7 +298,7 @@ public final class Application {
         if isStopped { return }
         if windows.values.contains(where: \.canDraw) { continue }
 
-        var handles: [HANDLE?] = unsafe [win32MainQueue.dispatchHandle, win32MainQueue.wakeHandle]
+        let handles: [HANDLE?] = unsafe [win32MainQueue.dispatchHandle, win32MainQueue.wakeHandle]
         let waitResult = handles.withUnsafeBufferPointer { buffer in
           unsafe MsgWaitForMultipleObjectsEx(
             DWORD(buffer.count), buffer.baseAddress, INFINITE, DWORD(QS_ALLINPUT),
