@@ -2,14 +2,15 @@ import CImpeller
 import CVulkan
 import Foundation
 
-/// Stands between Impeller and the Vulkan loader for four functions, by the proc address callback that Impeller takes
-/// them through. It makes up for what impeller.h leaves out: the instance extensions a context enables, and the size of
-/// a swapchain.
+/// Stands between Impeller and the Vulkan loader for three functions, via the proc address callback that Impeller takes
+/// them through:
+/// - `vkCreateInstance`: appends caller-requested instance extensions to Impeller's own list.
+/// - `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`: supplies the window's size where the driver reports an undefined
+///   `currentExtent` (`UINT32_MAX`, as on Wayland and headless surfaces).
+/// - `vkCreateSwapchainKHR`: records the swapchain's chosen `imageSize`.
 ///
-/// Impeller begins each swapchain at 1x1 and learns the window's size from the surface's `currentExtent` alone, once
-/// the driver calls the swapchain out of date. On Wayland `currentExtent` is undefined for ever and no driver calls a
-/// swapchain out of date, so without this the window stays at 1x1; on X11 the first frame after a resize has the old
-/// size. An Impeller that exports `KHRSwapchainVK::UpdateSurfaceSize` would need none of it.
+/// Swapchain resizing itself is driven directly through `ImpellerVulkanSwapchainUpdateSurfaceSize` in
+/// `at-least/impeller-natives`.
 ///
 /// Static, as the functions Vulkan is given carry no user data. On the main actor, as Impeller calls them on the
 /// thread that makes the context or takes the next surface, which in this module is the main one.
@@ -19,8 +20,6 @@ enum VulkanInterposer {
   struct Window {
     /// What the window measures now, set by `VulkanSwapchain`.
     var size: PixelSize
-    var device: VkPhysicalDevice?
-    var swapchain: VkSwapchainKHR?
     var swapchainExtent: PixelSize?
   }
 
@@ -41,25 +40,6 @@ enum VulkanInterposer {
       width: min(max(UInt32(size.width), least.width), most.width),
       height: min(max(UInt32(size.height), least.height), most.height))
   }
-
-  /// Whether the swapchain was made for another size than its surface has now.
-  static func isOutOfDate(_ swapchain: VkSwapchainKHR) -> Bool {
-    guard
-      let (surface, window) = unsafe windows.first(where: {
-        unsafe $0.value.swapchain == swapchain
-      }),
-      let extent = unsafe window.swapchainExtent
-    else { return false }
-    var limits = VkSurfaceCapabilitiesKHR()
-    guard
-      unsafe vkGetPhysicalDeviceSurfaceCapabilitiesKHR(window.device, surface, &limits)
-        == VK_SUCCESS
-    else {
-      return false  // The acquire that follows meets the same error and reports it.
-    }
-    let current = unsafe currentExtent(of: surface, limits: limits)
-    return extent != PixelSize(width: Int(current.width), height: Int(current.height))
-  }
 }
 
 func interposedProcAddress(
@@ -76,9 +56,6 @@ func interposedProcAddress(
   case "vkCreateSwapchainKHR":
     unsafe unsafeBitCast(
       createSwapchain as PFN_vkCreateSwapchainKHR, to: UnsafeMutableRawPointer.self)
-  case "vkAcquireNextImageKHR":
-    unsafe unsafeBitCast(
-      acquireNextImage as PFN_vkAcquireNextImageKHR, to: UnsafeMutableRawPointer.self)
   default:
     unsafe unsafeBitCast(
       vkGetInstanceProcAddr(OpaquePointer(instance), name), to: UnsafeMutableRawPointer?.self)
@@ -126,10 +103,8 @@ private func getSurfaceCapabilities(
   let result = unsafe vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, capabilities)
   if result == VK_SUCCESS, let named = unsafe surface, let limits = unsafe capabilities?.pointee {
     nonisolated(unsafe) let surface: OpaquePointer = unsafe named
-    nonisolated(unsafe) let device: OpaquePointer? = unsafe device
     let extent = MainActor.assumeIsolated {
-      unsafe VulkanInterposer.windows[surface]?.device = device
-      return unsafe VulkanInterposer.currentExtent(of: surface, limits: limits)
+      unsafe VulkanInterposer.currentExtent(of: surface, limits: limits)
     }
     unsafe capabilities?.pointee.currentExtent = extent
   }
@@ -142,31 +117,13 @@ private func createSwapchain(
   swapchain: UnsafeMutablePointer<VkSwapchainKHR?>?
 ) -> VkResult {
   let result = unsafe vkCreateSwapchainKHR(device, info, allocator, swapchain)
-  if result == VK_SUCCESS, let info = unsafe info?.pointee, let made = unsafe swapchain?.pointee,
-    let named = unsafe info.surface
-  {
+  if result == VK_SUCCESS, let info = unsafe info?.pointee, let named = unsafe info.surface {
     let extent = unsafe PixelSize(
       width: Int(info.imageExtent.width), height: Int(info.imageExtent.height))
     nonisolated(unsafe) let surface: OpaquePointer = unsafe named
-    nonisolated(unsafe) let made: OpaquePointer = unsafe made
     MainActor.assumeIsolated {
-      unsafe VulkanInterposer.windows[surface]?.swapchain = made
       unsafe VulkanInterposer.windows[surface]?.swapchainExtent = extent
     }
   }
   return result
-}
-
-private func acquireNextImage(
-  device: VkDevice?, swapchain: VkSwapchainKHR?, timeout: UInt64, semaphore: VkSemaphore?,
-  fence: VkFence?,
-  index: UnsafeMutablePointer<UInt32>?
-) -> VkResult {
-  nonisolated(unsafe) let asked: OpaquePointer? = unsafe swapchain
-  let isOutOfDate = MainActor.assumeIsolated {
-    unsafe asked.map { unsafe VulkanInterposer.isOutOfDate($0) } ?? false
-  }
-  // Before any image is taken, so that none is left behind; Impeller answers by making the swapchain anew.
-  if isOutOfDate { return VK_ERROR_OUT_OF_DATE_KHR }
-  return unsafe vkAcquireNextImageKHR(device, swapchain, timeout, semaphore, fence, index)
 }

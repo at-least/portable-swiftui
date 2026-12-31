@@ -28,6 +28,46 @@ public struct GlyphInfo: Hashable, Sendable {
   public var isEllipsis: Bool
 }
 
+/// Height mode for selection rectangles returned by `Paragraph.rects(forRange:heightStyle:widthStyle:)`.
+public enum RectHeightStyle: Sendable {
+  case tight
+  case max
+  case includeLineSpacingMiddle
+  case includeLineSpacingTop
+  case includeLineSpacingBottom
+  case strut
+
+  var c: ImpellerRectHeightStyle {
+    switch self {
+    case .tight: kImpellerRectHeightStyleTight
+    case .max: kImpellerRectHeightStyleMax
+    case .includeLineSpacingMiddle: kImpellerRectHeightStyleIncludeLineSpacingMiddle
+    case .includeLineSpacingTop: kImpellerRectHeightStyleIncludeLineSpacingTop
+    case .includeLineSpacingBottom: kImpellerRectHeightStyleIncludeLineSpacingBottom
+    case .strut: kImpellerRectHeightStyleStrut
+    }
+  }
+}
+
+/// Width mode for selection rectangles returned by `Paragraph.rects(forRange:heightStyle:widthStyle:)`.
+public enum RectWidthStyle: Sendable {
+  case tight
+  case max
+
+  var c: ImpellerRectWidthStyle {
+    switch self {
+    case .tight: kImpellerRectWidthStyleTight
+    case .max: kImpellerRectWidthStyleMax
+    }
+  }
+}
+
+/// One bounding box and writing direction returned by `Paragraph.rects(forRange:heightStyle:widthStyle:)`.
+public struct TextBox: Hashable, Sendable {
+  public var rect: Rect
+  public var direction: WritingDirection
+}
+
 /// Shaped and wrapped text. Every index is in UTF-16 code units.
 @MainActor
 public final class Paragraph {
@@ -57,6 +97,35 @@ public final class Paragraph {
     var c = ImpellerRange()
     unsafe ImpellerParagraphGetWordBoundary(handle.pointer, codeUnit, &c)
     return UTF16Range(start: Int(c.start), end: Int(c.end))
+  }
+
+  /// Selection boxes covering `[range.start, range.end)` in UTF-16 code units.
+  public func rects(
+    forRange range: UTF16Range,
+    heightStyle: RectHeightStyle = .tight,
+    widthStyle: RectWidthStyle = .tight
+  ) -> [TextBox] {
+    guard range.end > range.start else { return [] }
+    let count = unsafe ImpellerParagraphGetRectsForRange(
+      handle.pointer, range.start, range.end, heightStyle.c, widthStyle.c, nil, 0)
+    guard count > 0 else { return [] }
+    var raw = Array(
+      repeating: ImpellerTextBox(
+        rect: ImpellerRect(x: 0, y: 0, width: 0, height: 0),
+        direction: kImpellerTextDirectionLTR),
+      count: count)
+    let written = raw.withUnsafeMutableBufferPointer { buffer in
+      unsafe ImpellerParagraphGetRectsForRange(
+        handle.pointer, range.start, range.end, heightStyle.c, widthStyle.c, buffer.baseAddress,
+        buffer.count)
+    }
+    let finalCount = min(written, raw.count)
+    return (0..<finalCount).map { index in
+      let box = raw[index]
+      return TextBox(
+        rect: Rect(x: box.rect.x, y: box.rect.y, width: box.rect.width, height: box.rect.height),
+        direction: box.direction == kImpellerTextDirectionRTL ? .rightToLeft : .leftToRight)
+    }
   }
 
   public func lineMetrics() throws(ImpellerError) -> [LineMetrics] {

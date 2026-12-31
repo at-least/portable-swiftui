@@ -82,6 +82,11 @@ public final class ParagraphStyle {
   public func setEllipsis(_ ellipsis: String) {
     unsafe ImpellerParagraphStyleSetEllipsis(handle.pointer, ellipsis)
   }
+
+  /// Additional horizontal space (in points; may be negative) placed between adjacent glyphs.
+  public func setLetterSpacing(_ spacing: Double) {
+    unsafe ImpellerParagraphStyleSetLetterSpacing(handle.pointer, spacing)
+  }
 }
 
 @MainActor

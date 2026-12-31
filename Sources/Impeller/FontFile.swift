@@ -156,8 +156,8 @@ public struct FontFile: Sendable {
     }
   }
 
-  /// impeller.h calls `on_release` nullable, but Impeller calls it unasked and a NULL one crashes the process.
+  /// Safe to pass `on_release: nil` with the pinned `at-least/impeller-natives` release, which guards the callback.
   var mapping: ImpellerMapping {
-    unsafe ImpellerMapping(data: base, length: UInt64(byteCount), on_release: { _ in })
+    unsafe ImpellerMapping(data: base, length: UInt64(byteCount), on_release: nil)
   }
 }

@@ -2,9 +2,6 @@ import Impeller
 public import SwiftOneUI
 
 /// Draws frames with no window and reads them back.
-///
-/// Meant for tests and single pictures: with the pinned Impeller each image on Vulkan leaves memory behind until the
-/// process ends, which the test anOffscreenImageStillLeavesMemoryBehind measures.
 @MainActor
 public final class OffscreenRenderer {
   private let context: Context

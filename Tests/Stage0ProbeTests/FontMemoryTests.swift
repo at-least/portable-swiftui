@@ -20,13 +20,12 @@ struct FontMemoryTests {
     #expect(thousandMore - first < 8 * mebibyte)
   }
 
-  /// A fault of this Impeller: on Vulkan it lets go of what a draw took only as a swapchain gives its next image, so an
-  /// offscreen image leaves some memory behind, as a window's frame does not. The test fails with the first Impeller
-  /// that has it mended; then this is to say "< 1_000", and OffscreenRenderer's comment goes.
-  @Test func anOffscreenImageStillLeavesMemoryBehind() async throws {
+  /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local
+  /// caches (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory (unpatched
+  /// Impeller kept 15-57 kB per image; patched keeps ~0.5-1.3 kB per image from allocator variance).
+  @Test func anOffscreenImageReleasesItsMemory() async throws {
     let kept = try await ProbeApp.run("offscreen-memory", on: .headless).number(
       "bytes-kept-of-an-image")
-    #expect(kept > 1_000)
-    #expect(kept < 100_000)
+    #expect(kept < 4_096)
   }
 }

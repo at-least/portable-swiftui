@@ -125,9 +125,17 @@ public struct Font: Hashable, Sendable {
     Font(size: size, weight: weight, families: families)
   }
 
-  internal func resolvedTextStyle(defaultFamilies: [String], color: Color) -> TextStyle {
-    TextStyle(families: families ?? defaultFamilies, size: size, weight: weight, color: color)
+  internal func resolvedTextStyle(
+    defaultFamilies: [String], color: Color, tracking: Double = 0
+  ) -> TextStyle {
+    TextStyle(
+      families: families ?? defaultFamilies, size: size, weight: weight, color: color,
+      letterSpacing: tracking)
   }
+}
+
+private struct TrackingKey: EnvironmentKey {
+  static let defaultValue: Double = 0
 }
 
 private struct AppearsActiveKey: EnvironmentKey {
@@ -292,5 +300,18 @@ extension View {
   /// Sets the default foreground color for `Text` and `Shape` views in this subtree.
   public func foregroundStyle(_ color: Color) -> EnvironmentModifierView<Self> {
     environment(\.foregroundStyle, color)
+  }
+
+  /// Sets the inter-character tracking (letter spacing, in points) for `Text` views in this subtree.
+  public func tracking(_ tracking: Double) -> EnvironmentModifierView<Self> {
+    environment(\.tracking, tracking)
+  }
+}
+
+extension EnvironmentValues {
+  /// Inter-character tracking (letter spacing, in points) applied to `Text` views.
+  public var tracking: Double {
+    get { self[TrackingKey.self] }
+    set { self[TrackingKey.self] = newValue }
   }
 }

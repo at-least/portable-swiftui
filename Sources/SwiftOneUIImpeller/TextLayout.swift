@@ -4,8 +4,8 @@ public import SwiftOneUI
 /// A text shaped and wrapped, and the questions an editor asks of it. Everything is in points from the text's own top
 /// left corner.
 ///
-/// Impeller has no call for a caret's place or for the rectangles of a range. Both are computed here from the bounds of
-/// the grapheme clusters and the metrics of the lines.
+/// Caret placement and line-spanning selection rects are computed here from grapheme cluster bounds and line metrics;
+/// `Impeller.Paragraph.rects(forRange:)` is also available directly via the pinned `at-least/impeller-natives` release.
 @MainActor
 public final class TextLayout {
   public let text: String
@@ -22,6 +22,9 @@ public final class TextLayout {
       runStyle.setFontFamily(run.family)
       runStyle.setFontSize(Float(style.size))
       runStyle.setFontWeight(Impeller.FontWeight(style.weight))
+      if style.letterSpacing != 0 {
+        runStyle.setLetterSpacing(style.letterSpacing)
+      }
       builder.pushStyle(runStyle)
       builder.addText(run.text)
       builder.popStyle()

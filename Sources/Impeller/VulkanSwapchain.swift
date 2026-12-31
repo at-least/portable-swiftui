@@ -7,11 +7,16 @@ public final class VulkanSwapchain {
   private let handle: MainThreadHandle
   private nonisolated(unsafe) let surface: OpaquePointer
 
-  /// What the window measures in pixels. The next surface has this size where the window system leaves the size to the
-  /// program (Wayland), and the window's own size elsewhere (X11).
+  /// What the window measures in pixels. Updates Impeller's swapchain surface size directly via
+  /// `ImpellerVulkanSwapchainUpdateSurfaceSize` and tracks the size for surfaces whose Vulkan
+  /// `currentExtent` stays undefined.
   public var size: PixelSize {
     get { unsafe VulkanInterposer.windows[surface]?.size ?? PixelSize(width: 0, height: 0) }
-    set { unsafe VulkanInterposer.windows[surface]?.size = newValue }
+    set {
+      unsafe VulkanInterposer.windows[surface]?.size = newValue
+      var cSize = ImpellerISize(width: Int64(newValue.width), height: Int64(newValue.height))
+      unsafe ImpellerVulkanSwapchainUpdateSurfaceSize(handle.pointer, &cSize)
+    }
   }
 
   /// The size of the images that the window is shown from; nil before the first.
@@ -28,6 +33,8 @@ public final class VulkanSwapchain {
       unsafe VulkanInterposer.windows[surface] = nil
       throw .refused(function: "ImpellerVulkanSwapchainCreateNew")
     }
+    var cSize = ImpellerISize(width: Int64(size.width), height: Int64(size.height))
+    unsafe ImpellerVulkanSwapchainUpdateSurfaceSize(pointer, &cSize)
     unsafe self.surface = unsafe surface
     let key = Int(bitPattern: surface)
     unsafe handle = MainThreadHandle(pointer) { pointer in
@@ -46,6 +53,15 @@ public final class VulkanSwapchain {
     let pointer = unsafe ImpellerVulkanSwapchainAcquireNextSurfaceNew(handle.pointer)
     let created = unsafe try created(pointer, by: "ImpellerVulkanSwapchainAcquireNextSurfaceNew")
     return unsafe WindowSurface(MainThreadHandle(created) { unsafe ImpellerSurfaceRelease($0) })
+  }
+
+  /// The next surface to draw on, returning `nil` if no image becomes ready within `timeoutNanoseconds`.
+  public func nextSurface(timeoutNanoseconds: UInt64) -> WindowSurface? {
+    guard
+      let pointer = unsafe ImpellerVulkanSwapchainAcquireNextSurfaceWithTimeoutNew(
+        handle.pointer, timeoutNanoseconds)
+    else { return nil }
+    return unsafe WindowSurface(MainThreadHandle(pointer) { unsafe ImpellerSurfaceRelease($0) })
   }
 
   /// A swapchain on a surface of VK_EXT_headless_surface, which leaves the size to the program as Wayland's does, for

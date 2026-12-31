@@ -7,8 +7,8 @@
 #   scripts/fetch-impeller.sh [<folder>]
 set -euo pipefail
 
-release='3.50.2-7ba05ddf9b-p44bab604'
-base="https://github.com/shinyorg/impeller-natives/releases/download/${release}"
+release='3.50.2-7ba05ddf9b-p3993ccf3'
+base="https://github.com/at-least/impeller-natives/releases/download/${release}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 store="${root}/.impeller"
@@ -33,19 +33,19 @@ esac
 case "${platform}-${processor}" in
   linux-x86_64)
     rid=linux-x64
-    wanted=bacf9a052e47c74fcade8e0c90fe8b2c5e77ab9011ad4d34831fc9aea2d2e31a
+    wanted=804dff88fbc69a34786524e7c0ce7a1769c82f1e2aa8e0f50ef2a61d1c9681a4
     ;;
   linux-aarch64)
     rid=linux-arm64
-    wanted=3541134958326809e1ecce4bcd99e7da90f2be46b901ddd3d32a898e67796eea
+    wanted=b543799ab7c7009fbff617d6aecd4700075c58f9cb2f27b72a6f70d344af34fb
     ;;
   windows-x86_64)
     rid=win-x64
-    wanted=3f997497e02521a6b674582120fcd7cf3b89bd7609cb146f10e00e32f456223b
+    wanted=3d4fc410733b98ca194d96c453db4f017763dbf32c918ad269321aec29801c15
     ;;
   windows-aarch64)
     rid=win-arm64
-    wanted=cdd3e278840370ed8734137b112daf028081467f1f155f5509f0b43d2f5a1c63
+    wanted=25b4762e7d3aff163da5b2013e38c3e2c9a6d81cf2782247976dba9705a35739
     ;;
   *)
     echo "fetch-impeller: no pinned Impeller for ${platform}-${processor}; add its rid and SHA256 to scripts/fetch-impeller.sh" >&2
@@ -125,9 +125,12 @@ elif [[ "${rid}" == win-* ]]; then
       ;;
   esac
   dll="${store}/${rid}/lib/impeller.dll"
+  bundled_import_lib="${store}/${rid}/lib/impeller.dll.lib"
   def="${store}/${rid}/lib/impeller.def"
   import_lib="${store}/${rid}/lib/impeller.lib"
-  if command -v llvm-readobj >/dev/null 2>&1; then
+  if [[ -f "${bundled_import_lib}" ]]; then
+    cp -f "${bundled_import_lib}" "${import_lib}"
+  elif command -v llvm-readobj >/dev/null 2>&1; then
     functions="$(llvm-readobj --coff-exports "${dll}" | awk '/^[[:space:]]*Name:[[:space:]]*Impeller/ { print $2 }')"
   elif command -v python3 >/dev/null 2>&1; then
     functions="$(python3 - "${dll}" <<'PY'
@@ -182,28 +185,30 @@ PY
     echo "fetch-impeller: neither llvm-readobj nor python3 is available to read exports from ${dll}" >&2
     exit 1
   fi
-  if [[ -z "${functions}" ]]; then
-    echo "fetch-impeller: ${dll} exports no function named Impeller…" >&2
-    exit 1
-  fi
-  {
-    echo "LIBRARY impeller.dll"
-    echo "EXPORTS"
-    awk '{ print "  " $1 }' <<<"${functions}"
-  } >"${def}"
-  if command -v llvm-dlltool >/dev/null 2>&1; then
-    llvm-dlltool -m "${machine}" -d "${def}" -l "${import_lib}"
-  elif command -v lib.exe >/dev/null 2>&1; then
-    def_arg="${def}"
-    lib_arg="${import_lib}"
-    if command -v cygpath >/dev/null 2>&1; then
-      def_arg="$(cygpath -w "${def}")"
-      lib_arg="$(cygpath -w "${import_lib}")"
+  if [[ ! -f "${bundled_import_lib}" ]]; then
+    if [[ -z "${functions}" ]]; then
+      echo "fetch-impeller: ${dll} exports no function named Impeller…" >&2
+      exit 1
     fi
-    lib.exe "/def:${def_arg}" "/out:${lib_arg}" "/machine:${msvc_machine}"
-  else
-    echo "fetch-impeller: neither llvm-dlltool nor lib.exe is available to generate ${import_lib}" >&2
-    exit 1
+    {
+      echo "LIBRARY impeller.dll"
+      echo "EXPORTS"
+      awk '{ print "  " $1 }' <<<"${functions}"
+    } >"${def}"
+    if command -v llvm-dlltool >/dev/null 2>&1; then
+      llvm-dlltool -m "${machine}" -d "${def}" -l "${import_lib}"
+    elif command -v lib.exe >/dev/null 2>&1; then
+      def_arg="${def}"
+      lib_arg="${import_lib}"
+      if command -v cygpath >/dev/null 2>&1; then
+        def_arg="$(cygpath -w "${def}")"
+        lib_arg="$(cygpath -w "${import_lib}")"
+      fi
+      lib.exe "/def:${def_arg}" "/out:${lib_arg}" "/machine:${msvc_machine}"
+    else
+      echo "fetch-impeller: neither llvm-dlltool nor lib.exe is available to generate ${import_lib}" >&2
+      exit 1
+    fi
   fi
 fi
 

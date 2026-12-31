@@ -11,12 +11,18 @@ public struct TextStyle: Hashable, Sendable {
   public var size: Double
   public var weight: FontWeight
   public var color: Color
+  /// Extra horizontal spacing (in points; may be negative) between adjacent glyphs.
+  public var letterSpacing: Double
 
-  public init(families: [String], size: Double, weight: FontWeight = .regular, color: Color) {
+  public init(
+    families: [String], size: Double, weight: FontWeight = .regular, color: Color,
+    letterSpacing: Double = 0
+  ) {
     self.families = families
     self.size = size
     self.weight = weight
     self.color = color
+    self.letterSpacing = letterSpacing
   }
 }
 
@@ -119,8 +125,11 @@ extension DrawOp: CustomStringConvertible {
     case .shadow(let rect, let radius, let elevation, let color):
       "shadow \(words(rect)) radius=\(short(radius)) elevation=\(short(elevation)) \(words(color))"
     case .text(let string, let style, let point, let width):
-      "text \(string.debugDescription) at=(\(short(point.x)), \(short(point.y))) width=\(short(width)) "
-        + "font=\(style.families) size=\(short(style.size)) weight=\(style.weight) \(words(style.color))"
+      "text \(string.debugDescription) at=(\(short(point.x)), \(short(point.y))) "
+        + "width=\(short(width)) font=\(style.families) size=\(short(style.size)) "
+        + "weight=\(style.weight)"
+        + "\(style.letterSpacing == 0 ? "" : " tracking=\(short(style.letterSpacing))") "
+        + "\(words(style.color))"
     case .scale(let x, let y): "scale x=\(short(x)) y=\(short(y))"
     case .rotate(let degrees): "rotate degrees=\(short(degrees))"
     case .saveLayer(let bounds, let opacity):

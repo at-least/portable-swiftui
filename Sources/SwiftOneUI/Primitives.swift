@@ -434,7 +434,8 @@ extension Text: GraphReconcilable {
     let text = content
     let style = environment.font.resolvedTextStyle(
       defaultFamilies: environment.defaultFontFamilies,
-      color: environment.foregroundStyle)
+      color: environment.foregroundStyle,
+      tracking: environment.tracking)
     let measurer = graph.textMeasurer
     node.layoutSpec = .leaf { proposal in
       measurer.measure(text, style: style, proposedWidth: proposal.width)
