@@ -1,0 +1,17 @@
+# swift-one-ui's Debian 13 packages: every word not after a # is a package.
+# Sections are headed by a line that is only `# build` or `# run`:
+#   build  to build and test swift-one-ui on Linux build machines; dotfiles-setup --system installs them
+#   run    what a consumer loads at run time
+
+# build
+# curl and pkg-config fetch pinned Impeller artifacts and locate system C libraries
+curl pkg-config
+# SDL3, Fontconfig, and Vulkan development headers for CSDL3, system font discovery, and Impeller Vulkan
+libsdl3-dev libfontconfig-dev libvulkan-dev
+# Mesa Vulkan drivers (including lavapipe software Vulkan) for headless Linux rendering tests
+mesa-vulkan-drivers
+# Noto CJK fonts for CJK font discovery verification
+fonts-noto-cjk
+
+# run
+libc6 libstdc++6 libgcc-s1 libfontconfig1 libvulkan1 libsdl3-0

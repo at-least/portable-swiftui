@@ -1,0 +1,11 @@
+# swift-one-ui's Homebrew formulae on macOS (the mini and the air).
+# Sections are headed by a line that is only `# build` or `# run`:
+#   build  what `one-gate test` needs on macOS; dotfiles-setup --system installs them
+#   run    what a consumer loads at run time
+
+# build
+pkg-config
+sdl3
+
+# run
+sdl3

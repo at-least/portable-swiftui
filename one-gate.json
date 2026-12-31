@@ -1,0 +1,33 @@
+{
+  "systems": ["linux", "macOS"],
+  "parts": [
+    {
+      "part": "repo",
+      "why": "repository configuration checked before Stage 0 adds the Swift package",
+      "checks": [
+        {
+          "check": "no-merge-markers",
+          "refuse-lines": {
+            "pattern": "^(<<<<<<<|=======|>>>>>>>)",
+            "among": ["README.md", "AGENTS.md", "PLAN.md", "debian/packages.txt", "macos/packages.txt"]
+          },
+          "fix": "resolve the git conflict marker above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "package-lists",
+          "why": "confirm debian/packages.txt and macos/packages.txt stay valid under the section format",
+          "run": [
+            "awk",
+            "/^# (build|run|server)[[:space:]]*$/ { s=$2; next } { sub(/#.*/, \"\") } NF && s == \"\" { exit 1 }",
+            "debian/packages.txt",
+            "macos/packages.txt"
+          ],
+          "reads": ["debian/packages.txt", "macos/packages.txt"],
+          "fix": "put every package under a # build, # run or # server heading in debian/packages.txt and macos/packages.txt"
+        }
+      ]
+    }
+  ]
+}
