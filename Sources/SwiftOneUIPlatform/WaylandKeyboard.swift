@@ -226,4 +226,13 @@
       return text
     }
   }
+#else
+  /// Stub allowing Linux-gated `Stage2PlatformInteractionTests` to compile without `#if` in `Tests/`.
+  @MainActor
+  final class WaylandKeyboard {
+    init() throws { throw PlatformError.unsupportedPlatform }
+    func loadKeymap(string: String) -> Bool { false }
+    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {}
+    func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] { [] }
+  }
 #endif
