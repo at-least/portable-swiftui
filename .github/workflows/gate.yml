@@ -68,28 +68,19 @@ jobs:
           }
           Write-Host "Found lavapipe ICD: $($icd.FullName)"
           Get-Content $icd.FullName
-          Get-ChildItem $icd.DirectoryName | Select-Object Name, Length
-          $manifest = Get-Content $icd.FullName -Raw | ConvertFrom-Json
-          $libPath = $manifest.ICD.library_path
-          if (-not [System.IO.Path]::IsPathRooted($libPath)) {
-            $candidate = Join-Path $icd.DirectoryName $libPath
-            if (-not (Test-Path $candidate)) {
-              $foundDll = Get-ChildItem -Path $mesaDir -Recurse -Filter "vulkan_lvp.dll" | Select-Object -First 1
-              if (-not $foundDll) {
-                throw "Could not find vulkan_lvp.dll referenced by $($icd.FullName)"
-              }
-              $candidate = $foundDll.FullName
+          $dllPath = Join-Path $icd.DirectoryName "vulkan_lvp.dll"
+          if (-not (Test-Path $dllPath)) {
+            $foundDll = Get-ChildItem -Path $mesaDir -Recurse -Filter "vulkan_lvp.dll" | Select-Object -First 1
+            if (-not $foundDll) {
+              throw "Could not find vulkan_lvp.dll in extracted Mesa archive"
             }
-            $manifest.ICD.library_path = (Resolve-Path $candidate).Path
-            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $icd.FullName -Encoding utf8
-            Write-Host "Updated ICD manifest:"
-            Get-Content $icd.FullName
+            Copy-Item $foundDll.FullName -Destination $dllPath -Force
           }
-          "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # GitHub Actions Windows runners run elevated, where the Khronos Vulkan loader
+          # ignores VK_DRIVER_FILES / VK_ICD_FILENAMES; register the ICD in HKLM instead.
+          New-Item -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Force | Out-Null
+          New-ItemProperty -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
           $icd.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          $env:VK_DRIVER_FILES = $icd.FullName
-          $env:VK_ICD_FILENAMES = $icd.FullName
           $env:VK_LOADER_DEBUG = "error,warn,driver"
           $env:PATH = "$($icd.DirectoryName);C:\VulkanSDK\1.4.370.0\Bin;$env:PATH"
           $vulkanInfo = "C:\VulkanSDK\1.4.370.0\Bin\vulkaninfoSDK.exe"
