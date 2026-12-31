@@ -79,6 +79,7 @@ let package = Package(
         "SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUIPlatform", "Impeller", "TestSupport",
         "Stage0ProbeApp",
       ],
+      resources: [.copy("Snapshots")],
       swiftSettings: strict),
   ]
 )
