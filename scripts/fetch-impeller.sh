@@ -220,7 +220,17 @@ if [[ "${rid}" == win-* ]]; then
   fi
 fi
 mkdir -p "${folder}"
-cat >"${folder}/impeller.pc" <<PC
+if [[ "${rid}" == win-* ]]; then
+  # SwiftPM's Windows .pc parser treats ':' in drive-letter variable definitions as a syntax error, so emit direct flags.
+  cat >"${folder}/impeller.pc" <<PC
+Name: impeller
+Description: Flutter's standalone Impeller renderer
+Version: ${release%%-*}
+Cflags: -I${pc_prefix}/include
+Libs: -L${pc_libdir} -limpeller
+PC
+else
+  cat >"${folder}/impeller.pc" <<PC
 prefix=${pc_prefix}
 libdir=${pc_libdir}
 includedir=\${prefix}/include
@@ -231,4 +241,5 @@ Version: ${release%%-*}
 Cflags: -I\${includedir}
 Libs: -L\${libdir} -limpeller
 PC
+fi
 echo "fetch-impeller: wrote ${folder}/impeller.pc"

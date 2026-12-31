@@ -17,11 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Swift 6.2.4
+      - name: Install Swift 6.4.3
         uses: compnerd/gha-setup-swift@v0.5.1
         with:
-          swift-version: swift-6.2.4-release
-          swift-build: 6.2.4-RELEASE
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
           build_arch: amd64
 
       - name: Install pkg-config
