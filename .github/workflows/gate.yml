@@ -17,6 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Disable Windows Defender real-time scanning
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+
       - name: Install Swift 6.4.3
         uses: compnerd/gha-setup-swift@v0.5.1
         with:
@@ -78,15 +82,15 @@ jobs:
         shell: pwsh
         run: |
           swift --version
-          swift build --build-tests
+          swift build --build-system native --build-tests
 
       - name: Run unit tests
         shell: pwsh
         run: |
-          swift test --skip-build --filter SwiftOneUITests
-          swift test --skip-build --filter SwiftOneUIComponentsTests
+          swift test --build-system native --skip-build --filter SwiftOneUITests
+          swift test --build-system native --skip-build --filter SwiftOneUIComponentsTests
 
       - name: Run Windows platform, DirectWrite, and Vulkan probe tests
         shell: pwsh
         run: |
-          swift test --skip-build --filter Stage0ProbeTests
+          swift test --build-system native --skip-build --filter Stage0ProbeTests

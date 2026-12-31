@@ -248,8 +248,15 @@ struct FileDialogTests {
         printf "(objectpath '/org/freedesktop/portal/desktop/request/1_5/%s',)\\n" "$token"
       fi
       """
-    try Data(script.utf8).write(to: fakeGDBus)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeGDBus.path)
+    let writeScript: (String, URL) throws -> Void = { contents, destination in
+      let staging = destination.deletingLastPathComponent().appending(
+        path: ".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
+      try Data(contents.utf8).write(to: staging, options: .atomic)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: staging.path)
+      try FileManager.default.moveItem(at: staging, to: destination)
+    }
+    try writeScript(script, fakeGDBus)
 
     let runner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
@@ -269,9 +276,7 @@ struct FileDialogTests {
       fi
       """
     let oversizedGDBus = tempDir.appending(path: "oversized-gdbus")
-    try Data(oversizedScript.utf8).write(to: oversizedGDBus)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o755], ofItemAtPath: oversizedGDBus.path)
+    try writeScript(oversizedScript, oversizedGDBus)
 
     let boundedRunner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
@@ -296,9 +301,7 @@ struct FileDialogTests {
       exec sleep 10
       """
     let hangingGDBus = tempDir.appending(path: "hanging-gdbus")
-    try Data(hangingScript.utf8).write(to: hangingGDBus)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o755], ofItemAtPath: hangingGDBus.path)
+    try writeScript(hangingScript, hangingGDBus)
 
     let cancellableRunner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
