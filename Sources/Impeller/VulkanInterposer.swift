@@ -97,8 +97,21 @@ private func createInstance(
     VulkanInterposer.impellersInstanceExtensions = own
     return VulkanInterposer.wantedInstanceExtensions.filter { !own.contains($0) }
   }
-  let names = unsafe (own + added).map { unsafe strdup($0) }
-  defer { for unsafe name in unsafe names { unsafe free(name) } }
+  let names: [UnsafeMutablePointer<CChar>] = unsafe (own + added).map { text in
+    let utf8 = text.utf8CString
+    let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: utf8.count)
+    utf8.withUnsafeBufferPointer { source in
+      if let base = source.baseAddress {
+        unsafe buffer.initialize(from: base, count: utf8.count)
+      }
+    }
+    return unsafe buffer
+  }
+  defer {
+    for unsafe name in unsafe names {
+      unsafe name.deallocate()
+    }
+  }
   return unsafe names.map { unsafe UnsafePointer($0) }.withUnsafeBufferPointer { names in
     unsafe info.enabledExtensionCount = UInt32(names.count)
     unsafe info.ppEnabledExtensionNames = names.baseAddress

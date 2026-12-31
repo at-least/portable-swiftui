@@ -7,6 +7,8 @@ public import SwiftOneUIImpeller
   import CWayland
   import CWaylandProtocols
   import Glibc
+#elseif os(Windows)
+  import WinSDK
 #endif
 
 /// Owns the Wayland connection, single-owner `poll()` main loop, graphics context, input devices, clipboard, and
@@ -46,6 +48,10 @@ public final class Application {
     private var hasPendingScroll = false
     private var currentCursorShape: CursorShape = .default
     private var beforeNextDispatchHook: (@MainActor () -> Void)?
+  #elseif os(Windows)
+    private let win32MainQueue: Win32MainQueue
+    let win32Keyboard = Win32Keyboard()
+    private let win32Clipboard = Win32Clipboard()
   #endif
 
   let fonts: FontRegistry
@@ -100,6 +106,9 @@ public final class Application {
         tearDownWayland()
         throw error
       }
+    #elseif os(Windows)
+      win32EnsureDpiAwareness()
+      win32MainQueue = try Win32MainQueue()
     #else
       throw PlatformError.unsupportedPlatform
     #endif
@@ -109,6 +118,8 @@ public final class Application {
   public var videoDriver: String {
     #if os(Linux)
       return unsafe wlDisplay != nil ? "wayland" : "none"
+    #elseif os(Windows)
+      return "win32"
     #else
       return "none"
     #endif
@@ -129,6 +140,19 @@ public final class Application {
       }
       windows[ObjectIdentifier(window)] = window
       return window
+    #elseif os(Windows)
+      let ctx = try context()
+      let window = try Window(
+        application: self,
+        title: title,
+        size: size,
+        context: ctx,
+        encoder: SceneEncoder(fonts: fonts, context: ctx)
+      ) { [win32MainQueue] in
+        win32MainQueue.wake()
+      }
+      windows[ObjectIdentifier(window)] = window
+      return window
     #else
       throw PlatformError.unsupportedPlatform
     #endif
@@ -144,6 +168,8 @@ public final class Application {
     isStopped = true
     #if os(Linux)
       mainQueue.wake()
+    #elseif os(Windows)
+      win32MainQueue.wake()
     #endif
   }
 
@@ -246,6 +272,48 @@ public final class Application {
           mainQueue.drainWake()
         }
       }
+    #elseif os(Windows)
+      try win32MainQueue.checkIsServed()
+      defer {
+        for window in windows.values { window.close() }
+        windows = [:]
+        madeContext = nil
+      }
+
+      while true {
+        var msg = unsafe MSG()
+        while unsafe PeekMessageW(&msg, nil, 0, 0, UINT(PM_REMOVE)) {
+          if msg.message == UINT(WM_QUIT) {
+            return
+          }
+          _ = unsafe TranslateMessage(&msg)
+          _ = unsafe DispatchMessageW(&msg)
+        }
+
+        win32MainQueue.drainAndRun()
+        for window in windows.values {
+          try window.drawIfNeeded()
+        }
+        if let failure { throw failure }
+        if isStopped { return }
+        if windows.values.contains(where: \.canDraw) { continue }
+
+        var handles: [HANDLE?] = unsafe [win32MainQueue.dispatchHandle, win32MainQueue.wakeHandle]
+        let waitResult = handles.withUnsafeBufferPointer { buffer in
+          unsafe MsgWaitForMultipleObjectsEx(
+            DWORD(buffer.count), buffer.baseAddress, INFINITE, DWORD(QS_ALLINPUT),
+            DWORD(MWMO_INPUTAVAILABLE))
+        }
+        if waitResult == WAIT_OBJECT_0 + 1 {
+          win32MainQueue.drainWake()
+        } else if waitResult == WAIT_FAILED {
+          let code = GetLastError()
+          throw PlatformError.systemCallFailed(
+            function: "MsgWaitForMultipleObjectsEx",
+            code: Int32(bitPattern: code),
+            reason: win32ErrorMessage(code))
+        }
+      }
     #else
       throw PlatformError.unsupportedPlatform
     #endif
@@ -255,6 +323,8 @@ public final class Application {
     get {
       #if os(Linux)
         return unsafe clipboardDevice.getText(display: wlDisplay)
+      #elseif os(Windows)
+        return unsafe win32Clipboard.getText(hwnd: windows.values.first?.hwnd)
       #else
         return ""
       #endif
@@ -263,6 +333,8 @@ public final class Application {
       #if os(Linux)
         clipboardDevice.setText(newValue, serial: lastInputSerial)
         if let display = unsafe wlDisplay { _ = unsafe wl_display_flush(display) }
+      #elseif os(Windows)
+        unsafe win32Clipboard.setText(newValue, hwnd: windows.values.first?.hwnd)
       #endif
     }
   }
@@ -308,13 +380,13 @@ public final class Application {
     #endif
   }
 
-  // MARK: - Wayland internals
+  // MARK: - Platform internals
+
+  func recordFailure(_ error: any Error) {
+    if failure == nil { failure = error }
+  }
 
   #if os(Linux)
-    func recordFailure(_ error: any Error) {
-      if failure == nil { failure = error }
-    }
-
     private func context() throws -> Context {
       if let madeContext { return madeContext }
       let context = try Context.vulkan(
@@ -700,6 +772,14 @@ public final class Application {
       if let target = textInputWindow {
         for event in events { target.dispatchEvent(event) }
       }
+    }
+  #elseif os(Windows)
+    private func context() throws -> Context {
+      if let madeContext { return madeContext }
+      let context = try Context.vulkan(
+        instanceExtensions: ["VK_KHR_surface", "VK_KHR_win32_surface"])
+      madeContext = context
+      return context
     }
   #endif
 }

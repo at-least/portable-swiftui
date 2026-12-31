@@ -3,6 +3,8 @@ import Foundation
 #if os(Linux)
   import Glibc
   import Synchronization
+#elseif os(Windows)
+  import CWin32Support
 #endif
 
 /// A file-type filter presented by a native open or save dialog.
@@ -533,14 +535,22 @@ public enum FileDialog: Sendable {
   public static func open(
     _ options: OpenPanelOptions = OpenPanelOptions()
   ) async throws -> FileDialogResult {
-    try await open(options, runner: makeSystemRunner())
+    #if os(Windows)
+      return try await Win32FileDialog.open(options)
+    #else
+      return try await open(options, runner: makeSystemRunner())
+    #endif
   }
 
   /// Presents a native save-file dialog.
   public static func save(
     _ options: SavePanelOptions = SavePanelOptions()
   ) async throws -> FileDialogResult {
-    try await save(options, runner: makeSystemRunner())
+    #if os(Windows)
+      return try await Win32FileDialog.save(options)
+    #else
+      return try await save(options, runner: makeSystemRunner())
+    #endif
   }
 
   package static func open(
@@ -1499,5 +1509,235 @@ private struct GVariantCursor {
       stdoutTruncated: stdout.truncated,
       stderrTruncated: stderr.truncated
     )
+  }
+#endif
+
+// MARK: - Windows IFileOpenDialog / IFileSaveDialog runner
+
+#if os(Windows)
+  private enum Win32FileDialog {
+    static let maxPathsBytes = 256 * 1024
+    static let maxSinglePathBytes = 32 * 1024
+    static let maxErrorBytes = 1_024
+
+    static func open(_ options: OpenPanelOptions) async throws -> FileDialogResult {
+      try await withCheckedThrowingContinuation { continuation in
+        let thread = Thread {
+          do {
+            continuation.resume(returning: try runOpenSync(options))
+          } catch {
+            continuation.resume(throwing: error)
+          }
+        }
+        thread.name = "swift-one-ui.file-dialog.open"
+        thread.start()
+      }
+    }
+
+    static func save(_ options: SavePanelOptions) async throws -> FileDialogResult {
+      try await withCheckedThrowingContinuation { continuation in
+        let thread = Thread {
+          do {
+            continuation.resume(returning: try runSaveSync(options))
+          } catch {
+            continuation.resume(throwing: error)
+          }
+        }
+        thread.name = "swift-one-ui.file-dialog.save"
+        thread.start()
+      }
+    }
+
+    private static func runOpenSync(_ options: OpenPanelOptions) throws -> FileDialogResult {
+      var pathsBuffer = [CChar](repeating: 0, count: maxPathsBytes)
+      var errorBuffer = [CChar](repeating: 0, count: maxErrorBytes)
+      var pathCount: Int = 0
+      let filters = normalizedFilters(options.filters)
+
+      let status = unsafe withOptionalCString(options.title) { titlePtr in
+        unsafe withOptionalCString(options.defaultDirectory) { dirPtr in
+          unsafe withWin32FilterSpecs(filters) { specsPtr, specCount in
+            unsafe pathsBuffer.withUnsafeMutableBufferPointer { pathsPtr in
+              unsafe errorBuffer.withUnsafeMutableBufferPointer { errPtr in
+                guard let pathsBase = unsafe pathsPtr.baseAddress,
+                  let errBase = unsafe errPtr.baseAddress
+                else { return Int32(-1) }
+                return unsafe swiftoneui_win32_open_file_dialog(
+                  titlePtr,
+                  dirPtr,
+                  options.allowsMultipleSelection ? 1 : 0,
+                  options.canChooseDirectories ? 1 : 0,
+                  specsPtr,
+                  specCount,
+                  pathsBase,
+                  pathsPtr.count,
+                  &pathCount,
+                  errBase,
+                  errPtr.count)
+              }
+            }
+          }
+        }
+      }
+
+      switch status {
+      case 0:
+        return .selected(parseMultiString(pathsBuffer, count: pathCount))
+      case 1:
+        return .cancelled
+      default:
+        let message = unsafe errorBuffer.withUnsafeBufferPointer { ptr in
+          guard let base = unsafe ptr.baseAddress else { return "" }
+          return unsafe String(cString: base)
+        }
+        throw FileDialogError.executionFailed(status: status, stderr: message)
+      }
+    }
+
+    private static func runSaveSync(_ options: SavePanelOptions) throws -> FileDialogResult {
+      var pathBuffer = [CChar](repeating: 0, count: maxSinglePathBytes)
+      var errorBuffer = [CChar](repeating: 0, count: maxErrorBytes)
+      let filters = normalizedFilters(options.filters)
+
+      let status = unsafe withOptionalCString(options.title) { titlePtr in
+        unsafe withOptionalCString(options.defaultDirectory) { dirPtr in
+          unsafe withOptionalCString(options.suggestedFileName) { namePtr in
+            unsafe withWin32FilterSpecs(filters) { specsPtr, specCount in
+              unsafe pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
+                unsafe errorBuffer.withUnsafeMutableBufferPointer { errPtr in
+                  guard let pathBase = unsafe pathPtr.baseAddress,
+                    let errBase = unsafe errPtr.baseAddress
+                  else { return Int32(-1) }
+                  return unsafe swiftoneui_win32_save_file_dialog(
+                    titlePtr,
+                    dirPtr,
+                    namePtr,
+                    specsPtr,
+                    specCount,
+                    pathBase,
+                    pathPtr.count,
+                    errBase,
+                    errPtr.count)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      switch status {
+      case 0:
+        let path = unsafe pathBuffer.withUnsafeBufferPointer { ptr in
+          guard let base = unsafe ptr.baseAddress else { return "" }
+          return unsafe String(cString: base)
+        }
+        return .selected([path])
+      case 1:
+        return .cancelled
+      default:
+        let message = unsafe errorBuffer.withUnsafeBufferPointer { ptr in
+          guard let base = unsafe ptr.baseAddress else { return "" }
+          return unsafe String(cString: base)
+        }
+        throw FileDialogError.executionFailed(status: status, stderr: message)
+      }
+    }
+
+    private static func normalizedFilters(_ filters: [FileTypeFilter]) -> [(
+      label: String, pattern: String
+    )] {
+      filters.compactMap { filter in
+        let patterns = filter.extensions.compactMap { raw -> String? in
+          let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !trimmed.isEmpty else { return nil }
+          if trimmed == "*" {
+            return "*.*"
+          } else if trimmed.hasPrefix("*.") {
+            let suffix = trimmed.dropFirst(2)
+            return suffix.isEmpty ? nil : "*.\(suffix)"
+          } else if trimmed.hasPrefix(".") {
+            let suffix = trimmed.dropFirst(1)
+            return suffix.isEmpty ? nil : "*.\(suffix)"
+          } else {
+            return "*.\(trimmed)"
+          }
+        }
+        guard !patterns.isEmpty else { return nil }
+        return (label: filter.label, pattern: patterns.joined(separator: ";"))
+      }
+    }
+
+    private static func parseMultiString(_ buffer: [CChar], count: Int) -> [String] {
+      guard count > 0 else { return [] }
+      var result: [String] = []
+      result.reserveCapacity(count)
+      var offset = 0
+      while result.count < count && offset < buffer.count {
+        guard buffer[offset] != 0 else { break }
+        let start = offset
+        while offset < buffer.count && buffer[offset] != 0 {
+          offset += 1
+        }
+        let bytes = buffer[start..<offset].map { UInt8(bitPattern: $0) }
+        result.append(String(decoding: bytes, as: UTF8.self))
+        offset += 1
+      }
+      return result
+    }
+
+    private static func withOptionalCString<R>(
+      _ string: String?,
+      _ body: (UnsafePointer<CChar>?) -> R
+    ) -> R {
+      guard let string, !string.isEmpty else {
+        return unsafe body(nil)
+      }
+      return unsafe string.withCString { pointer in
+        unsafe body(pointer)
+      }
+    }
+
+    private static func withWin32FilterSpecs<R>(
+      _ filters: [(label: String, pattern: String)],
+      _ body: (UnsafePointer<SwiftOneUIWin32FileFilter>?, Int) -> R
+    ) -> R {
+      guard !filters.isEmpty else {
+        return unsafe body(nil, 0)
+      }
+      var labelBuffers: [UnsafeMutablePointer<CChar>] = []
+      var patternBuffers: [UnsafeMutablePointer<CChar>] = []
+      var specs: [SwiftOneUIWin32FileFilter] = []
+      labelBuffers.reserveCapacity(filters.count)
+      patternBuffers.reserveCapacity(filters.count)
+      specs.reserveCapacity(filters.count)
+      defer {
+        for unsafe ptr in unsafe labelBuffers { unsafe ptr.deallocate() }
+        for unsafe ptr in unsafe patternBuffers { unsafe ptr.deallocate() }
+      }
+      for filter in filters {
+        let label = unsafe copyCString(filter.label)
+        let pattern = unsafe copyCString(filter.pattern)
+        unsafe labelBuffers.append(label)
+        unsafe patternBuffers.append(pattern)
+        unsafe specs.append(
+          SwiftOneUIWin32FileFilter(
+            label_utf8: UnsafePointer(label),
+            pattern_utf8: UnsafePointer(pattern)))
+      }
+      return unsafe specs.withUnsafeBufferPointer { buffer in
+        unsafe body(buffer.baseAddress, buffer.count)
+      }
+    }
+
+    private static func copyCString(_ text: String) -> UnsafeMutablePointer<CChar> {
+      let utf8 = text.utf8CString
+      let pointer = unsafe UnsafeMutablePointer<CChar>.allocate(capacity: utf8.count)
+      unsafe utf8.withUnsafeBufferPointer { source in
+        if let base = unsafe source.baseAddress {
+          unsafe pointer.initialize(from: base, count: utf8.count)
+        }
+      }
+      return pointer
+    }
   }
 #endif

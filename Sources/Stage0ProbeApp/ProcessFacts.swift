@@ -1,36 +1,95 @@
 import Foundation
 
-/// The memory of this process that is in RAM.
-func residentBytes() throws -> Int {
-  let fields = try String(contentsOfFile: "/proc/self/statm", encoding: .utf8).split(separator: " ")
-  guard fields.count > 1, let pages = Int(fields[1]) else {
-    throw ProbeError(description: "/proc/self/statm has no second number: \(fields)")
-  }
-  return pages * Int(sysconf(Int32(_SC_PAGESIZE)))
-}
+#if os(Windows)
+  import WinSDK
+#endif
 
-/// How often the main thread, whose id on Linux is the process's, went to sleep since it began.
-func mainThreadWaits() throws -> Int {
-  let path = "/proc/self/task/\(getpid())/status"
-  let status = try String(contentsOfFile: path, encoding: .utf8)
-  let line = status.split(separator: "\n").first { $0.hasPrefix("voluntary_ctxt_switches:") }
-  guard let count = line?.split(whereSeparator: \.isWhitespace).last.flatMap({ Int($0) }) else {
-    throw ProbeError(description: "\(path) has no voluntary_ctxt_switches")
+#if os(Linux)
+  /// The memory of this process that is in RAM.
+  func residentBytes() throws -> Int {
+    let fields = try String(contentsOfFile: "/proc/self/statm", encoding: .utf8)
+      .split(separator: " ")
+    guard fields.count > 1, let pages = Int(fields[1]) else {
+      throw ProbeError(description: "/proc/self/statm has no second number: \(fields)")
+    }
+    return pages * Int(sysconf(Int32(_SC_PAGESIZE)))
   }
-  return count
-}
 
-/// The names of this process's threads, skipping any thread that exits between listing and reading.
-func threadNames() throws -> [String] {
-  try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted().compactMap {
-    thread in
-    do {
-      let name = try String(contentsOfFile: "/proc/self/task/\(thread)/comm", encoding: .utf8)
-      return name.trimmingCharacters(in: .newlines)
-    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      return nil
-    } catch let error as POSIXError where error.code == .ENOENT {
-      return nil
+  /// How often the main thread, whose id on Linux is the process's, went to sleep since it began.
+  func mainThreadWaits() throws -> Int {
+    let path = "/proc/self/task/\(getpid())/status"
+    let status = try String(contentsOfFile: path, encoding: .utf8)
+    let line = status.split(separator: "\n").first { $0.hasPrefix("voluntary_ctxt_switches:") }
+    guard let count = line?.split(whereSeparator: \.isWhitespace).last.flatMap({ Int($0) }) else {
+      throw ProbeError(description: "\(path) has no voluntary_ctxt_switches")
+    }
+    return count
+  }
+
+  /// The names of this process's threads, skipping any thread that exits between listing and reading.
+  func threadNames() throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted().compactMap {
+      thread in
+      do {
+        let name = try String(contentsOfFile: "/proc/self/task/\(thread)/comm", encoding: .utf8)
+        return name.trimmingCharacters(in: .newlines)
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        return nil
+      } catch let error as POSIXError where error.code == .ENOENT {
+        return nil
+      }
     }
   }
-}
+#elseif os(Windows)
+  /// The working set size of this process in bytes.
+  func residentBytes() throws -> Int {
+    var counters = PROCESS_MEMORY_COUNTERS()
+    counters.cb = DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)
+    let ok = unsafe withUnsafeMutablePointer(to: &counters) { pointer in
+      unsafe K32GetProcessMemoryInfo(GetCurrentProcess(), pointer, counters.cb)
+    }
+    guard ok != false else {
+      throw ProbeError(
+        description: "K32GetProcessMemoryInfo failed (Win32 error \(GetLastError()))")
+    }
+    return Int(counters.WorkingSetSize)
+  }
+
+  /// Windows does not expose a per-thread voluntary context switch counter without ETW.
+  func mainThreadWaits() throws -> Int {
+    0
+  }
+
+  /// The descriptions of this process's threads, skipping threads that exit or cannot be queried.
+  func threadNames() throws -> [String] {
+    let processID = GetCurrentProcessId()
+    let snapshot = unsafe CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPTHREAD), 0)
+    guard let snapshot, unsafe snapshot != INVALID_HANDLE_VALUE else {
+      throw ProbeError(
+        description: "CreateToolhelp32Snapshot failed (Win32 error \(GetLastError()))")
+    }
+    defer { unsafe CloseHandle(snapshot) }
+
+    var entry = THREADENTRY32()
+    entry.dwSize = DWORD(MemoryLayout<THREADENTRY32>.size)
+    var names: [String] = []
+    var hasEntry = unsafe Thread32First(snapshot, &entry)
+    while hasEntry != false {
+      if entry.th32OwnerProcessID == processID,
+        let thread = unsafe OpenThread(
+          DWORD(THREAD_QUERY_LIMITED_INFORMATION), false, entry.th32ThreadID)
+      {
+        defer { unsafe CloseHandle(thread) }
+        var description: PWSTR?
+        let hr = unsafe GetThreadDescription(thread, &description)
+        if hr >= 0, let description = unsafe description {
+          defer { _ = unsafe LocalFree(HLOCAL(description)) }
+          names.append(unsafe String(decodingCString: description, as: UTF16.self))
+        }
+      }
+      entry.dwSize = DWORD(MemoryLayout<THREADENTRY32>.size)
+      hasEntry = unsafe Thread32Next(snapshot, &entry)
+    }
+    return names.sorted()
+  }
+#endif

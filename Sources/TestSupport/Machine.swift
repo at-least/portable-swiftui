@@ -5,4 +5,10 @@ public enum Machine: Sendable {
   #else
     public static let isLinux = false
   #endif
+
+  #if os(Windows)
+    public static let isWindows = true
+  #else
+    public static let isWindows = false
+  #endif
 }

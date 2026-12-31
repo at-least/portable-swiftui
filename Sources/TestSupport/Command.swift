@@ -62,7 +62,13 @@ public struct Command: Sendable {
     }
     // The whole group, which Foundation makes the program the leader of: the wait below lasts until the last process that
     // the program left behind has ended too.
-    if !isInTime { kill(-process.processIdentifier, SIGKILL) }
+    if !isInTime {
+      #if os(Linux)
+        kill(-process.processIdentifier, SIGKILL)
+      #else
+        process.terminate()
+      #endif
+    }
     process.waitUntilExit()
     let printed = String(decoding: try Data(contentsOf: log), as: UTF8.self)
     let line = ([program] + arguments).joined(separator: " ")
