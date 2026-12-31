@@ -2,6 +2,7 @@ name: gate
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -9,3 +10,87 @@ jobs:
     uses: at-least/one-gate/.github/workflows/gate-on-github.yml@released
     with:
       systems: '["Linux"]'
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Swift 6.2.4
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+
+      - name: Install pkg-config
+        shell: pwsh
+        run: |
+          choco install pkgconfiglite -y --no-progress
+          echo "C:\ProgramData\chocolatey\lib\pkgconfiglite\tools\pkg-config-lite-0.28-1\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install LunarG Vulkan SDK 1.4.370.0
+        shell: pwsh
+        run: |
+          $sdkUrl = "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkansdk-windows-X64-1.4.370.0.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk.exe"
+          Invoke-WebRequest -Uri $sdkUrl -OutFile $installer
+          Start-Process -FilePath $installer -ArgumentList "--root", "C:\VulkanSDK\1.4.370.0", "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -NoNewWindow
+          "VULKAN_SDK=C:\VulkanSDK\1.4.370.0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "C:\VulkanSDK\1.4.370.0\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $pcDir = "$env:GITHUB_WORKSPACE\.pkgconfig"
+          New-Item -ItemType Directory -Force -Path $pcDir | Out-Null
+          $pc = @"
+          prefix=C:/VulkanSDK/1.4.370.0
+          includedir=`${prefix}/Include
+          libdir=`${prefix}/Lib
+
+          Name: Vulkan
+          Description: Vulkan Loader
+          Version: 1.4.370
+          Cflags: -I`${includedir}
+          Libs: -L`${libdir} -lvulkan-1
+          "@
+          [System.IO.File]::WriteAllText("$pcDir\vulkan.pc", $pc.Replace("`r`n", "`n"))
+
+      - name: Install Mesa lavapipe Vulkan driver
+        shell: pwsh
+        run: |
+          $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z"
+          $archive = "$env:RUNNER_TEMP\mesa3d.7z"
+          $mesaDir = "$env:RUNNER_TEMP\mesa3d"
+          Invoke-WebRequest -Uri $mesaUrl -OutFile $archive
+          7z x $archive "-o$mesaDir" -y | Out-Null
+          $icd = Get-ChildItem -Path $mesaDir -Recurse -Filter "lvp_icd*.json" | Select-Object -First 1
+          if (-not $icd) {
+            throw "Could not find lvp_icd*.json in extracted Mesa archive"
+          }
+          Write-Host "Found lavapipe ICD: $($icd.FullName)"
+          "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $icd.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Fetch pinned Impeller and build import library
+        shell: bash
+        run: |
+          scripts/fetch-impeller.sh .impeller
+          echo "PKG_CONFIG_PATH=${GITHUB_WORKSPACE//\\//}/.impeller;${GITHUB_WORKSPACE//\\//}/.pkgconfig" >> "$GITHUB_ENV"
+          echo "${GITHUB_WORKSPACE}\\.impeller\\win-x64\\lib" >> "$GITHUB_PATH"
+          ls -la .impeller/win-x64/lib .impeller
+
+      - name: Build all targets and tests
+        shell: pwsh
+        run: |
+          swift --version
+          swift build --build-tests
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          swift test --skip-build --filter SwiftOneUITests
+          swift test --skip-build --filter SwiftOneUIComponentsTests
+
+      - name: Run Windows platform, DirectWrite, and Vulkan probe tests
+        shell: pwsh
+        run: |
+          swift test --skip-build --filter Stage0ProbeTests

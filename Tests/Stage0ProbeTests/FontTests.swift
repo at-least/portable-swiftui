@@ -91,13 +91,27 @@ struct FontTests {
   }
 
   /// The machine has a color emoji font, of one weight.
-  @Test func aWeightThatTheMachineLacksIsRefused() throws {
+  @Test(.enabled(if: Machine.isLinux, "Noto Color Emoji is installed on Linux"))
+  func aWeightThatTheMachineLacksIsRefused() throws {
     let fonts = try FontRegistry(missingGlyphs: .refused)
     let family = "Noto Color Emoji"
     try fonts.registerSystemFamily(family, weights: [.regular])
     // Each by itself, as Fontconfig answers a bold one with a face to be thickened and a medium one with the regular.
     #expect(throws: FontError.self) { try fonts.registerSystemFamily(family, weights: [.medium]) }
     #expect(throws: FontError.self) { try fonts.registerSystemFamily(family, weights: [.bold]) }
+  }
+
+  @Test(.enabled(if: Machine.isWindows, "DirectWrite resolves Segoe UI on Windows"))
+  func directWriteFindsSegoeUIAndRefusesMissingWeight() throws {
+    let fonts = try FontRegistry(missingGlyphs: .refused)
+    try fonts.registerSystemFamily("Segoe UI", weights: [.regular, .bold])
+    try fonts.registerSystemFamily("Segoe UI Emoji", weights: [.regular])
+    #expect(throws: FontError.self) {
+      try fonts.registerSystemFamily("Segoe UI Emoji", weights: [.medium])
+    }
+    #expect(throws: FontError.self) {
+      try fonts.registerSystemFamily("Segoe UI Emoji", weights: [.bold])
+    }
   }
 
   @Test func aFamilyThatTheMachineLacksIsRefused() throws {

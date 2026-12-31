@@ -3,7 +3,8 @@ import Testing
 
 /// The bound under every probe: a probe that hangs has to fail here and not to hold up the run.
 struct CommandTests {
-  @Test func aCommandAtItsBoundIsKilledWithWhatItStarted() async throws {
+  @Test(.enabled(if: Machine.isLinux, "runs /bin/sh"))
+  func aCommandAtItsBoundIsKilledWithWhatItStarted() async throws {
     let clock = ContinuousClock()
     let began = clock.now
     let error = await #expect(throws: CommandError.self) {
