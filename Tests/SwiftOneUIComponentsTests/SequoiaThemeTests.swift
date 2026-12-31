@@ -86,4 +86,32 @@ import Testing
     #expect(lightLights.zoomColor(windowAppearsActive: false) == lightLights.inactiveFill)
     #expect(lightLights.inactiveFill != darkLights.inactiveFill)
   }
+
+  @Test func `theme tokens expose valid opacities and propagate into blurShadow and squircle ops`()
+  {
+    let light = SequoiaTheme.light
+    let dark = SequoiaTheme.dark
+
+    #expect(light.colors.shadowColor.opacity > 0)
+    #expect(dark.colors.shadowColor.opacity > light.colors.shadowColor.opacity)
+    #expect(light.colors.focusRing.opacity == 0.5)
+    #expect(dark.colors.focusRing.opacity == 0.5)
+
+    let custom = AccentColor.custom(
+      light: Color(red: 0.2, green: 0.4, blue: 0.6, opacity: 0.8),
+      dark: Color(red: 0.3, green: 0.5, blue: 0.7, opacity: 0.9))
+    #expect(custom.pressedColor(for: .light).opacity == 0.8)
+    #expect(custom.pressedColor(for: .dark).opacity == 0.9)
+
+    let buttonOps = SequoiaButtonRenderer().render(
+      title: "OK", style: .default, frame: Rect(x: 0, y: 0, width: 64, height: 22), theme: dark
+    ).drawOps
+    let shadowMatchesTheme = buttonOps.contains {
+      if case .blurShadow(_, _, let continuous, _, _, _, let color) = $0 {
+        return continuous && color == dark.colors.shadowColor
+      }
+      return false
+    }
+    #expect(shadowMatchesTheme)
+  }
 }

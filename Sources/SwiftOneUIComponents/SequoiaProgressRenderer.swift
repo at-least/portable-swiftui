@@ -45,7 +45,7 @@ public struct SequoiaProgressRenderer: Sendable {
           width: filledWidth,
           height: trackH)
         ops.append(.save)
-        ops.append(.clip(trackRect))
+        ops.append(.clipRoundedRect(trackRect, cornerRadius: trackRadius, continuous: false))
         ops.append(.fillRoundedRect(fillRect, cornerRadius: trackRadius, fillColor))
         ops.append(.restore)
       }
@@ -63,7 +63,7 @@ public struct SequoiaProgressRenderer: Sendable {
           width: indicatorWidth,
           height: trackH)
         ops.append(.save)
-        ops.append(.clip(trackRect))
+        ops.append(.clipRoundedRect(trackRect, cornerRadius: trackRadius, continuous: false))
         ops.append(.fillRoundedRect(indicatorRect, cornerRadius: trackRadius, fillColor))
         ops.append(.restore)
       }

@@ -31,19 +31,23 @@ public struct SequoiaButtonRenderer: Sendable {
 
     if let fillColor {
       if style != .plain && !state.isDisabled && !state.isPressed {
+        let isProminent = style == .default || style == .borderedProminent
         ops.append(
-          .shadow(
+          .blurShadow(
             frame,
             cornerRadius: cornerRadius,
-            elevation: style == .default || style == .borderedProminent ? 1.5 : 1.0,
+            continuous: true,
+            offset: Point(x: 0, y: isProminent ? 1.0 : 0.5),
+            blurRadius: isProminent ? 2.5 : 1.5,
+            spread: 0,
             theme.colors.shadowColor))
       }
-      ops.append(.fillRoundedRect(frame, cornerRadius: cornerRadius, fillColor))
+      ops.append(.fillSquircle(frame, cornerRadius: cornerRadius, fillColor))
     }
 
     if let borderColor {
       ops.append(
-        .strokeRoundedRect(frame, cornerRadius: cornerRadius, lineWidth: 1, borderColor))
+        .strokeSquircle(frame, cornerRadius: cornerRadius, lineWidth: 1, borderColor))
     }
 
     if state.showsFocusRing {
@@ -54,7 +58,7 @@ public struct SequoiaButtonRenderer: Sendable {
         width: frame.width + outset * 2,
         height: frame.height + outset * 2)
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           ringRect,
           cornerRadius: cornerRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,

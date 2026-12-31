@@ -137,7 +137,14 @@ public struct SequoiaSliderRenderer: Sendable {
 
     if !state.isDisabled {
       ops.append(
-        .shadow(knob, cornerRadius: knobRadius, elevation: 2.0, theme.colors.shadowColor))
+        .blurShadow(
+          knob,
+          cornerRadius: knobRadius,
+          continuous: false,
+          offset: Point(x: 0, y: 1.0),
+          blurRadius: 2.5,
+          spread: 0,
+          theme.colors.shadowColor))
     }
     let knobColor: Color
     if state.isDisabled {
