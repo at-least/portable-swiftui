@@ -37,10 +37,11 @@ import Testing
     #expect(disabledSelected.accessibility.actions.isEmpty)
 
     // Subtle non-continuous blurShadow is emitted for enabled radios and omitted when disabled.
+    let radioDiameter = SequoiaTheme.light.metrics(for: .regular).checkboxSize
     let hasRadioBlurShadow: ([DrawOp]) -> Bool = { ops in
       ops.contains {
         if case .blurShadow(let rect, let radius, let continuous, _, _, _, _) = $0 {
-          return !continuous && radius == rect.width * 0.5 && rect.width == 16
+          return !continuous && radius == rect.width * 0.5 && rect.width == radioDiameter
         }
         return false
       }
@@ -53,11 +54,13 @@ import Testing
         return false
       })
 
-    // Selected radio adds an inner circular dot (diameter 6pt for regular 16pt radio).
+    // Selected radio adds an inner circular dot scaled from the calibrated regular diameter (14pt -> 5.25pt).
+    let dotDiameter = radioDiameter * 0.375
     let hasInnerDot: ([DrawOp]) -> Bool = { ops in
       ops.contains {
         if case .fillRoundedRect(let rect, let radius, _) = $0 {
-          return rect.width == 6 && rect.height == 6 && radius == 3
+          return rect.width == dotDiameter && rect.height == dotDiameter
+            && radius == dotDiameter * 0.5
         }
         return false
       }

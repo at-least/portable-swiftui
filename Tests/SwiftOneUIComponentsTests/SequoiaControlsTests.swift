@@ -91,9 +91,12 @@ import Testing
     #expect(switchMid.drawOps.snapshot != switchOn.drawOps.snapshot)
 
     // Verify knob moves strictly left -> middle -> right across progress 0 -> 0.5 -> 1.
+    let knobDiameter = SequoiaTheme.light.metrics(for: .regular).switchKnobDiameter
     let knobX: ([DrawOp]) -> Double? = { ops in
       ops.compactMap { op -> Double? in
-        if case .fillRoundedRect(let rect, _, _) = op, rect.width == 14 && rect.height == 14 {
+        if case .fillRoundedRect(let rect, _, _) = op,
+          rect.width == knobDiameter && rect.height == knobDiameter
+        {
           return rect.x
         }
         return nil
@@ -127,7 +130,7 @@ import Testing
 
     let switchBlurShadow = switchOn.drawOps.contains { op in
       if case .blurShadow(let rect, let radius, let continuous, _, _, _, _) = op {
-        return !continuous && radius == rect.width * 0.5 && rect.width == 14
+        return !continuous && radius == rect.width * 0.5 && rect.width == knobDiameter
       }
       return false
     }

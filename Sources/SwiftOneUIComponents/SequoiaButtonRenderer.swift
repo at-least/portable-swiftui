@@ -79,7 +79,7 @@ public struct SequoiaButtonRenderer: Sendable {
         color: textColor)
       let textX = frame.x + metrics.horizontalPadding
       let textWidth = max(0, frame.width - metrics.horizontalPadding * 2)
-      let lineHeight = metrics.fontSize * 1.35
+      let lineHeight = sequoiaControlLineHeight(for: metrics.fontSize)
       let textY = frame.y + max(0, (frame.height - lineHeight) * 0.5)
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
     }

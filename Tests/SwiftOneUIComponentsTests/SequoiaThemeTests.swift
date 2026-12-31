@@ -12,7 +12,12 @@ import Testing
 
     // Light window surface is bright; dark window surface is dark.
     #expect(light.colors.windowBackground.red > 0.85)
-    #expect(dark.colors.windowBackground.red < 0.2)
+    #expect(dark.colors.windowBackground.red == 0.196)
+    // macOS 15.7.7 dark surface hierarchy: controlBackground < underPageBackground < windowBackground < surfaceElevated.
+    #expect(dark.colors.controlBackground.red < dark.colors.underPageBackground.red)
+    #expect(dark.colors.underPageBackground.red < dark.colors.windowBackground.red)
+    #expect(dark.colors.windowBackground.red < dark.colors.surfaceElevated.red)
+    #expect(dark.colors.controlFill.opacity == 0.247)
 
     // Primary labels invert polarity between light and dark.
     #expect(light.colors.labelPrimary.red == 0.0)
@@ -65,6 +70,9 @@ import Testing
       #expect(theme.radii.checkbox(for: smaller) < theme.radii.checkbox(for: larger))
     }
     #expect(theme.controlHeight(for: .regular) == 22)
+    #expect(theme.metrics(for: .regular).checkboxSize == 14)
+    #expect(theme.metrics(for: .regular).switchWidth == 34)
+    #expect(theme.metrics(for: .regular).switchHeight == 19)
     #expect(theme.radii.window == 10)
   }
 
