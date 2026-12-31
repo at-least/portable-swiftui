@@ -48,11 +48,13 @@ internal enum NodeLayoutSpec {
   case layout(makeNode: ([LayoutNode], Double) -> LayoutNode)
   case leaf(measure: (ProposedViewSize) -> Size)
   case scroll(axes: Axis.Set)
+  case virtualList(VirtualListNodeSpec)
 }
 
 internal enum NodePaintSpec {
   case passthrough
   case leaf((Rect) -> [DrawOp])
+  case primitive
   case backgroundContainer
   case overlayContainer
   case opacity(Double)
@@ -85,6 +87,7 @@ internal final class Node {
   var layoutSpec: NodeLayoutSpec = .transparent
   var layoutPriorityOverride: Double?
   var paintSpec: NodePaintSpec = .passthrough
+  var primitiveSpec: PrimitiveNodeSpec?
   var tapAction: (@MainActor () -> Void)?
   var scrollAxes: Axis.Set?
   var scrollOffset = Point(x: 0, y: 0)
@@ -114,6 +117,7 @@ internal final class Node {
     layoutSpec = .transparent
     layoutPriorityOverride = nil
     paintSpec = .passthrough
+    primitiveSpec = nil
     tapAction = nil
     scrollAxes = nil
     intrinsicAccessibility = nil
@@ -156,10 +160,27 @@ internal final class SurfaceEntry {
   var rootNode: Node?
   var lastLayoutSize: Size?
   var needsLayout = true
+  var pointerDispatcher = PointerDispatcher()
+  var focusManager: FocusManager
+  var animationTicker = AnimationTicker()
+  var animationValues: [AnimationTrackID: Double] = [:]
+  private var animationValueOrder: [AnimationTrackID] = []
 
   init(id: SurfaceID, environment: EnvironmentValues) {
     self.id = id
     self.environment = environment
+    self.focusManager = FocusManager(windowAppearsActive: environment.appearsActive)
+  }
+
+  func setAnimationValue(_ value: Double, for trackID: AnimationTrackID) {
+    if animationValues[trackID] == nil {
+      if animationValueOrder.count >= animationTicker.maxActiveTracks {
+        let evicted = animationValueOrder.removeFirst()
+        animationValues.removeValue(forKey: evicted)
+      }
+      animationValueOrder.append(trackID)
+    }
+    animationValues[trackID] = value
   }
 }
 
@@ -257,6 +278,7 @@ public final class ViewGraph {
     transform(&updated)
     guard updated.differs(from: entry.environment) else { return }
     entry.environment = updated
+    entry.focusManager.windowAppearsActive = updated.appearsActive
     if let root = entry.rootNode {
       markDirty(root)
     }
@@ -305,7 +327,7 @@ public final class ViewGraph {
   /// Returns an immutable accessibility tree snapshot for `surfaceID`, or `nil` if the surface does not exist.
   public func accessibilityTree(for surfaceID: SurfaceID) -> AccessibilityNode? {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return nil }
-    let children = collectAccessibilityNodes(from: root)
+    let children = collectAccessibilityNodes(from: root, in: entry)
     let rootInfo = AccessibilityInfo(
       role: .window,
       label: "",
@@ -346,7 +368,7 @@ public final class ViewGraph {
     pendingAppearActions.append(action)
   }
 
-  private func flushPendingAppearActions() {
+  internal func flushPendingAppearActions() {
     while !pendingAppearActions.isEmpty {
       let actions = pendingAppearActions
       pendingAppearActions.removeAll(keepingCapacity: true)
@@ -480,6 +502,21 @@ public final class ViewGraph {
       return
     }
 
+    if let primitive = view as? any CustomPrimitiveView {
+      node.lastEnvironment = environment
+      node.needsRebuild = false
+      dirtyNodeIDs.remove(node.id)
+      node.hasReconciled = true
+      node.lastView = view
+      node.rebuildAction = { targetNode, targetGraph, targetEnvironment in
+        targetGraph.reconcileView(view, in: targetNode, environment: targetEnvironment)
+      }
+      node.resetTransientSpecs()
+      surfaces[node.surfaceID]?.needsLayout = true
+      primitive.reconcilePrimitive(node: node, in: self, environment: environment)
+      return
+    }
+
     // Composite View: apply explicit Equatable parent-change recomputation scope.
     let environmentChanged = !node.hasReconciled || environment.differs(from: node.lastEnvironment)
     if node.hasReconciled,
@@ -547,11 +584,15 @@ public final class ViewGraph {
     }
   }
 
-  private func collectAccessibilityNodes(from node: Node) -> [AccessibilityNode] {
+  private func collectAccessibilityNodes(
+    from node: Node,
+    in entry: SurfaceEntry
+  ) -> [AccessibilityNode] {
     var combinedOverride = node.accessibilityOverride
     var current = node
 
     while current.intrinsicAccessibility == nil,
+      current.primitiveSpec == nil,
       current.childOrder.count == 1,
       let onlyChild = current.childrenByKey[current.childOrder[0]],
       !onlyChild.accessibilityOverride.isEmpty
@@ -560,7 +601,19 @@ public final class ViewGraph {
       current = onlyChild
     }
 
-    let childNodes = current.children.flatMap { collectAccessibilityNodes(from: $0) }
+    let childNodes = current.children.flatMap { collectAccessibilityNodes(from: $0, in: entry) }
+
+    if let primitive = current.primitiveSpec {
+      let interaction = interactionState(for: current, in: entry)
+      var effectiveEnvironment = current.lastEnvironment
+      effectiveEnvironment.appearsActive = interaction.appearsActive
+      let intrinsic = primitive.accessibility(current.frame, effectiveEnvironment, interaction)
+      var info = combinedOverride.applied(to: intrinsic)
+      if current.tapAction != nil {
+        info.actions.insert(.press)
+      }
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
 
     if let intrinsic = current.intrinsicAccessibility {
       var info = combinedOverride.applied(to: intrinsic)

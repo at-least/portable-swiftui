@@ -1,0 +1,298 @@
+/// Pointer dispatch, keyboard focus ring, animation ticker, and node-count queries on `ViewGraph`.
+extension ViewGraph {
+  /// Dispatches a pointer event through the surface's `PointerDispatcher`, invoking matched
+  /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`.
+  /// Marks the surface needing layout and wakes the host on hover or press transitions.
+  @discardableResult
+  public func sendPointerEvent(surface id: SurfaceID, _ event: PointerEvent) -> [PointerAction] {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return [] }
+    var tapActionsByID: [InteractionID: @MainActor () -> Void] = [:]
+    var primitiveNodesByID: [InteractionID: Node] = [:]
+    let target = buildHitTarget(
+      for: root,
+      tapActions: &tapActionsByID,
+      primitiveNodes: &primitiveNodesByID)
+    let tree = HitTestTree(roots: [target])
+
+    let previousHovered = entry.pointerDispatcher.hoveredTarget
+    let previousCaptured = entry.pointerDispatcher.capturedTarget
+    let previousInside = entry.pointerDispatcher.isPointerInsideCapturedTarget
+
+    let actions = entry.pointerDispatcher.dispatch(event, in: tree)
+    deliverPointerActions(
+      actions,
+      primitiveNodes: primitiveNodesByID,
+      tapActions: tapActionsByID)
+
+    let stateChanged =
+      previousHovered != entry.pointerDispatcher.hoveredTarget
+      || previousCaptured != entry.pointerDispatcher.capturedTarget
+      || previousInside != entry.pointerDispatcher.isPointerInsideCapturedTarget
+    if stateChanged {
+      entry.needsLayout = true
+      wakeHost()
+    }
+    return actions
+  }
+
+  /// Dispatches a keyboard key to `surfaceID`. `Tab` and `Shift-Tab` advance focus around the
+  /// surface's `FocusManager` ring; other keys route to the focused `CustomPrimitiveView.handleKey`.
+  @discardableResult
+  public func sendKey(surface id: SurfaceID, _ key: PrimitiveKey, shift: Bool = false) -> Bool {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    if key == .tab {
+      let direction: FocusDirection = shift ? .backward : .forward
+      guard entry.focusManager.moveFocus(direction) != nil else { return false }
+      entry.needsLayout = true
+      wakeHost()
+      return true
+    }
+    guard let focused = entry.focusManager.focusedID else { return false }
+    guard let node = findNode(withPrimitiveID: focused, in: root),
+      node.isMounted,
+      node.lastEnvironment.isEnabled,
+      let spec = node.primitiveSpec
+    else {
+      return false
+    }
+    return spec.handleKey(key, shift)
+  }
+
+  /// Programmatically moves focus on `surfaceID` to `targetID` if it is focusable and enabled.
+  @discardableResult
+  public func focusNode(surface id: SurfaceID, id targetID: InteractionID) -> Bool {
+    guard let entry = surfaces[id] else { return false }
+    if let change = entry.focusManager.focus(targetID) {
+      entry.needsLayout = true
+      wakeHost()
+      return change.current == targetID
+    }
+    return entry.focusManager.focusedID == targetID
+  }
+
+  /// Clears logical focus on `surfaceID`.
+  public func clearFocus(surface id: SurfaceID) {
+    guard let entry = surfaces[id] else { return }
+    if entry.focusManager.clearFocus() != nil {
+      entry.needsLayout = true
+      wakeHost()
+    }
+  }
+
+  /// Returns the logically focused `InteractionID` on `surfaceID`, or `nil` if none is focused.
+  public func focusedID(for surfaceID: SurfaceID) -> InteractionID? {
+    surfaces[surfaceID]?.focusManager.focusedID
+  }
+
+  /// Starts or replaces an animation track on `surfaceID` at `timestamp` seconds.
+  public func startAnimation(
+    surface id: SurfaceID,
+    id trackID: AnimationTrackID,
+    from: Double,
+    to: Double,
+    animation: Animation,
+    at timestamp: Double
+  ) {
+    guard let entry = surfaces[id] else { return }
+    entry.animationTicker.start(
+      id: trackID, from: from, to: to, animation: animation, at: timestamp)
+    let initial = entry.animationTicker.value(for: trackID, at: timestamp) ?? to
+    entry.setAnimationValue(initial, for: trackID)
+    entry.needsLayout = true
+    wakeHost()
+  }
+
+  /// Retargets an animation track on `surfaceID` smoothly from its current value at `timestamp`
+  /// (or `defaultFrom` if inactive) toward `to`.
+  public func retargetAnimation(
+    surface id: SurfaceID,
+    id trackID: AnimationTrackID,
+    to: Double,
+    defaultFrom: Double = 0,
+    animation: Animation,
+    at timestamp: Double
+  ) {
+    guard let entry = surfaces[id] else { return }
+    entry.animationTicker.retarget(
+      id: trackID,
+      to: to,
+      defaultFrom: defaultFrom,
+      animation: animation,
+      at: timestamp)
+    let current = entry.animationTicker.value(for: trackID, at: timestamp) ?? to
+    entry.setAnimationValue(current, for: trackID)
+    entry.needsLayout = true
+    wakeHost()
+  }
+
+  /// Advances active animations on `surfaceID` to `timestamp` seconds.
+  /// Returns `true` if any active track updated or settled during this tick.
+  @discardableResult
+  public func tickAnimations(surface id: SurfaceID, at timestamp: Double) -> Bool {
+    guard let entry = surfaces[id] else { return false }
+    let updates = entry.animationTicker.tick(at: timestamp)
+    guard !updates.isEmpty else { return false }
+    for (trackID, value) in updates {
+      entry.setAnimationValue(value, for: trackID)
+    }
+    entry.needsLayout = true
+    wakeHost()
+    return true
+  }
+
+  /// Whether `surfaceID` currently has any active animation tracks requiring frame ticks.
+  public func hasActiveAnimations(for surfaceID: SurfaceID) -> Bool {
+    surfaces[surfaceID]?.animationTicker.isAnimating ?? false
+  }
+
+  /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent.
+  public func mountedNodeCount(for surfaceID: SurfaceID) -> Int {
+    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return 0 }
+    return countMountedNodes(from: root)
+  }
+
+  // MARK: - Internal Interaction Helpers
+
+  internal func primitiveInteractionID(for node: Node) -> InteractionID {
+    InteractionID("primitive-\(node.id.rawValue)")
+  }
+
+  internal func interactionState(
+    for node: Node,
+    in entry: SurfaceEntry
+  ) -> PrimitiveInteractionState {
+    let interactionID = primitiveInteractionID(for: node)
+    let isCaptured = entry.pointerDispatcher.capturedTarget == interactionID
+    let effectiveAppearsActive =
+      entry.environment.appearsActive && node.lastEnvironment.appearsActive
+    return PrimitiveInteractionState(
+      isHovered: entry.pointerDispatcher.hoveredTarget == interactionID,
+      isPressed: isCaptured && entry.pointerDispatcher.isPointerInsideCapturedTarget,
+      isFocused: entry.focusManager.showsFocusRing(for: interactionID)
+        && node.lastEnvironment.appearsActive,
+      isDisabled: !node.lastEnvironment.isEnabled,
+      appearsActive: effectiveAppearsActive,
+      animationValues: entry.animationValues)
+  }
+
+  internal func reconcileInteractions(for entry: SurfaceEntry, root: Node) {
+    var tapActionsByID: [InteractionID: @MainActor () -> Void] = [:]
+    var primitiveNodesByID: [InteractionID: Node] = [:]
+    let target = buildHitTarget(
+      for: root,
+      tapActions: &tapActionsByID,
+      primitiveNodes: &primitiveNodesByID)
+    let hitTree = HitTestTree(roots: [target])
+    let reconcileActions = entry.pointerDispatcher.reconcile(with: hitTree)
+    if !reconcileActions.isEmpty {
+      deliverPointerActions(reconcileActions, primitiveNodes: primitiveNodesByID, tapActions: [:])
+    }
+
+    var focusRing: [FocusNode] = []
+    buildFocusRing(for: root, into: &focusRing)
+    entry.focusManager.windowAppearsActive = entry.environment.appearsActive
+    _ = entry.focusManager.setRing(focusRing)
+  }
+
+  internal func buildHitTarget(
+    for node: Node,
+    tapActions: inout [InteractionID: @MainActor () -> Void],
+    primitiveNodes: inout [InteractionID: Node]
+  ) -> HitTarget {
+    let interactionID: InteractionID
+    let acceptsHit: Bool
+    if node.primitiveSpec != nil {
+      interactionID = primitiveInteractionID(for: node)
+      primitiveNodes[interactionID] = node
+      acceptsHit = true
+    } else if let tap = node.tapAction {
+      interactionID = InteractionID("tap-\(node.id.rawValue)")
+      tapActions[interactionID] = tap
+      acceptsHit = true
+    } else {
+      interactionID = InteractionID("node-\(node.id.rawValue)")
+      acceptsHit = false
+    }
+
+    let clipRect: Rect?
+    switch node.paintSpec {
+    case .clipRect, .clipShape, .scrollClip:
+      clipRect = node.frame
+    default:
+      clipRect = nil
+    }
+
+    let orderedChildren = paintOrderedChildren(of: node)
+    let childTargets = orderedChildren.map {
+      buildHitTarget(for: $0, tapActions: &tapActions, primitiveNodes: &primitiveNodes)
+    }
+    return HitTarget(
+      id: interactionID,
+      bounds: node.frame,
+      isEnabled: node.lastEnvironment.isEnabled,
+      acceptsHit: acceptsHit,
+      clipRect: clipRect,
+      children: childTargets)
+  }
+
+  private func deliverPointerActions(
+    _ actions: [PointerAction],
+    primitiveNodes: [InteractionID: Node],
+    tapActions: [InteractionID: @MainActor () -> Void]
+  ) {
+    for action in actions {
+      let targetID = pointerActionTargetID(action)
+      if let node = primitiveNodes[targetID], let spec = node.primitiveSpec {
+        spec.handlePointer(action, node.frame)
+      }
+      if case .clicked(let clickedID, let button, _, _) = action,
+        button == .primary,
+        let tap = tapActions[clickedID]
+      {
+        tap()
+      }
+    }
+  }
+
+  private func pointerActionTargetID(_ action: PointerAction) -> InteractionID {
+    switch action {
+    case .hoverEntered(let id),
+      .hoverExited(let id),
+      .pressed(let id, _, _, _),
+      .dragged(let id, _, _, _),
+      .released(let id, _, _, _),
+      .clicked(let id, _, _, _),
+      .cancelled(let id, _):
+      return id
+    }
+  }
+
+  private func buildFocusRing(for node: Node, into ring: inout [FocusNode]) {
+    if let spec = node.primitiveSpec, spec.isFocusable {
+      ring.append(
+        FocusNode(
+          id: primitiveInteractionID(for: node),
+          isEnabled: node.lastEnvironment.isEnabled,
+          isFocusable: true))
+    }
+    for child in node.children {
+      buildFocusRing(for: child, into: &ring)
+    }
+  }
+
+  private func findNode(withPrimitiveID targetID: InteractionID, in node: Node) -> Node? {
+    if node.primitiveSpec != nil && primitiveInteractionID(for: node) == targetID {
+      return node
+    }
+    for child in node.children {
+      if let found = findNode(withPrimitiveID: targetID, in: child) {
+        return found
+      }
+    }
+    return nil
+  }
+
+  private func countMountedNodes(from node: Node) -> Int {
+    node.children.reduce(1) { $0 + countMountedNodes(from: $1) }
+  }
+}
