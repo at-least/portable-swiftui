@@ -20,6 +20,52 @@ public struct TextStyle: Hashable, Sendable {
   }
 }
 
+public struct GradientStop: Hashable, Sendable {
+  public var color: Color
+  /// Position along the gradient, typically in `0...1`.
+  public var location: Double
+
+  public init(color: Color, location: Double) {
+    self.color = color
+    self.location = location
+  }
+}
+
+public enum ImageBufferError: Error, Hashable, Sendable, CustomStringConvertible {
+  case nonPositiveDimensions(width: Int, height: Int)
+  case byteCountMismatch(width: Int, height: Int, actualBytes: Int)
+
+  public var description: String {
+    switch self {
+    case .nonPositiveDimensions(let width, let height):
+      "ImageBuffer dimensions must be positive, found width=\(width) height=\(height); pass width > 0 and height > 0"
+    case .byteCountMismatch(let width, let height, let actualBytes):
+      "ImageBuffer byte count mismatch for \(width)x\(height): found \(actualBytes) bytes, expected \(width * height * 4) bytes (width * height * 4 RGBA8888)"
+    }
+  }
+}
+
+/// Tightly packed RGBA8888 pixel data, top row first, four bytes per pixel.
+public struct ImageBuffer: Hashable, Sendable {
+  public let width: Int
+  public let height: Int
+  public let rgbaBytes: [UInt8]
+
+  public init(width: Int, height: Int, rgbaBytes: [UInt8]) throws(ImageBufferError) {
+    guard width > 0, height > 0 else {
+      throw .nonPositiveDimensions(width: width, height: height)
+    }
+    let (pixelCount, pixelOverflow) = width.multipliedReportingOverflow(by: height)
+    let (expectedBytes, byteOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+    guard !pixelOverflow, !byteOverflow, rgbaBytes.count == expectedBytes else {
+      throw .byteCountMismatch(width: width, height: height, actualBytes: rgbaBytes.count)
+    }
+    self.width = width
+    self.height = height
+    self.rgbaBytes = rgbaBytes
+  }
+}
+
 /// One drawing command of a frame. A frame is the list of all its commands, in points, the later ones over the earlier.
 public enum DrawOp: Hashable, Sendable {
   /// Keeps the clip and the translation, for the `restore` that belongs to it.
@@ -36,6 +82,24 @@ public enum DrawOp: Hashable, Sendable {
   case shadow(Rect, cornerRadius: Double, elevation: Double, Color)
   /// Text wrapped at `width`, its top left corner at the point.
   case text(String, TextStyle, at: Point, width: Double)
+  case scale(x: Double, y: Double)
+  /// Clockwise rotation in degrees around the current origin.
+  case rotate(degrees: Double)
+  /// Starts an offscreen layer composited at `opacity` on the matching `restore`.
+  case saveLayer(bounds: Rect, opacity: Double)
+  /// Blurs what was already drawn behind the rounded region and overlays `tint`.
+  case backdropBlur(Rect, cornerRadius: Double, sigma: Double, tint: Color)
+  /// Clips to a rounded rectangle; `continuous` selects a macOS-style squircle curve.
+  case clipRoundedRect(Rect, cornerRadius: Double, continuous: Bool)
+  case fillSquircle(Rect, cornerRadius: Double, Color)
+  case strokeSquircle(Rect, cornerRadius: Double, lineWidth: Double, Color)
+  case fillLinearGradient(
+    Rect, cornerRadius: Double, continuous: Bool, start: Point, end: Point, stops: [GradientStop])
+  /// Soft Gaussian-blurred shadow cast by a rounded rectangle or squircle.
+  case blurShadow(
+    Rect, cornerRadius: Double, continuous: Bool, offset: Point, blurRadius: Double,
+    spread: Double, Color)
+  case image(ImageBuffer, in: Rect)
 }
 
 extension DrawOp: CustomStringConvertible {
@@ -57,6 +121,29 @@ extension DrawOp: CustomStringConvertible {
     case .text(let string, let style, let point, let width):
       "text \(string.debugDescription) at=(\(short(point.x)), \(short(point.y))) width=\(short(width)) "
         + "font=\(style.families) size=\(short(style.size)) weight=\(style.weight) \(words(style.color))"
+    case .scale(let x, let y): "scale x=\(short(x)) y=\(short(y))"
+    case .rotate(let degrees): "rotate degrees=\(short(degrees))"
+    case .saveLayer(let bounds, let opacity):
+      "saveLayer \(words(bounds)) opacity=\(short(opacity))"
+    case .backdropBlur(let rect, let radius, let sigma, let tint):
+      "backdropBlur \(words(rect)) radius=\(short(radius)) sigma=\(short(sigma)) tint=\(words(tint))"
+    case .clipRoundedRect(let rect, let radius, let continuous):
+      "clipRoundedRect \(words(rect)) radius=\(short(radius)) continuous=\(continuous)"
+    case .fillSquircle(let rect, let radius, let color):
+      "fillSquircle \(words(rect)) radius=\(short(radius)) \(words(color))"
+    case .strokeSquircle(let rect, let radius, let lineWidth, let color):
+      "strokeSquircle \(words(rect)) radius=\(short(radius)) line=\(short(lineWidth)) \(words(color))"
+    case .fillLinearGradient(let rect, let radius, let continuous, let start, let end, let stops):
+      "fillLinearGradient \(words(rect)) radius=\(short(radius)) continuous=\(continuous) "
+        + "from=(\(short(start.x)), \(short(start.y))) to=(\(short(end.x)), \(short(end.y))) "
+        + "stops=[\(stops.map { "\(short($0.location)):\(words($0.color))" }.joined(separator: ", "))]"
+    case .blurShadow(
+      let rect, let radius, let continuous, let offset, let blurRadius, let spread, let color):
+      "blurShadow \(words(rect)) radius=\(short(radius)) continuous=\(continuous) "
+        + "offset=(\(short(offset.x)), \(short(offset.y))) blur=\(short(blurRadius)) "
+        + "spread=\(short(spread)) \(words(color))"
+    case .image(let buffer, let rect):
+      "image \(buffer.width)x\(buffer.height) hash=\(fnv1a64(buffer.rgbaBytes)) in=\(words(rect))"
     }
   }
 }
@@ -78,4 +165,15 @@ private func words(_ color: Color) -> String {
 private func short(_ value: Double) -> String {
   let digits = value.description
   return digits.hasSuffix(".0") ? String(digits.dropLast(2)) : digits
+}
+
+/// Deterministic 64-bit FNV-1a digest so image snapshots distinguish pixel contents across runs.
+private func fnv1a64(_ bytes: [UInt8]) -> String {
+  var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+  for byte in bytes {
+    hash ^= UInt64(byte)
+    hash &*= 0x0000_0100_0000_01b3
+  }
+  let hex = String(hash, radix: 16)
+  return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
 }

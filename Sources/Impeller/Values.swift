@@ -118,3 +118,177 @@ public enum TextAlignment: Sendable {
     }
   }
 }
+
+public enum TileMode: Hashable, Sendable {
+  case clamp
+  case `repeat`
+  case mirror
+  case decal
+
+  var c: ImpellerTileMode {
+    switch self {
+    case .clamp: kImpellerTileModeClamp
+    case .repeat: kImpellerTileModeRepeat
+    case .mirror: kImpellerTileModeMirror
+    case .decal: kImpellerTileModeDecal
+    }
+  }
+}
+
+public enum BlurStyle: Hashable, Sendable {
+  case normal
+  case solid
+  case outer
+  case inner
+
+  var c: ImpellerBlurStyle {
+    switch self {
+    case .normal: kImpellerBlurStyleNormal
+    case .solid: kImpellerBlurStyleSolid
+    case .outer: kImpellerBlurStyleOuter
+    case .inner: kImpellerBlurStyleInner
+    }
+  }
+}
+
+public enum TextureSampling: Hashable, Sendable {
+  case nearestNeighbor
+  case linear
+
+  var c: ImpellerTextureSampling {
+    switch self {
+    case .nearestNeighbor: kImpellerTextureSamplingNearestNeighbor
+    case .linear: kImpellerTextureSamplingLinear
+    }
+  }
+}
+
+public enum ClipOperation: Hashable, Sendable {
+  case intersect
+  case difference
+
+  var c: ImpellerClipOperation {
+    switch self {
+    case .intersect: kImpellerClipOperationIntersect
+    case .difference: kImpellerClipOperationDifference
+    }
+  }
+}
+
+public enum DrawStyle: Hashable, Sendable {
+  case fill
+  case stroke
+  case strokeAndFill
+
+  var c: ImpellerDrawStyle {
+    switch self {
+    case .fill: kImpellerDrawStyleFill
+    case .stroke: kImpellerDrawStyleStroke
+    case .strokeAndFill: kImpellerDrawStyleStrokeAndFill
+    }
+  }
+}
+
+public enum StrokeCap: Hashable, Sendable {
+  case butt
+  case round
+  case square
+
+  var c: ImpellerStrokeCap {
+    switch self {
+    case .butt: kImpellerStrokeCapButt
+    case .round: kImpellerStrokeCapRound
+    case .square: kImpellerStrokeCapSquare
+    }
+  }
+}
+
+public enum StrokeJoin: Hashable, Sendable {
+  case miter
+  case round
+  case bevel
+
+  var c: ImpellerStrokeJoin {
+    switch self {
+    case .miter: kImpellerStrokeJoinMiter
+    case .round: kImpellerStrokeJoinRound
+    case .bevel: kImpellerStrokeJoinBevel
+    }
+  }
+}
+
+public enum BlendMode: Hashable, Sendable {
+  case clear
+  case source
+  case destination
+  case sourceOver
+  case destinationOver
+  case sourceIn
+  case destinationIn
+  case sourceOut
+  case destinationOut
+  case sourceATop
+  case destinationATop
+  case xor
+  case plus
+  case modulate
+  case screen
+  case overlay
+  case darken
+  case lighten
+  case colorDodge
+  case colorBurn
+  case hardLight
+  case softLight
+  case difference
+  case exclusion
+  case multiply
+  case hue
+  case saturation
+  case color
+  case luminosity
+
+  var c: ImpellerBlendMode {
+    switch self {
+    case .clear: kImpellerBlendModeClear
+    case .source: kImpellerBlendModeSource
+    case .destination: kImpellerBlendModeDestination
+    case .sourceOver: kImpellerBlendModeSourceOver
+    case .destinationOver: kImpellerBlendModeDestinationOver
+    case .sourceIn: kImpellerBlendModeSourceIn
+    case .destinationIn: kImpellerBlendModeDestinationIn
+    case .sourceOut: kImpellerBlendModeSourceOut
+    case .destinationOut: kImpellerBlendModeDestinationOut
+    case .sourceATop: kImpellerBlendModeSourceATop
+    case .destinationATop: kImpellerBlendModeDestinationATop
+    case .xor: kImpellerBlendModeXor
+    case .plus: kImpellerBlendModePlus
+    case .modulate: kImpellerBlendModeModulate
+    case .screen: kImpellerBlendModeScreen
+    case .overlay: kImpellerBlendModeOverlay
+    case .darken: kImpellerBlendModeDarken
+    case .lighten: kImpellerBlendModeLighten
+    case .colorDodge: kImpellerBlendModeColorDodge
+    case .colorBurn: kImpellerBlendModeColorBurn
+    case .hardLight: kImpellerBlendModeHardLight
+    case .softLight: kImpellerBlendModeSoftLight
+    case .difference: kImpellerBlendModeDifference
+    case .exclusion: kImpellerBlendModeExclusion
+    case .multiply: kImpellerBlendModeMultiply
+    case .hue: kImpellerBlendModeHue
+    case .saturation: kImpellerBlendModeSaturation
+    case .color: kImpellerBlendModeColor
+    case .luminosity: kImpellerBlendModeLuminosity
+    }
+  }
+}
+
+public struct GradientStop: Hashable, Sendable {
+  public var color: Color
+  public var location: Float
+
+  public init(color: Color, location: Float) {
+    self.color = color
+    self.location = location
+  }
+}

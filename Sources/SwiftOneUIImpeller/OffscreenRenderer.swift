@@ -12,7 +12,7 @@ public final class OffscreenRenderer {
 
   public init(fonts: FontRegistry) throws {
     context = try .offscreen()
-    encoder = SceneEncoder(fonts: fonts)
+    encoder = SceneEncoder(fonts: fonts, context: context)
   }
 
   /// The Vulkan driver's name for what it draws with; lavapipe's begins with "llvmpipe".

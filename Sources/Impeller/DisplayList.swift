@@ -24,10 +24,20 @@ public final class DisplayListBuilder {
 
   public func save() { unsafe ImpellerDisplayListBuilderSave(handle.pointer) }
 
+  public func saveLayer(bounds: Rect, paint: Paint? = nil, backdrop: ImageFilter? = nil) {
+    var c = bounds.c
+    unsafe ImpellerDisplayListBuilderSaveLayer(
+      handle.pointer, &c, paint?.handle.pointer, backdrop?.handle.pointer)
+  }
+
   public func restore() { unsafe ImpellerDisplayListBuilderRestore(handle.pointer) }
 
   public func scale(x: Float, y: Float) {
     unsafe ImpellerDisplayListBuilderScale(handle.pointer, x, y)
+  }
+
+  public func rotate(degrees: Float) {
+    unsafe ImpellerDisplayListBuilderRotate(handle.pointer, degrees)
   }
 
   public func translate(x: Float, y: Float) {
@@ -37,6 +47,17 @@ public final class DisplayListBuilder {
   public func clip(to rect: Rect) {
     var c = rect.c
     unsafe ImpellerDisplayListBuilderClipRect(handle.pointer, &c, kImpellerClipOperationIntersect)
+  }
+
+  public func clipRoundedRect(
+    _ rect: Rect, cornerRadius: Float, operation: ClipOperation = .intersect
+  ) {
+    var (c, radii) = (rect.c, ImpellerRoundingRadii(cornerRadius))
+    unsafe ImpellerDisplayListBuilderClipRoundedRect(handle.pointer, &c, &radii, operation.c)
+  }
+
+  public func clipPath(_ path: Path, operation: ClipOperation = .intersect) {
+    unsafe ImpellerDisplayListBuilderClipPath(handle.pointer, path.handle.pointer, operation.c)
   }
 
   /// Fills everything the clip lets through.
@@ -58,6 +79,29 @@ public final class DisplayListBuilder {
   public func draw(_ path: Path, with paint: Paint) {
     unsafe ImpellerDisplayListBuilderDrawPath(
       handle.pointer, path.handle.pointer, paint.handle.pointer)
+  }
+
+  public func drawTexture(
+    _ texture: Texture,
+    at point: Point,
+    sampling: TextureSampling = .linear,
+    paint: Paint? = nil
+  ) {
+    var c = point.c
+    unsafe ImpellerDisplayListBuilderDrawTexture(
+      handle.pointer, texture.pointer, &c, sampling.c, paint?.handle.pointer)
+  }
+
+  public func drawTexture(
+    _ texture: Texture,
+    source: Rect,
+    destination: Rect,
+    sampling: TextureSampling = .linear,
+    paint: Paint? = nil
+  ) {
+    var (src, dst) = (source.c, destination.c)
+    unsafe ImpellerDisplayListBuilderDrawTextureRect(
+      handle.pointer, texture.pointer, &src, &dst, sampling.c, paint?.handle.pointer)
   }
 
   /// The shadow of a path whose own filling is opaque.
