@@ -62,18 +62,31 @@
       }
       defer { _ = unsafe munmap(mapped, Int(size)) }
       let chars = unsafe mapped.assumingMemoryBound(to: CChar.self)
+      _ = unsafe compileKeymap(context: context, chars: chars)
+    }
+
+    func loadKeymap(string: String) -> Bool {
+      guard let context = unsafe context else { return false }
+      return string.withCString { chars in
+        unsafe compileKeymap(context: context, chars: chars)
+      }
+    }
+
+    @unsafe
+    private func compileKeymap(context: OpaquePointer, chars: UnsafePointer<CChar>) -> Bool {
       guard
         let newKeymap = unsafe xkb_keymap_new_from_string(
           context, chars, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS),
         let newState = unsafe xkb_state_new(newKeymap)
       else {
         printNote("xkbcommon could not compile compositor keymap")
-        return
+        return false
       }
       if let oldState = unsafe state { unsafe xkb_state_unref(oldState) }
       if let oldKeymap = unsafe keymap { unsafe xkb_keymap_unref(oldKeymap) }
       unsafe keymap = unsafe newKeymap
       unsafe state = unsafe newState
+      return true
     }
 
     func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {
@@ -184,6 +197,7 @@
       case XKB_KEY_Return, XKB_KEY_KP_Enter: return .enter
       case XKB_KEY_Escape: return .escape
       case XKB_KEY_Tab, XKB_KEY_ISO_Left_Tab: return .tab
+      case XKB_KEY_space: return .space
       case XKB_KEY_a, XKB_KEY_A: return .a
       case XKB_KEY_c, XKB_KEY_C: return .c
       case XKB_KEY_v, XKB_KEY_V: return .v

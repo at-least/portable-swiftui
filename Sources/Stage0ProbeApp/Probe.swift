@@ -608,6 +608,7 @@ private func runStage1ViewGraphProbe() throws {
       x: buttonNode.info.bounds.x + buttonNode.info.bounds.width / 2,
       y: buttonNode.info.bounds.y + buttonNode.info.bounds.height / 2)
     let beforeTap = window.frameCount
+    host.handleEvent(.pointerDown(center, button: .primary, clickCount: 1))
     host.handleEvent(.pointerUp(center, button: .primary))
     try await waitForCondition("tap repaint with taps=1") {
       guard window.frameCount > beforeTap,
