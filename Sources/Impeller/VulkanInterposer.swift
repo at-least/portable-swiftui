@@ -142,49 +142,6 @@ private func getSurfaceCapabilities(
   return result
 }
 
-#if os(Windows)
-  private func getSurfaceFormats(
-    device: VkPhysicalDevice?, surface: VkSurfaceKHR?,
-    count: UnsafeMutablePointer<UInt32>?,
-    formats: UnsafeMutablePointer<VkSurfaceFormatKHR>?
-  ) -> VkResult {
-    guard let countPtr = unsafe count else { return VK_ERROR_INITIALIZATION_FAILED }
-    var rawCount: UInt32 = 0
-    let countResult = unsafe vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &rawCount, nil)
-    guard countResult == VK_SUCCESS else { return countResult }
-
-    var rawFormats = Array(
-      repeating: unsafe VkSurfaceFormatKHR(),
-      count: Int(rawCount))
-    let readResult = unsafe rawFormats.withUnsafeMutableBufferPointer { buffer in
-      unsafe vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &rawCount, buffer.baseAddress)
-    }
-    guard readResult == VK_SUCCESS || readResult == VK_INCOMPLETE else { return readResult }
-
-    let filtered = VulkanInterposer.preferredWin32SurfaceFormats(
-      rawFormats.prefix(Int(rawCount)).map {
-        unsafe VulkanInterposer.SurfaceFormat(
-          format: Int($0.format.rawValue), colorSpace: Int($0.colorSpace.rawValue))
-      })
-
-    guard let outPtr = unsafe formats else {
-      unsafe countPtr.pointee = UInt32(filtered.count)
-      return VK_SUCCESS
-    }
-
-    let capacity = Int(unsafe countPtr.pointee)
-    let written = min(capacity, filtered.count)
-    for index in 0..<written {
-      let item = filtered[index]
-      unsafe outPtr[index] = unsafe VkSurfaceFormatKHR(
-        format: VkFormat(rawValue: .init(item.format)),
-        colorSpace: VkColorSpaceKHR(rawValue: .init(item.colorSpace)))
-    }
-    unsafe countPtr.pointee = UInt32(written)
-    return written < filtered.count ? VK_INCOMPLETE : VK_SUCCESS
-  }
-#endif
-
 private func createSwapchain(
   device: VkDevice?, info: UnsafePointer<VkSwapchainCreateInfoKHR>?,
   allocator: UnsafePointer<VkAllocationCallbacks>?,
@@ -214,16 +171,16 @@ private func createSwapchain(
     guard countResult == VK_SUCCESS else { return countResult }
 
     var rawFormats = Array(
-      repeating: unsafe VkSurfaceFormatKHR(),
+      repeating: VkSurfaceFormatKHR(),
       count: Int(rawCount))
-    let readResult = unsafe rawFormats.withUnsafeMutableBufferPointer { buffer in
+    let readResult = rawFormats.withUnsafeMutableBufferPointer { buffer in
       unsafe vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &rawCount, buffer.baseAddress)
     }
     guard readResult == VK_SUCCESS || readResult == VK_INCOMPLETE else { return readResult }
 
     let filtered = VulkanInterposer.preferredWin32SurfaceFormats(
       rawFormats.prefix(Int(rawCount)).map {
-        unsafe VulkanInterposer.SurfaceFormat(
+        VulkanInterposer.SurfaceFormat(
           format: Int($0.format.rawValue), colorSpace: Int($0.colorSpace.rawValue))
       })
 
@@ -236,7 +193,7 @@ private func createSwapchain(
     let written = min(capacity, filtered.count)
     for index in 0..<written {
       let item = filtered[index]
-      unsafe outPtr[index] = unsafe VkSurfaceFormatKHR(
+      unsafe outPtr[index] = VkSurfaceFormatKHR(
         format: VkFormat(rawValue: .init(item.format)),
         colorSpace: VkColorSpaceKHR(rawValue: .init(item.colorSpace)))
     }
