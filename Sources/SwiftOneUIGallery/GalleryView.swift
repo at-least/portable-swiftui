@@ -41,7 +41,7 @@ public struct GalleryRootView: View {
               Text("SwiftOneUI Gallery")
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(primaryInk)
-              Text("macOS Sequoia controls on Vulkan + Impeller")
+              Text("macOS Sequoia on Vulkan + Impeller")
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(secondaryInk)
             }

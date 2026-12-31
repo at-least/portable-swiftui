@@ -35,6 +35,13 @@ public struct RenderedTextField: Hashable, Sendable {
 public struct SequoiaTextFieldRenderer: Sendable {
   public init() {}
 
+  /// Deterministic vector dot geometry for secure fields, derived from font size so masking never depends on glyphs.
+  public static func secureDotMetrics(fontSize: Double) -> (radius: Double, advance: Double) {
+    let dotRadius = max(2.2, fontSize * 0.21)
+    let dotAdvance = dotRadius * 2 + max(3.5, fontSize * 0.3)
+    return (radius: dotRadius, advance: dotAdvance)
+  }
+
   @MainActor
   public func render(
     label: String,
@@ -109,7 +116,6 @@ public struct SequoiaTextFieldRenderer: Sendable {
       drawClearButton(in: clearButtonRect, theme: theme, into: &ops)
     }
 
-    let displayText = isSecure ? String(repeating: "•", count: text.count) : text
     let showPlaceholder = text.isEmpty
     let textColor = resolveTextColor(
       showPlaceholder: showPlaceholder,
@@ -120,11 +126,12 @@ public struct SequoiaTextFieldRenderer: Sendable {
       size: metrics.fontSize,
       weight: .regular,
       color: textColor)
+    let dotMetrics = Self.secureDotMetrics(fontSize: metrics.fontSize)
 
     let lineHeight = max(
       metrics.fontSize,
       textMeasurer.measure(
-        displayText.isEmpty ? "M" : displayText,
+        (showPlaceholder || isSecure) ? "M" : text,
         style: textStyle,
         proposedWidth: nil
       ).height)
@@ -133,18 +140,24 @@ public struct SequoiaTextFieldRenderer: Sendable {
     let caretHeight = min(max(0, frame.height - 6), max(metrics.fontSize + 2, lineHeight))
     let caretY = frame.y + max(0, (frame.height - caretHeight) * 0.5)
 
-    let caretPrefix = displayPrefix(
-      for: caret,
-      in: text,
-      isSecure: isSecure)
     let caretOffsetX =
       showPlaceholder
       ? 0
-      : measureWidth(caretPrefix, style: textStyle, textMeasurer: textMeasurer)
+      : offsetX(
+        for: caret,
+        in: text,
+        isSecure: isSecure,
+        dotAdvance: dotMetrics.advance,
+        style: textStyle,
+        textMeasurer: textMeasurer)
     let fullTextWidth =
-      showPlaceholder
-      ? 0
-      : measureWidth(displayText, style: textStyle, textMeasurer: textMeasurer)
+      if showPlaceholder {
+        0.0
+      } else if isSecure {
+        Double(text.count) * dotMetrics.advance
+      } else {
+        measureWidth(text, style: textStyle, textMeasurer: textMeasurer)
+      }
 
     let availableForCaret = max(0, textViewport.width - caretWidth)
     let scrollOffsetX: Double =
@@ -165,18 +178,18 @@ public struct SequoiaTextFieldRenderer: Sendable {
     ops.append(.clip(textViewport))
 
     if !showPlaceholder && !selection.isEmpty {
-      let startX = measureWidth(
-        displayPrefix(
-          for: selection.start,
-          in: text,
-          isSecure: isSecure),
+      let startX = offsetX(
+        for: selection.start,
+        in: text,
+        isSecure: isSecure,
+        dotAdvance: dotMetrics.advance,
         style: textStyle,
         textMeasurer: textMeasurer)
-      let endX = measureWidth(
-        displayPrefix(
-          for: selection.end,
-          in: text,
-          isSecure: isSecure),
+      let endX = offsetX(
+        for: selection.end,
+        in: text,
+        isSecure: isSecure,
+        dotAdvance: dotMetrics.advance,
         style: textStyle,
         textMeasurer: textMeasurer)
       let selectionWidth = max(0, endX - startX)
@@ -190,18 +203,18 @@ public struct SequoiaTextFieldRenderer: Sendable {
     }
 
     if !showPlaceholder, let preedit, !preedit.isEmpty {
-      let startX = measureWidth(
-        displayPrefix(
-          for: preedit.start,
-          in: text,
-          isSecure: isSecure),
+      let startX = offsetX(
+        for: preedit.start,
+        in: text,
+        isSecure: isSecure,
+        dotAdvance: dotMetrics.advance,
         style: textStyle,
         textMeasurer: textMeasurer)
-      let endX = measureWidth(
-        displayPrefix(
-          for: preedit.end,
-          in: text,
-          isSecure: isSecure),
+      let endX = offsetX(
+        for: preedit.end,
+        in: text,
+        isSecure: isSecure,
+        dotAdvance: dotMetrics.advance,
         style: textStyle,
         textMeasurer: textMeasurer)
       let underlineWidth = max(0, endX - startX)
@@ -223,11 +236,26 @@ public struct SequoiaTextFieldRenderer: Sendable {
       }
     }
 
-    let stringToDraw = showPlaceholder ? placeholder : displayText
-    let drawWidth =
-      showPlaceholder ? textViewport.width : max(textViewport.width, fullTextWidth + 1)
-    if !stringToDraw.isEmpty && drawWidth > 0 {
-      ops.append(.text(stringToDraw, textStyle, at: Point(x: textX, y: textY), width: drawWidth))
+    if showPlaceholder {
+      if !placeholder.isEmpty && textViewport.width > 0 {
+        ops.append(
+          .text(placeholder, textStyle, at: Point(x: textX, y: textY), width: textViewport.width))
+      }
+    } else if isSecure {
+      drawSecureDots(
+        count: text.count,
+        textX: textX,
+        scrollOffsetX: scrollOffsetX,
+        textViewport: textViewport,
+        frame: frame,
+        dotMetrics: dotMetrics,
+        color: textColor,
+        into: &ops)
+    } else {
+      let drawWidth = max(textViewport.width, fullTextWidth + 1)
+      if !text.isEmpty && drawWidth > 0 {
+        ops.append(.text(text, textStyle, at: Point(x: textX, y: textY), width: drawWidth))
+      }
     }
 
     if state.isFocused && state.appearsActive && !state.isDisabled && showsCaret {
@@ -259,6 +287,7 @@ public struct SequoiaTextFieldRenderer: Sendable {
     in text: String,
     textViewport: Rect,
     scrollOffsetX: Double,
+    isSecure: Bool = false,
     style: TextStyle,
     textMeasurer: any TextMeasurer
   ) -> TextPosition {
@@ -268,16 +297,20 @@ public struct SequoiaTextFieldRenderer: Sendable {
       return .start
     }
 
+    let dotMetrics = Self.secureDotMetrics(fontSize: style.size)
     var previousIndex = text.startIndex
     var previousWidth = 0.0
     var index = text.startIndex
 
     while index < text.endIndex {
       let nextIndex = text.index(after: index)
-      let nextWidth = measureWidth(
-        String(text[..<nextIndex]),
-        style: style,
-        textMeasurer: textMeasurer)
+      let nextWidth =
+        isSecure
+        ? previousWidth + dotMetrics.advance
+        : measureWidth(
+          String(text[..<nextIndex]),
+          style: style,
+          textMeasurer: textMeasurer)
       let midpoint = (previousWidth + nextWidth) * 0.5
       if localX < midpoint {
         return TextPosition(previousIndex, in: text)
@@ -471,17 +504,56 @@ public struct SequoiaTextFieldRenderer: Sendable {
     return max(0, textMeasurer.measure(string, style: style, proposedWidth: nil).width)
   }
 
-  private func displayPrefix(
+  /// Draws visible circular password dots using `.fillRoundedRect` (the circle primitive across controls).
+  private func drawSecureDots(
+    count: Int,
+    textX: Double,
+    scrollOffsetX: Double,
+    textViewport: Rect,
+    frame: Rect,
+    dotMetrics: (radius: Double, advance: Double),
+    color: Color,
+    into ops: inout [DrawOp]
+  ) {
+    guard count > 0 && textViewport.width > 0 else { return }
+    let firstVisible = max(
+      0,
+      Int(((scrollOffsetX - dotMetrics.radius) / dotMetrics.advance).rounded(.down)))
+    let lastVisibleExclusive = min(
+      count,
+      Int(
+        ((scrollOffsetX + textViewport.width + dotMetrics.radius) / dotMetrics.advance)
+          .rounded(.up)))
+    guard firstVisible < lastVisibleExclusive else { return }
+
+    let centerY = frame.y + frame.height * 0.5
+    let diameter = dotMetrics.radius * 2
+    for index in firstVisible..<lastVisibleExclusive {
+      let centerX = textX + (Double(index) + 0.5) * dotMetrics.advance
+      let dotRect = Rect(
+        x: centerX - dotMetrics.radius,
+        y: centerY - dotMetrics.radius,
+        width: diameter,
+        height: diameter)
+      ops.append(.fillRoundedRect(dotRect, cornerRadius: dotMetrics.radius, color))
+    }
+  }
+
+  @MainActor
+  private func offsetX(
     for position: TextPosition,
     in text: String,
-    isSecure: Bool
-  ) -> String {
+    isSecure: Bool,
+    dotAdvance: Double,
+    style: TextStyle,
+    textMeasurer: any TextMeasurer
+  ) -> Double {
     let clampedIndex = resolveClampedIndex(position, in: text)
     if isSecure {
-      let graphemeCount = text.distance(from: text.startIndex, to: clampedIndex)
-      return String(repeating: "•", count: max(0, graphemeCount))
+      let graphemeCount = max(0, text.distance(from: text.startIndex, to: clampedIndex))
+      return Double(graphemeCount) * dotAdvance
     }
-    return String(text[..<clampedIndex])
+    return measureWidth(String(text[..<clampedIndex]), style: style, textMeasurer: textMeasurer)
   }
 
   private func resolveClampedIndex(_ position: TextPosition, in text: String) -> String.Index {

@@ -203,12 +203,14 @@ import Testing
 
   @Test
   @MainActor
-  func `secure field masks rendered text and redacts accessibility value`() {
+  func `secure field renders vector dots without bullet glyphs and redacts accessibility value`() {
     let renderer = SequoiaTextFieldRenderer()
     let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 0, y: 0, width: 200, height: 22)
     let secret = "S3cr3t!"
     let caret = TextPosition(endOf: secret)
+    let dotMetrics = SequoiaTextFieldRenderer.secureDotMetrics(
+      fontSize: SequoiaTheme.dark.metrics(for: .regular).fontSize)
 
     let rendered = renderer.render(
       label: "Password",
@@ -226,13 +228,178 @@ import Testing
     #expect(rendered.accessibility.value == nil)
     #expect(rendered.accessibility.label == "Password")
     #expect(!rendered.drawOps.snapshot.contains(secret))
+    #expect(!rendered.drawOps.snapshot.contains("•"))
+    #expect(
+      !rendered.drawOps.contains {
+        if case .text = $0 { return true }
+        return false
+      })
+
+    let dots = rendered.drawOps.compactMap { op -> (Rect, Double, Color)? in
+      guard case .fillRoundedRect(let rect, let radius, let color) = op else { return nil }
+      return (rect, radius, color)
+    }
+    #expect(dots.count == secret.count)
+    for (index, dot) in dots.enumerated() {
+      let expectedCenterX = rendered.textViewport.x + (Double(index) + 0.5) * dotMetrics.advance
+      let expectedCenterY = frame.y + frame.height * 0.5
+      #expect(abs(dot.0.width - dotMetrics.radius * 2) < 1e-6)
+      #expect(abs(dot.0.height - dotMetrics.radius * 2) < 1e-6)
+      #expect(abs(dot.1 - dotMetrics.radius) < 1e-6)
+      #expect(abs((dot.0.x + dot.0.width * 0.5) - expectedCenterX) < 1e-6)
+      #expect(abs((dot.0.y + dot.0.height * 0.5) - expectedCenterY) < 1e-6)
+      #expect(dot.2 == SequoiaTheme.dark.colors.labelPrimary)
+    }
+    let expectedCaretX = rendered.textViewport.x + Double(secret.count) * dotMetrics.advance
+    #expect(abs(rendered.caretRect.x - expectedCaretX) < 1e-6)
+  }
+
+  @Test
+  @MainActor
+  func `secure field renders placeholder when empty and keeps accessibility value nil`() {
+    let renderer = SequoiaTextFieldRenderer()
+    let measurer = FixedWidthTextMeasurer()
+    let frame = Rect(x: 0, y: 0, width: 200, height: 22)
+
+    let rendered = renderer.render(
+      label: "Password",
+      text: "",
+      placeholder: "Enter password",
+      selection: TextRange(.start, .start),
+      preedit: nil,
+      caret: .start,
+      isSecure: true,
+      state: ControlState(isFocused: true, appearsActive: true),
+      frame: frame,
+      theme: .light,
+      textMeasurer: measurer)
+
+    #expect(rendered.accessibility.value == nil)
+    #expect(rendered.accessibility.label == "Password")
     #expect(
       rendered.drawOps.contains {
-        if case .text(let string, _, _, _) = $0 {
-          return string == String(repeating: "•", count: secret.count)
+        if case .text(let string, let style, _, _) = $0 {
+          return string == "Enter password"
+            && style.color == SequoiaTheme.light.colors.labelSecondary
         }
         return false
       })
+    #expect(
+      !rendered.drawOps.contains {
+        if case .fillRoundedRect = $0 { return true }
+        return false
+      })
+  }
+
+  @Test
+  @MainActor
+  func `secure field aligns selection, preedit, scrolling, and pointer hit-testing to dot pitch`() {
+    let renderer = SequoiaTextFieldRenderer()
+    let measurer = FixedWidthTextMeasurer()
+    let fontSize = SequoiaTheme.light.metrics(for: .regular).fontSize
+    let dotMetrics = SequoiaTextFieldRenderer.secureDotMetrics(fontSize: fontSize)
+
+    // Selection and preedit geometry follow deterministic dot pitch.
+    let frame = Rect(x: 0, y: 0, width: 240, height: 22)
+    let text = "1234567"
+    let selStart = TextPosition(text.index(text.startIndex, offsetBy: 1), in: text)
+    let selEnd = TextPosition(text.index(text.startIndex, offsetBy: 4), in: text)
+    let preStart = TextPosition(text.index(text.startIndex, offsetBy: 4), in: text)
+    let preEnd = TextPosition(endOf: text)
+
+    let rendered = renderer.render(
+      label: "PIN",
+      text: text,
+      placeholder: "",
+      selection: TextRange(selStart, selEnd),
+      preedit: TextRange(preStart, preEnd),
+      caret: preEnd,
+      isSecure: true,
+      state: ControlState(isFocused: true, appearsActive: true),
+      frame: frame,
+      theme: .light,
+      textMeasurer: measurer)
+
+    let fillRects = rendered.drawOps.compactMap { op -> Rect? in
+      if case .fillRect(let rect, _) = op { return rect }
+      return nil
+    }
+    let hasSelection = fillRects.contains { rect in
+      abs(rect.x - (rendered.textViewport.x + dotMetrics.advance)) < 1e-6
+        && abs(rect.width - (dotMetrics.advance * 3)) < 1e-6
+        && rect.height == rendered.caretRect.height
+    }
+    let hasPreedit = fillRects.contains { rect in
+      abs(rect.x - (rendered.textViewport.x + dotMetrics.advance * 4)) < 1e-6
+        && abs(rect.width - (dotMetrics.advance * 3)) < 1e-6
+        && abs(rect.height - 1.5) < 1e-6
+    }
+    #expect(hasSelection)
+    #expect(hasPreedit)
+
+    // Long scrolled password keeps caret at right edge and emits only viewport-local dots.
+    let narrowFrame = Rect(x: 10, y: 0, width: 80, height: 22)
+    let longSecret = String(repeating: "x", count: 200)
+    let endCaret = TextPosition(endOf: longSecret)
+    let scrolled = renderer.render(
+      label: "Password",
+      text: longSecret,
+      placeholder: "",
+      selection: TextRange(endCaret, endCaret),
+      preedit: nil,
+      caret: endCaret,
+      isSecure: true,
+      state: ControlState(isFocused: true, appearsActive: true),
+      frame: narrowFrame,
+      theme: .light,
+      textMeasurer: measurer)
+
+    #expect(scrolled.caretRect.x >= scrolled.textViewport.x)
+    #expect(abs(scrolled.caretRect.maxX - scrolled.textViewport.maxX) < 1e-6)
+    #expect(!scrolled.drawOps.snapshot.contains("•"))
+    let visibleDots = scrolled.drawOps.compactMap { op -> Rect? in
+      guard case .fillRoundedRect(let rect, _, _) = op else { return nil }
+      return rect
+    }
+    #expect(!visibleDots.isEmpty)
+    #expect(visibleDots.count < longSecret.count)
+    let lastDotCenterX = (visibleDots.last?.x ?? 0) + dotMetrics.radius
+    let expectedLastDotCenterX = scrolled.caretRect.x - dotMetrics.advance * 0.5
+    #expect(abs(lastDotCenterX - expectedLastDotCenterX) < 1e-6)
+
+    // Pointer hit-testing uses dot pitch both unscrolled and scrolled.
+    let style = TextStyle(families: ["Inter"], size: fontSize, color: .black)
+    let viewport = Rect(x: 20, y: 0, width: 200, height: 22)
+    let sample = "e\u{0301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}z"
+    let stop1 = sample.index(after: sample.startIndex)
+    let stop2 = sample.index(after: stop1)
+    #expect(
+      renderer.position(
+        forPointerX: viewport.x + dotMetrics.advance * 0.4,
+        in: sample,
+        textViewport: viewport,
+        scrollOffsetX: 0,
+        isSecure: true,
+        style: style,
+        textMeasurer: measurer) == .start)
+    #expect(
+      renderer.position(
+        forPointerX: viewport.x + dotMetrics.advance * 0.6,
+        in: sample,
+        textViewport: viewport,
+        scrollOffsetX: 0,
+        isSecure: true,
+        style: style,
+        textMeasurer: measurer) == TextPosition(stop1, in: sample))
+    #expect(
+      renderer.position(
+        forPointerX: viewport.x + dotMetrics.advance * 0.4,
+        in: sample,
+        textViewport: viewport,
+        scrollOffsetX: dotMetrics.advance * 2.0,
+        isSecure: true,
+        style: style,
+        textMeasurer: measurer) == TextPosition(stop2, in: sample))
   }
 
   @Test

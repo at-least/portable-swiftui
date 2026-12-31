@@ -395,6 +395,7 @@ internal func textFieldPointerPosition(
     in: displayedText,
     textViewport: rendered.textViewport,
     scrollOffsetX: scrollOffsetX,
+    isSecure: isSecure,
     style: style,
     textMeasurer: textMeasurer)
 }
@@ -412,14 +413,18 @@ internal func textFieldScrollOffsetX(
   let caretWidth = 1.5
   let availableForCaret = max(0, textViewport.width - caretWidth)
   let prefixIndex = resolveClampedTextIndex(caret, in: text)
-  let caretPrefix =
-    isSecure
-    ? String(repeating: "•", count: max(0, text.distance(from: text.startIndex, to: prefixIndex)))
-    : String(text[..<prefixIndex])
-  let caretOffsetX =
-    caretPrefix.isEmpty
-    ? 0
-    : max(0, textMeasurer.measure(caretPrefix, style: style, proposedWidth: nil).width)
+  let caretOffsetX: Double
+  if isSecure {
+    let graphemeCount = max(0, text.distance(from: text.startIndex, to: prefixIndex))
+    let dotAdvance = SequoiaTextFieldRenderer.secureDotMetrics(fontSize: style.size).advance
+    caretOffsetX = Double(graphemeCount) * dotAdvance
+  } else {
+    let caretPrefix = String(text[..<prefixIndex])
+    caretOffsetX =
+      caretPrefix.isEmpty
+      ? 0
+      : max(0, textMeasurer.measure(caretPrefix, style: style, proposedWidth: nil).width)
+  }
   return caretOffsetX > availableForCaret ? caretOffsetX - availableForCaret : 0
 }
 

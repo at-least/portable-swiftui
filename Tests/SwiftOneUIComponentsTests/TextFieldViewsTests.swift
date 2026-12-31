@@ -24,6 +24,18 @@ private func renderedStrings(in ops: [DrawOp]) -> [String] {
   }
 }
 
+private func secureDotCount(in ops: [DrawOp]) -> Int {
+  let dotDiameter =
+    SequoiaTextFieldRenderer.secureDotMetrics(
+      fontSize: SequoiaTheme.light.metrics(for: .regular).fontSize
+    ).radius * 2
+  return ops.filter { op in
+    guard case .fillRoundedRect(let rect, let radius, _) = op else { return false }
+    return abs(rect.width - dotDiameter) < 1e-6 && abs(rect.height - dotDiameter) < 1e-6
+      && abs(radius - dotDiameter * 0.5) < 1e-6
+  }.count
+}
+
 private func hasFocusRing(in ops: [DrawOp], color: Color) -> Bool {
   ops.contains { op in
     guard case .strokeSquircle(_, _, let lineWidth, let strokeColor) = op else { return false }
@@ -266,10 +278,11 @@ struct TextFieldViewsTests {
     #expect(graph.sendTextCommitted(surface: surface, "TopS3cr3t"))
     #expect(secret == "TopS3cr3t")
 
-    // Masked text in DrawOps and redacted accessibility value.
+    // Masked vector dots in DrawOps (zero bullet glyphs) and redacted accessibility value.
     let ops = graph.render(surface: surface, in: Size(width: 280, height: 60))
     #expect(!ops.snapshot.contains("TopS3cr3t"))
-    #expect(renderedStrings(in: ops).contains(String(repeating: "•", count: 9)))
+    #expect(!ops.snapshot.contains("•"))
+    #expect(secureDotCount(in: ops) == 9)
     let node = try #require(
       graph.accessibilityTree(for: surface)
         .flatMap { findAccessibilityNode(label: "Password", in: $0) })
@@ -295,14 +308,17 @@ struct TextFieldViewsTests {
     let composingOps = graph.render(surface: surface, in: Size(width: 280, height: 60))
     #expect(!composingOps.snapshot.contains("xyz"))
     #expect(!composingOps.snapshot.contains("NewPass"))
-    #expect(renderedStrings(in: composingOps).contains(String(repeating: "•", count: 10)))
+    #expect(!composingOps.snapshot.contains("•"))
+    #expect(secureDotCount(in: composingOps) == 10)
     #expect(graph.sendKey(surface: surface, .escape))
 
-    // Pointer caret placement and activeTextInputCaretRect work on masked positions.
+    // Pointer caret placement and activeTextInputCaretRect align to vector dot pitch.
     let bounds = node.info.bounds
-    let padding = SequoiaTheme.light.metrics(for: .regular).horizontalPadding
-    let charWidth = 13.0 * 0.6
-    let clickPoint = Point(x: bounds.x + padding + charWidth * 2, y: bounds.y + bounds.height * 0.5)
+    let metrics = SequoiaTheme.light.metrics(for: .regular)
+    let dotAdvance = SequoiaTextFieldRenderer.secureDotMetrics(fontSize: metrics.fontSize).advance
+    let clickPoint = Point(
+      x: bounds.x + metrics.horizontalPadding + dotAdvance * 2,
+      y: bounds.y + bounds.height * 0.5)
     _ = graph.sendPointerEvent(
       surface: surface, .down(button: .primary, position: clickPoint, timestamp: 0))
     _ = graph.sendPointerEvent(
@@ -314,6 +330,36 @@ struct TextFieldViewsTests {
     // Enter invokes onSubmit.
     #expect(graph.sendKey(surface: surface, .enter))
     #expect(submitted)
+
+    // Scrolled live SecureField aligns click hit-testing with dot pitch at the scrolled tail.
+    var longSecret = "abcdefghij0123456789"
+    let narrowGraph = ViewGraph()
+    let narrowSurface = narrowGraph.addSurface(
+      SecureField(
+        "LongPassword",
+        text: Binding(get: { longSecret }, set: { longSecret = $0 })
+      )
+      .frame(width: 80, height: 22)
+    )
+    _ = narrowGraph.render(surface: narrowSurface, in: Size(width: 120, height: 60))
+    let narrowNode = try #require(
+      narrowGraph.accessibilityTree(for: narrowSurface)
+        .flatMap { findAccessibilityNode(label: "LongPassword", in: $0) })
+    #expect(narrowGraph.sendKey(surface: narrowSurface, .tab))
+    #expect(narrowGraph.sendKey(surface: narrowSurface, .end))
+    let narrowBounds = narrowNode.info.bounds
+    let viewportMaxX = narrowBounds.maxX - metrics.horizontalPadding
+    let caretWidth = 1.5
+    // Click one full dot left of the right-edge caret to insert before the last character ("9").
+    let scrolledClick = Point(
+      x: viewportMaxX - caretWidth - dotAdvance,
+      y: narrowBounds.y + narrowBounds.height * 0.5)
+    _ = narrowGraph.sendPointerEvent(
+      surface: narrowSurface, .down(button: .primary, position: scrolledClick, timestamp: 1.0))
+    _ = narrowGraph.sendPointerEvent(
+      surface: narrowSurface, .up(button: .primary, position: scrolledClick, timestamp: 1.05))
+    #expect(narrowGraph.sendTextCommitted(surface: narrowSurface, "!"))
+    #expect(longSecret == "abcdefghij012345678!9")
   }
 
   @Test func `search field clear button click, escape cascade, and enter submit`() throws {
