@@ -31,3 +31,9 @@ extension Impeller.FontWeight {
       }
   }
 }
+
+extension Impeller.GradientStop {
+  init(_ stop: SwiftOneUI.GradientStop) {
+    self.init(color: Impeller.Color(stop.color), location: Float(stop.location))
+  }
+}
