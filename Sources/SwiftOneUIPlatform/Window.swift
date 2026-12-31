@@ -6,6 +6,9 @@ import SwiftOneUIImpeller
   import CVulkan
   import CWayland
   import CWaylandProtocols
+#elseif os(Windows)
+  import CVulkan
+  import WinSDK
 #endif
 
 @MainActor
@@ -33,14 +36,24 @@ public final class Window {
     private var textInputActive = false
     private var lastCaretInSurface = SwiftOneUI.Rect(x: 0, y: 0, width: 1, height: 1)
     private unowned let application: Application
+  #elseif os(Windows)
+    var hwnd: HWND?
+    private var hinstance: HINSTANCE?
+    var lastPointerPosition = SwiftOneUI.Point(x: 0, y: 0)
+    var isDraggingContent = false
+    var isTrackingMouseLeave = false
+    var currentCursorShape: CursorShape = .default
+    private var textInputActive = false
+    var lastCaretInSurface = SwiftOneUI.Rect(x: 0, y: 0, width: 1, height: 1)
+    unowned let application: Application
   #endif
 
   private var context: Context?
   private var encoder: SceneEncoder?
-  private let wake: () -> Void
+  let wake: () -> Void
   private var visibility = Visibility()
-  private var needsDisplay = true
-  private var swapchain: VulkanSwapchain?
+  var needsDisplay = true
+  var swapchain: VulkanSwapchain?
 
   public private(set) var geometry: WindowGeometry
   public private(set) var chromeState: WindowChromeState
@@ -157,6 +170,89 @@ public final class Window {
         throw error
       }
     }
+  #elseif os(Windows)
+    init(
+      application: Application,
+      title: String,
+      size: SwiftOneUI.Size,
+      context: Context,
+      encoder: SceneEncoder,
+      wake: @escaping () -> Void
+    ) throws {
+      self.application = application
+      self.context = context
+      self.encoder = encoder
+      self.wake = wake
+      self.geometry = WindowGeometry(size: size, pixelsPerPoint: 1.0)
+      self.chromeState = WindowChromeState(title: title, isFocused: true)
+
+      guard let module = unsafe GetModuleHandleW(nil) else {
+        let code = GetLastError()
+        throw PlatformError.systemCallFailed(
+          function: "GetModuleHandleW", code: Int32(bitPattern: code),
+          reason: win32ErrorMessage(code))
+      }
+      unsafe self.hinstance = unsafe module
+      unsafe try win32RegisterWindowClass(hinstance: module)
+
+      let classUTF16 = Array(win32WindowClassName.utf16) + [0]
+      let titleUTF16 = Array(title.utf16) + [0]
+      let widthPx = Int32(max(1, size.width.rounded()))
+      let heightPx = Int32(max(1, size.height.rounded()))
+      let rawSelf = unsafe Unmanaged.passUnretained(self).toOpaque()
+
+      let created: HWND? = classUTF16.withUnsafeBufferPointer { classPtr in
+        titleUTF16.withUnsafeBufferPointer { titlePtr in
+          unsafe CreateWindowExW(
+            0,
+            classPtr.baseAddress,
+            titlePtr.baseAddress,
+            DWORD(WS_OVERLAPPEDWINDOW),
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            widthPx,
+            heightPx,
+            nil,
+            nil,
+            module,
+            rawSelf)
+        }
+      }
+      guard let created = unsafe created else {
+        let code = GetLastError()
+        throw PlatformError.systemCallFailed(
+          function: "CreateWindowExW", code: Int32(bitPattern: code),
+          reason: win32ErrorMessage(code))
+      }
+      unsafe self.hwnd = unsafe created
+
+      do {
+        let scale = unsafe win32DpiScale(for: created)
+        var client = RECT()
+        if unsafe GetClientRect(created, &client) {
+          let pixelWidth = max(1, Int(client.right - client.left))
+          let pixelHeight = max(1, Int(client.bottom - client.top))
+          let logical = SwiftOneUI.Size(
+            width: Double(pixelWidth) / scale,
+            height: Double(pixelHeight) / scale)
+          self.geometry = WindowGeometry(
+            size: logical,
+            pixels: SwiftOneUI.PixelSize(width: pixelWidth, height: pixelHeight),
+            pixelsPerPoint: scale)
+        } else {
+          self.geometry = WindowGeometry(size: size, pixelsPerPoint: scale)
+        }
+
+        let vkSurface = unsafe try win32CreateVulkanSurface(
+          context: context, hinstance: module, hwnd: created)
+        swapchain = unsafe try VulkanSwapchain(
+          context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels))
+        _ = unsafe ShowWindow(created, SW_SHOW)
+      } catch {
+        close()
+        throw error
+      }
+    }
   #endif
 
   public func setNeedsDisplay() {
@@ -170,6 +266,13 @@ public final class Window {
       if let toplevel = unsafe xdgToplevel {
         unsafe xdg_toplevel_set_title(toplevel, title)
       }
+    #elseif os(Windows)
+      if let hwnd = unsafe hwnd {
+        let titleUTF16 = Array(title.utf16) + [0]
+        _ = titleUTF16.withUnsafeBufferPointer { ptr in
+          unsafe SetWindowTextW(hwnd, ptr.baseAddress)
+        }
+      }
     #endif
     needsDisplay = true
     wake()
@@ -182,6 +285,14 @@ public final class Window {
     geometry = updated
     #if os(Linux)
       updateWaylandGeometry()
+    #elseif os(Windows)
+      if let hwnd = unsafe hwnd {
+        let widthPx = max(1, Int32(updated.pixels.width))
+        let heightPx = max(1, Int32(updated.pixels.height))
+        _ = unsafe SetWindowPos(
+          hwnd, nil, 0, 0, widthPx, heightPx, UINT(SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
+        swapchain?.size = Impeller.PixelSize(updated.pixels)
+      }
     #endif
     needsDisplay = true
     try onEvent(.geometryChanged)
@@ -197,6 +308,9 @@ public final class Window {
         unsafe xdg_toplevel_unset_maximized(toplevel)
       }
       if let display = unsafe wlDisplay { _ = unsafe wl_display_flush(display) }
+    #elseif os(Windows)
+      guard let hwnd = unsafe hwnd else { return }
+      _ = unsafe ShowWindow(hwnd, maximized ? SW_MAXIMIZE : SW_RESTORE)
     #endif
   }
 
@@ -205,21 +319,38 @@ public final class Window {
       guard let toplevel = unsafe xdgToplevel else { return }
       unsafe xdg_toplevel_set_minimized(toplevel)
       if let display = unsafe wlDisplay { _ = unsafe wl_display_flush(display) }
+    #elseif os(Windows)
+      guard let hwnd = unsafe hwnd else { return }
+      _ = unsafe ShowWindow(hwnd, SW_MINIMIZE)
     #endif
   }
 
   public func hide() throws {
     setObstacle(.hidden, true)
+    #if os(Windows)
+      if let hwnd = unsafe hwnd {
+        _ = unsafe ShowWindow(hwnd, SW_HIDE)
+      }
+    #endif
   }
 
   public func show() throws {
     setObstacle(.hidden, false)
+    #if os(Windows)
+      if let hwnd = unsafe hwnd {
+        _ = unsafe ShowWindow(hwnd, SW_SHOW)
+      }
+    #endif
     wake()
   }
 
   public func setCursor(_ shape: CursorShape) {
     #if os(Linux)
       application.setPointerCursor(shape)
+    #elseif os(Windows)
+      guard shape != currentCursorShape else { return }
+      currentCursorShape = shape
+      _ = unsafe SetCursor(win32LoadCursor(for: shape))
     #endif
   }
 
@@ -230,6 +361,12 @@ public final class Window {
       let surfaceRect = surfaceRectForContentCaret(caret)
       lastCaretInSurface = surfaceRect
       application.enableTextInput(for: self, cursorRect: surfaceRect)
+    #elseif os(Windows)
+      textInputActive = true
+      lastCaretInSurface = surfaceRect(forContentRect: caret)
+      if let hwnd = unsafe hwnd {
+        unsafe updateWin32ImmPosition(hwnd: hwnd)
+      }
     #endif
   }
 
@@ -241,12 +378,19 @@ public final class Window {
       if textInputActive {
         application.updateTextInputCursor(for: self, cursorRect: surfaceRect)
       }
+    #elseif os(Windows)
+      lastCaretInSurface = surfaceRect(forContentRect: caret)
+      if textInputActive, let hwnd = unsafe hwnd {
+        unsafe updateWin32ImmPosition(hwnd: hwnd)
+      }
     #endif
   }
 
-  /// The last cursor rectangle committed to `zwp_text_input_v3`, in logical surface coordinates.
+  /// The last cursor rectangle committed to the platform IME, in logical surface coordinates.
   public func textInputArea() -> SwiftOneUI.Rect {
     #if os(Linux)
+      return lastCaretInSurface
+    #elseif os(Windows)
       return lastCaretInSurface
     #else
       return Rect(x: 0, y: 0, width: 1, height: 1)
@@ -257,6 +401,8 @@ public final class Window {
     #if os(Linux)
       textInputActive = false
       application.disableTextInput(for: self)
+    #elseif os(Windows)
+      textInputActive = false
     #endif
   }
 
@@ -269,6 +415,9 @@ public final class Window {
   var canDraw: Bool {
     #if os(Linux)
       return isConfigured && needsDisplay && !frameCallbackPending && visibility.isVisible
+        && geometry.pixels.width > 0 && geometry.pixels.height > 0 && swapchain != nil
+    #elseif os(Windows)
+      return unsafe hwnd != nil && needsDisplay && visibility.isVisible
         && geometry.pixels.width > 0 && geometry.pixels.height > 0 && swapchain != nil
     #else
       return false
@@ -297,6 +446,19 @@ public final class Window {
             callback, &WaylandListeners.frameCallback, Unmanaged.passUnretained(self).toOpaque())
         }
       }
+
+      swapchain.size = Impeller.PixelSize(geometry.pixels)
+      let surface = try swapchain.nextSurface()
+      try surface.draw(frame)
+      try surface.present()
+      frameCount += 1
+    #elseif os(Windows)
+      guard canDraw, let swapchain, let encoder else { return }
+      needsDisplay = false
+
+      let contentOps = try onDraw()
+      let fullOps = chromeLayout.compose(content: contentOps, titleFontFamilies: titleFontFamilies)
+      let frame = try encoder.displayList(for: fullOps, scale: geometry.pixelsPerPoint)
 
       swapchain.size = Impeller.PixelSize(geometry.pixels)
       let surface = try swapchain.nextSurface()
@@ -355,6 +517,16 @@ public final class Window {
       }
       unsafe wlDisplay = nil
       isConfigured = false
+    #elseif os(Windows)
+      textInputActive = false
+      // Destroy swapchain and Vulkan surface before destroying the HWND.
+      swapchain = nil
+      if let hwnd = unsafe hwnd {
+        _ = unsafe SetWindowLongPtrW(hwnd, Int32(GWLP_USERDATA), 0)
+        _ = unsafe DestroyWindow(hwnd)
+        unsafe self.hwnd = nil
+      }
+      unsafe hinstance = nil
     #else
       swapchain = nil
     #endif
@@ -363,6 +535,26 @@ public final class Window {
     onEvent = { _ in }
     onDraw = { [] }
   }
+
+  #if os(Linux) || os(Windows)
+    func dispatchEvent(_ event: WindowEvent) {
+      do {
+        try onEvent(event)
+      } catch {
+        application.recordFailure(error)
+      }
+    }
+  #endif
+
+  #if os(Windows)
+    func setWin32Geometry(_ updated: WindowGeometry) {
+      geometry = updated
+    }
+
+    func setWin32ChromeState(_ updated: WindowChromeState) {
+      chromeState = updated
+    }
+  #endif
 
   #if os(Linux)
     private func surfaceRectForContentCaret(_ caret: SwiftOneUI.Rect) -> SwiftOneUI.Rect {
@@ -630,14 +822,6 @@ public final class Window {
       guard case .content = chromeLayout.hitTest(point) else { return }
       dispatchEvent(
         .scroll(deltaX: deltaX, deltaY: deltaY, at: contentPoint(fromSurfacePoint: point)))
-    }
-
-    func dispatchEvent(_ event: WindowEvent) {
-      do {
-        try onEvent(event)
-      } catch {
-        application.recordFailure(error)
-      }
     }
 
     private func contentPoint(fromSurfacePoint point: SwiftOneUI.Point) -> SwiftOneUI.Point {
