@@ -1,8 +1,10 @@
 import SwiftOneUI
 
-// Fontconfig alone: Windows finds its fonts through DirectWrite, which its bring-up adds here.
+// Fontconfig on Linux, DirectWrite on Windows.
 #if os(Linux)
   import CFontconfig
+#elseif os(Windows)
+  import CWin32Support
 #endif
 
 /// Finds a font family's file among those installed on the machine.
@@ -62,6 +64,45 @@ enum SystemFonts {
         unsafe FcPatternGetInteger(match, FC_INDEX, 0, &index) == FcResultMatch
       else { throw notFound(names.first) }
       return Face(path: unsafe String(cString: path), index: Int(index))
+    }
+  #elseif os(Windows)
+    /// DirectWrite matches exact family name, normal style, exact weight, and no synthetic simulations.
+    static func face(family: String, weight: FontWeight) throws(FontError) -> Face {
+      let pathCapacity = 32_768
+      let foundCapacity = 1_024
+      var pathBuffer = [CChar](repeating: 0, count: pathCapacity)
+      var foundBuffer = [CChar](repeating: 0, count: foundCapacity)
+      var faceIndex: Int32 = 0
+      let status = unsafe family.withCString { familyPtr in
+        unsafe pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
+          unsafe foundBuffer.withUnsafeMutableBufferPointer { foundPtr in
+            guard let pathBase = unsafe pathPtr.baseAddress,
+              let foundBase = unsafe foundPtr.baseAddress
+            else { return Int32(1) }
+            return unsafe swiftoneui_dwrite_find_font(
+              familyPtr,
+              Int32(weight.rawValue),
+              pathBase,
+              pathPtr.count,
+              &faceIndex,
+              foundBase,
+              foundPtr.count)
+          }
+        }
+      }
+      if status != 0 {
+        let found = unsafe foundBuffer.withUnsafeBufferPointer { ptr -> String? in
+          guard let base = unsafe ptr.baseAddress else { return nil }
+          let text = unsafe String(cString: base)
+          return text.isEmpty ? nil : text
+        }
+        throw .notOnThisSystem(family: family, weight: weight, found: found)
+      }
+      let path = unsafe pathBuffer.withUnsafeBufferPointer { ptr in
+        guard let base = unsafe ptr.baseAddress else { return "" }
+        return unsafe String(cString: base)
+      }
+      return Face(path: path, index: Int(faceIndex))
     }
   #endif
 }

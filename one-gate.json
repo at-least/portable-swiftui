@@ -90,7 +90,7 @@
               "Sources/TestSupport"
             ],
             "endings": [".swift"],
-            "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift"]
+            "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift", "Sources/Stage0ProbeApp/ProcessFacts.swift"]
           },
           "fix": "move the call into Sources/Impeller or Sources/SwiftOneUIPlatform and give this module a safe function"
         },

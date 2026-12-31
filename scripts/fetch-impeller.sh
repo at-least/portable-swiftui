@@ -109,13 +109,120 @@ if [[ "${rid}" == linux-* ]]; then
   awk '{ print ".globl " $1 "\n.type " $1 ", %function\n" $1 ":" }' <<<"${functions}" |
     clang -shared -nostdlib -x assembler - -o "${stub}" -Wl,-soname,"${store}/${rid}/lib/libimpeller.so"
   mv "${stub}" "${libdir}/libimpeller.so"
+elif [[ "${rid}" == win-* ]]; then
+  case "${rid}" in
+    win-x64)
+      machine='i386:x86-64'
+      msvc_machine='X64'
+      ;;
+    win-arm64)
+      machine='arm64'
+      msvc_machine='ARM64'
+      ;;
+    *)
+      echo "fetch-impeller: no dlltool machine name is known for ${rid}" >&2
+      exit 1
+      ;;
+  esac
+  dll="${store}/${rid}/lib/impeller.dll"
+  def="${store}/${rid}/lib/impeller.def"
+  import_lib="${store}/${rid}/lib/impeller.lib"
+  if command -v llvm-readobj >/dev/null 2>&1; then
+    functions="$(llvm-readobj --coff-exports "${dll}" | awk '/^[[:space:]]*Name:[[:space:]]*Impeller/ { print $2 }')"
+  elif command -v python3 >/dev/null 2>&1; then
+    functions="$(python3 - "${dll}" <<'PY'
+import struct, sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+if data[:2] != b"MZ":
+    raise SystemExit("not a PE file")
+pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+if data[pe_offset:pe_offset + 4] != b"PE\0\0":
+    raise SystemExit("invalid PE signature")
+num_sections = struct.unpack_from("<H", data, pe_offset + 6)[0]
+opt_size = struct.unpack_from("<H", data, pe_offset + 20)[0]
+opt_offset = pe_offset + 24
+magic = struct.unpack_from("<H", data, opt_offset)[0]
+if magic == 0x20B:  # PE32+
+    export_rva, export_size = struct.unpack_from("<II", data, opt_offset + 112)
+elif magic == 0x10B:  # PE32
+    export_rva, export_size = struct.unpack_from("<II", data, opt_offset + 96)
+else:
+    raise SystemExit(f"unknown PE optional header magic 0x{magic:x}")
+if export_rva == 0 or export_size == 0:
+    raise SystemExit("no export directory")
+sections_offset = opt_offset + opt_size
+sections = []
+for i in range(num_sections):
+    off = sections_offset + i * 40
+    vsize, vaddr, rsize, raddr = struct.unpack_from("<IIII", data, off + 8)
+    sections.append((vaddr, max(vsize, rsize), raddr))
+
+def rva_to_off(rva):
+    for vaddr, span, raddr in sections:
+        if vaddr <= rva < vaddr + span:
+            return raddr + (rva - vaddr)
+    raise SystemExit(f"RVA 0x{rva:x} not mapped in any section")
+
+exp_off = rva_to_off(export_rva)
+num_names = struct.unpack_from("<I", data, exp_off + 24)[0]
+names_rva = struct.unpack_from("<I", data, exp_off + 32)[0]
+names_off = rva_to_off(names_rva)
+for i in range(num_names):
+    name_rva = struct.unpack_from("<I", data, names_off + i * 4)[0]
+    name_off = rva_to_off(name_rva)
+    end = data.index(b"\0", name_off)
+    name = data[name_off:end].decode("ascii", errors="strict")
+    if name.startswith("Impeller"):
+        print(name)
+PY
+    )"
+  else
+    echo "fetch-impeller: neither llvm-readobj nor python3 is available to read exports from ${dll}" >&2
+    exit 1
+  fi
+  if [[ -z "${functions}" ]]; then
+    echo "fetch-impeller: ${dll} exports no function named Impeller…" >&2
+    exit 1
+  fi
+  {
+    echo "LIBRARY impeller.dll"
+    echo "EXPORTS"
+    awk '{ print "  " $1 }' <<<"${functions}"
+  } >"${def}"
+  if command -v llvm-dlltool >/dev/null 2>&1; then
+    llvm-dlltool -m "${machine}" -d "${def}" -l "${import_lib}"
+  elif command -v lib.exe >/dev/null 2>&1; then
+    def_arg="${def}"
+    lib_arg="${import_lib}"
+    if command -v cygpath >/dev/null 2>&1; then
+      def_arg="$(cygpath -w "${def}")"
+      lib_arg="$(cygpath -w "${import_lib}")"
+    fi
+    lib.exe "/def:${def_arg}" "/out:${lib_arg}" "/machine:${msvc_machine}"
+  else
+    echo "fetch-impeller: neither llvm-dlltool nor lib.exe is available to generate ${import_lib}" >&2
+    exit 1
+  fi
 fi
 
 # The absolute path, so that the build's flags are the same whichever folder the file is read from.
+pc_prefix="${store}/${rid}"
+pc_libdir="${libdir}"
+if [[ "${rid}" == win-* ]]; then
+  if command -v cygpath >/dev/null 2>&1; then
+    pc_prefix="$(cygpath -m "${pc_prefix}")"
+    pc_libdir="$(cygpath -m "${pc_libdir}")"
+  else
+    pc_prefix="${pc_prefix//\\//}"
+    pc_libdir="${pc_libdir//\\//}"
+  fi
+fi
 mkdir -p "${folder}"
 cat >"${folder}/impeller.pc" <<PC
-prefix=${store}/${rid}
-libdir=${libdir}
+prefix=${pc_prefix}
+libdir=${pc_libdir}
 includedir=\${prefix}/include
 
 Name: impeller

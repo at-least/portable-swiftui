@@ -10,6 +10,7 @@ let strict: [SwiftSetting] = [
 ]
 let library: [SwiftSetting] = strict + [.treatWarning("ExplicitSendable", as: .error)]
 let linux = TargetDependencyCondition.when(platforms: [.linux])
+let windows = TargetDependencyCondition.when(platforms: [.windows])
 
 // SwiftPM has no platform for Linux or Windows, and nothing of this package is built for macOS: the line names the
 // deployment target alone, which OneGate's standard asks of every Swift package.
@@ -39,6 +40,14 @@ let package = Package(
       dependencies: [.target(name: "CWayland", condition: linux)]),
     .target(name: "CDispatchMainQueue"),
     .target(
+      name: "CWin32Support",
+      linkerSettings: [
+        .linkedLibrary("dwrite", .when(platforms: [.windows])),
+        .linkedLibrary("ole32", .when(platforms: [.windows])),
+        .linkedLibrary("shell32", .when(platforms: [.windows])),
+        .linkedLibrary("uuid", .when(platforms: [.windows])),
+      ]),
+    .target(
       name: "Impeller",
       dependencies: ["CImpeller", "CVulkan"],
       swiftSettings: library),
@@ -49,18 +58,29 @@ let package = Package(
       swiftSettings: library),
     .target(
       name: "SwiftOneUIImpeller",
-      dependencies: ["SwiftOneUI", "Impeller", .target(name: "CFontconfig", condition: linux)],
+      dependencies: [
+        "SwiftOneUI", "Impeller",
+        .target(name: "CFontconfig", condition: linux),
+        .target(name: "CWin32Support", condition: windows),
+      ],
       swiftSettings: library),
     .target(
       name: "SwiftOneUIPlatform",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIImpeller", "Impeller", "CVulkan",
+        "SwiftOneUI", "SwiftOneUIImpeller", "Impeller", "CVulkan", "CDispatchMainQueue",
         .target(name: "CWayland", condition: linux),
         .target(name: "CWaylandProtocols", condition: linux),
         .target(name: "CXKBCommon", condition: linux),
-        .target(name: "CDispatchMainQueue", condition: linux),
+        .target(name: "CWin32Support", condition: windows),
       ],
-      swiftSettings: library),
+      swiftSettings: library,
+      linkerSettings: [
+        .linkedLibrary("user32", .when(platforms: [.windows])),
+        .linkedLibrary("gdi32", .when(platforms: [.windows])),
+        .linkedLibrary("dwmapi", .when(platforms: [.windows])),
+        .linkedLibrary("imm32", .when(platforms: [.windows])),
+        .linkedLibrary("kernel32", .when(platforms: [.windows])),
+      ]),
     .executableTarget(
       name: "SwiftOneUIGallery",
       dependencies: [
@@ -73,7 +93,11 @@ let package = Package(
         "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
         "Impeller",
       ],
-      swiftSettings: strict),
+      swiftSettings: strict,
+      linkerSettings: [
+        .linkedLibrary("psapi", .when(platforms: [.windows])),
+        .linkedLibrary("kernel32", .when(platforms: [.windows])),
+      ]),
     .target(
       name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
       swiftSettings: library),

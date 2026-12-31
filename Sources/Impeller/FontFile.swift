@@ -1,6 +1,10 @@
 import CImpeller
 import Foundation
 
+#if os(Windows)
+  import WinSDK
+#endif
+
 /// A font file mapped into memory, with one of its faces chosen.
 ///
 /// The mapping is never removed: Impeller keeps pointers into it for as long as anything drawn with the font lives, and
@@ -18,38 +22,116 @@ public struct FontFile: Sendable {
   /// mapping is private and its header's first offset is overwritten with the chosen face's: the file stays as it is.
   public init(path: String, faceIndex: Int = 0) throws(ImpellerError) {
     func unusable(_ reason: String) -> ImpellerError { .unusableFont(path: path, reason: reason) }
-    let descriptor = unsafe open(path, O_RDONLY | O_CLOEXEC)
-    guard descriptor >= 0 else {
-      throw unusable("opening it failed: \(unsafe String(cString: strerror(errno)))")
-    }
-    defer { close(descriptor) }
-    var status = stat()
-    guard unsafe fstat(descriptor, &status) == 0 else {
-      throw unusable("reading its size failed: \(unsafe String(cString: strerror(errno)))")
-    }
-    let length = Int(status.st_size)
-    guard length >= 12 else { throw unusable("it has \(length) bytes, less than a font's header") }
-    guard let mapped = unsafe mmap(nil, length, PROT_READ | PROT_WRITE, MAP_PRIVATE, descriptor, 0),
-      unsafe mapped != MAP_FAILED
-    else { throw unusable("mapping it failed: \(unsafe String(cString: strerror(errno)))") }
-    let bytes = unsafe mapped.assumingMemoryBound(to: UInt8.self)
-    self.path = path
-    self.byteCount = length
-    unsafe self.base = UnsafePointer(bytes)
+    #if os(Linux)
+      let descriptor = unsafe open(path, O_RDONLY | O_CLOEXEC)
+      guard descriptor >= 0 else {
+        throw unusable("opening it failed: \(unsafe String(cString: strerror(errno)))")
+      }
+      defer { close(descriptor) }
+      var status = stat()
+      guard unsafe fstat(descriptor, &status) == 0 else {
+        throw unusable("reading its size failed: \(unsafe String(cString: strerror(errno)))")
+      }
+      let length = Int(status.st_size)
+      guard length >= 12 else {
+        throw unusable("it has \(length) bytes, less than a font's header")
+      }
+      guard
+        let mapped = unsafe mmap(
+          nil, length, PROT_READ | PROT_WRITE, MAP_PRIVATE, descriptor, 0),
+        unsafe mapped != MAP_FAILED
+      else { throw unusable("mapping it failed: \(unsafe String(cString: strerror(errno)))") }
+      let bytes = unsafe mapped.assumingMemoryBound(to: UInt8.self)
+      self.path = path
+      self.byteCount = length
+      unsafe self.base = UnsafePointer(bytes)
 
-    do throws(ImpellerError) {
-      let isCollection = try uint32(at: 0) == 0x7474_6366  // "ttcf"
-      let faceCount = isCollection ? Int(try uint32(at: 8)) : 1
-      guard faceIndex >= 0, faceIndex < faceCount else {
-        throw unusable("it has \(faceCount) faces, so face \(faceIndex) is not in it")
+      do throws(ImpellerError) {
+        try unsafe Self.selectFace(
+          faceIndex: faceIndex, path: path, byteCount: length, bytes: bytes, unusable: unusable)
+      } catch {
+        unsafe munmap(mapped, length)
+        throw error
       }
-      if isCollection, faceIndex > 0 {
-        _ = try uint32(at: 12 + 4 * faceIndex)
-        for byte in 0..<4 { unsafe bytes[12 + byte] = unsafe bytes[12 + 4 * faceIndex + byte] }
+    #elseif os(Windows)
+      let file = unsafe path.withCString(encodedAs: UTF16.self) { widePath in
+        unsafe CreateFileW(
+          widePath,
+          DWORD(GENERIC_READ),
+          DWORD(FILE_SHARE_READ),
+          nil,
+          DWORD(OPEN_EXISTING),
+          DWORD(FILE_ATTRIBUTE_NORMAL),
+          nil)
       }
-    } catch {
-      unsafe munmap(mapped, length)
-      throw error
+      guard let file, unsafe file != INVALID_HANDLE_VALUE else {
+        throw unusable("opening it failed (Win32 error \(GetLastError()))")
+      }
+      defer { unsafe CloseHandle(file) }
+      var fileSize = LARGE_INTEGER()
+      let sized = unsafe withUnsafeMutablePointer(to: &fileSize) { pointer in
+        unsafe GetFileSizeEx(file, pointer)
+      }
+      guard sized != false else {
+        throw unusable("reading its size failed (Win32 error \(GetLastError()))")
+      }
+      let length64 = fileSize.QuadPart
+      guard length64 >= 12, length64 <= Int64(Int.max) else {
+        throw unusable("it has \(length64) bytes, less than a font's header or out of range")
+      }
+      let length = Int(length64)
+      guard
+        let mapping = unsafe CreateFileMappingW(
+          file, nil, DWORD(PAGE_WRITECOPY), 0, 0, nil)
+      else {
+        throw unusable("creating its file mapping failed (Win32 error \(GetLastError()))")
+      }
+      defer { unsafe CloseHandle(mapping) }
+      guard let mapped = unsafe MapViewOfFile(mapping, DWORD(FILE_MAP_COPY), 0, 0, 0) else {
+        throw unusable("mapping it failed (Win32 error \(GetLastError()))")
+      }
+      let bytes = unsafe mapped.assumingMemoryBound(to: UInt8.self)
+      self.path = path
+      self.byteCount = length
+      unsafe self.base = UnsafePointer(bytes)
+
+      do throws(ImpellerError) {
+        try unsafe Self.selectFace(
+          faceIndex: faceIndex, path: path, byteCount: length, bytes: bytes, unusable: unusable)
+      } catch {
+        unsafe UnmapViewOfFile(mapped)
+        throw error
+      }
+    #else
+      throw unusable("font file mapping is not implemented for this operating system")
+    #endif
+  }
+
+  private static func selectFace(
+    faceIndex: Int, path: String, byteCount: Int, bytes: UnsafeMutablePointer<UInt8>,
+    unusable: (String) -> ImpellerError
+  ) throws(ImpellerError) {
+    func require(_ count: Int, at offset: Int) throws(ImpellerError) {
+      guard offset >= 0, offset <= byteCount - count else {
+        throw .unusableFont(
+          path: path, reason: "it points at byte \(offset), and has \(byteCount) bytes")
+      }
+    }
+    func readUInt32(at offset: Int) throws(ImpellerError) -> UInt32 {
+      try require(4, at: offset)
+      return unsafe UInt32(bytes[offset]) << 24
+        | UInt32(bytes[offset + 1]) << 16
+        | UInt32(bytes[offset + 2]) << 8
+        | UInt32(bytes[offset + 3])
+    }
+    let isCollection = try readUInt32(at: 0) == 0x7474_6366  // "ttcf"
+    let faceCount = isCollection ? Int(try readUInt32(at: 8)) : 1
+    guard faceIndex >= 0, faceIndex < faceCount else {
+      throw unusable("it has \(faceCount) faces, so face \(faceIndex) is not in it")
+    }
+    if isCollection, faceIndex > 0 {
+      _ = try readUInt32(at: 12 + 4 * faceIndex)
+      for byte in 0..<4 { unsafe bytes[12 + byte] = unsafe bytes[12 + 4 * faceIndex + byte] }
     }
   }
 
