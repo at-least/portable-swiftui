@@ -53,9 +53,9 @@ case "${platform}-${processor}" in
     ;;
 esac
 
-# What the archive holds below lib/: Linux names the library as a libtool one, Windows as impeller.dll.
+# What the archive holds below lib/: Linux's library is libimpeller.so, Windows's impeller.dll.
 case "${rid}" in
-  linux-*) library='libimpeller.*' ;;
+  linux-*) library='libimpeller.so' ;;
   win-*) library='impeller.dll' ;;
   *)
     echo "fetch-impeller: no library name is known for ${rid}" >&2
@@ -83,7 +83,7 @@ else
   fi
   mkdir "${work}/${rid}"
   tar -xzf "${work}/archive.tar.gz" -C "${work}/${rid}" --strip-components=1
-  if [[ ! -f "${work}/${rid}/include/impeller.h" ]] || ! ls "${work}/${rid}/lib/${library}" >/dev/null; then
+  if [[ ! -f "${work}/${rid}/include/impeller.h" || ! -f "${work}/${rid}/lib/${library}" ]]; then
     echo "fetch-impeller: ${address} holds no include/impeller.h or no lib/${library} below its one top folder" >&2
     exit 1
   fi
