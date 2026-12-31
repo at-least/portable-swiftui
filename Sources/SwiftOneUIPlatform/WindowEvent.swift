@@ -14,6 +14,7 @@ public enum Key: Hashable, Sendable {
   case enter
   case escape
   case tab
+  case space
   case a
   case c
   case v

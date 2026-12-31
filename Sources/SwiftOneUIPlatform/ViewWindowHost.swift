@@ -1,9 +1,14 @@
 public import SwiftOneUI
 import SwiftOneUIImpeller
 
+@MainActor
+private final class WeakHostBox {
+  weak var host: ViewWindowHost?
+}
+
 /// Hosts a single `ViewGraph` surface inside a platform `Window`, wiring `@Observable` wakes,
-/// two-pass layout, `DrawOp` rendering, focus/environment updates, pointer clicks, scroll events,
-/// and window close teardown.
+/// two-pass layout, `DrawOp` rendering, focus/environment updates, pointer events, keyboard
+/// navigation and activation, animation driving, scroll events, and window close teardown.
 @MainActor
 public final class ViewWindowHost {
   public let graph: ViewGraph
@@ -13,6 +18,9 @@ public final class ViewWindowHost {
 
   private let textMeasurer: ImpellerTextMeasurer
   private unowned let application: Application
+  private let clockOrigin = ContinuousClock.now
+  private var animationTask: Task<Void, Never>?
+  private var isClosed = false
 
   init<Content: View>(
     application: Application,
@@ -27,9 +35,12 @@ public final class ViewWindowHost {
     self.stopOnClose = stopOnClose
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     self.textMeasurer = measurer
+    let hostBox = WeakHostBox()
     self.graph = ViewGraph(textMeasurer: measurer) { [weak window] in
       Task { @MainActor in
+        guard hostBox.host?.isClosed != true else { return }
         window?.setNeedsDisplay()
+        hostBox.host?.driveAnimationsIfNeeded()
       }
     }
 
@@ -37,6 +48,8 @@ public final class ViewWindowHost {
     environment.defaultFontFamilies = fontFamilies
     environment.appearsActive = window.chromeState.isFocused
     self.surfaceID = graph.addSurface(rootView, environment: environment)
+
+    hostBox.host = self
 
     window.onDraw = { [weak self] in
       guard let self else { return [] }
@@ -56,37 +69,150 @@ public final class ViewWindowHost {
   /// Processes a platform `WindowEvent` in content coordinates (`Window` converts surface points
   /// before invoking `onEvent`).
   public func handleEvent(_ event: WindowEvent) {
-    switch event {
-    case .focusChanged(let focused):
-      graph.updateSurfaceEnvironment(surfaceID) { $0.appearsActive = focused }
-      window.setNeedsDisplay()
+    guard !isClosed else { return }
 
-    case .geometryChanged:
-      window.setNeedsDisplay()
-
-    case .pointerUp(let point, button: .primary):
-      if graph.sendPointerClick(surface: surfaceID, at: point) {
-        window.setNeedsDisplay()
-      }
-
-    case .pointerUp:
-      break
-
-    case .scroll(let deltaX, let deltaY, at: let point):
-      if graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point) {
-        window.setNeedsDisplay()
-      }
-
-    case .closeRequested:
+    if case .closeRequested = event {
+      isClosed = true
+      animationTask?.cancel()
+      animationTask = nil
       graph.removeSurface(surfaceID)
       application.close(window)
       if stopOnClose {
         application.stop()
       }
+      return
+    }
 
-    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerMoved, .pointerDown,
-      .pointerDragged, .pointerExited, .chromeChanged:
-      break
+    if Self.dispatchEvent(
+      event, to: graph, surfaceID: surfaceID, timestamp: monotonicSeconds())
+    {
+      window.setNeedsDisplay()
+    }
+    driveAnimationsIfNeeded()
+  }
+
+  /// Starts a single `@MainActor` animation tick task (~60 Hz) while `surfaceID` has active tracks.
+  /// Stops immediately with zero idle wakeups once animations settle or when the window closes.
+  public func driveAnimationsIfNeeded() {
+    guard !isClosed, animationTask == nil, graph.hasActiveAnimations(for: surfaceID) else {
+      return
+    }
+    animationTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.animationTask = nil }
+      await Self.runAnimationLoop(
+        graph: self.graph,
+        surfaceID: self.surfaceID,
+        elapsedSeconds: { [weak self] in self?.monotonicSeconds() ?? 0 },
+        isCancelled: { [weak self] in Task.isCancelled || self?.isClosed != false },
+        requestDisplay: { [weak self] in self?.window.setNeedsDisplay() })
+    }
+  }
+
+  /// Dispatches a non-closing `WindowEvent` to `graph` on `surfaceID` using monotonic `timestamp`
+  /// seconds. Returns `true` when actions were produced or graph state changed and a redraw is needed.
+  @discardableResult
+  static func dispatchEvent(
+    _ event: WindowEvent,
+    to graph: ViewGraph,
+    surfaceID: SurfaceID,
+    timestamp: Double
+  ) -> Bool {
+    switch event {
+    case .focusChanged(let focused):
+      graph.updateSurfaceEnvironment(surfaceID) { $0.appearsActive = focused }
+      return true
+
+    case .geometryChanged:
+      return true
+
+    case .pointerMoved(let point), .pointerDragged(let point):
+      let actions = graph.sendPointerEvent(
+        surface: surfaceID,
+        .move(position: point, timestamp: timestamp))
+      return !actions.isEmpty
+
+    case .pointerDown(let point, let button, clickCount: _):
+      let actions = graph.sendPointerEvent(
+        surface: surfaceID,
+        .down(button: pointerButton(button), position: point, timestamp: timestamp))
+      return !actions.isEmpty
+
+    case .pointerUp(let point, let button):
+      let actions = graph.sendPointerEvent(
+        surface: surfaceID,
+        .up(button: pointerButton(button), position: point, timestamp: timestamp))
+      return !actions.isEmpty
+
+    case .pointerExited:
+      let actions = graph.sendPointerEvent(surface: surfaceID, .leave)
+      return !actions.isEmpty
+
+    case .keyDown(let key, let modifiers):
+      guard let mapped = primitiveKey(for: key) else { return false }
+      return graph.sendKey(surface: surfaceID, mapped, shift: modifiers.contains(.shift))
+
+    case .scroll(let deltaX, let deltaY, at: let point):
+      return graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point)
+
+    case .keyUp, .textCommitted, .textComposing, .chromeChanged, .closeRequested:
+      return false
+    }
+  }
+
+  /// Ticks active animations on `surfaceID` until none remain or `isCancelled()` returns `true`.
+  /// Returns the number of ticks performed.
+  @discardableResult
+  static func runAnimationLoop(
+    graph: ViewGraph,
+    surfaceID: SurfaceID,
+    elapsedSeconds: @escaping @MainActor () -> Double,
+    interval: Duration = .milliseconds(16),
+    isCancelled: @escaping @MainActor () -> Bool = { false },
+    requestDisplay: @escaping @MainActor () -> Void
+  ) async -> Int {
+    var ticks = 0
+    while !isCancelled(), graph.hasActiveAnimations(for: surfaceID) {
+      try? await Task.sleep(for: interval)
+      guard !isCancelled() else { break }
+      ticks += 1
+      if graph.tickAnimations(surface: surfaceID, at: elapsedSeconds()) {
+        requestDisplay()
+      }
+      if !graph.hasActiveAnimations(for: surfaceID) {
+        break
+      }
+    }
+    return ticks
+  }
+
+  private func monotonicSeconds() -> Double {
+    let elapsed = ContinuousClock.now - clockOrigin
+    let components = elapsed.components
+    return Double(components.seconds) + Double(components.attoseconds) * 1e-18
+  }
+
+  private static func pointerButton(_ button: PointerButton) -> SwiftOneUI.PointerButton {
+    switch button {
+    case .primary: .primary
+    case .secondary: .secondary
+    case .middle: .middle
+    }
+  }
+
+  private static func primitiveKey(for key: Key) -> PrimitiveKey? {
+    switch key {
+    case .tab: .tab
+    case .space: .space
+    case .enter: .enter
+    case .escape: .escape
+    case .left: .left
+    case .right: .right
+    case .up: .up
+    case .down: .down
+    case .home: .home
+    case .end: .end
+    case .pageUp, .pageDown, .backspace, .delete, .a, .c, .v, .x, .z: nil
     }
   }
 }
