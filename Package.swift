@@ -25,6 +25,7 @@ let package = Package(
     .library(name: "SwiftOneUIComponents", targets: ["SwiftOneUIComponents"]),
     .library(name: "SwiftOneUIImpeller", targets: ["SwiftOneUIImpeller"]),
     .library(name: "SwiftOneUIPlatform", targets: ["SwiftOneUIPlatform"]),
+    .executable(name: "SwiftOneUIGallery", targets: ["SwiftOneUIGallery"]),
     .executable(name: "Stage0ProbeApp", targets: ["Stage0ProbeApp"]),
   ],
   targets: [
@@ -61,6 +62,12 @@ let package = Package(
       ],
       swiftSettings: library),
     .executableTarget(
+      name: "SwiftOneUIGallery",
+      dependencies: [
+        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
+      ],
+      swiftSettings: strict),
+    .executableTarget(
       name: "Stage0ProbeApp",
       dependencies: [
         "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
@@ -80,7 +87,7 @@ let package = Package(
       name: "Stage0ProbeTests",
       dependencies: [
         "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
-        "Impeller", "TestSupport", "Stage0ProbeApp",
+        "SwiftOneUIGallery", "Impeller", "TestSupport", "Stage0ProbeApp",
       ],
       resources: [.copy("Snapshots")],
       swiftSettings: strict),

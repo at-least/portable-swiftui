@@ -83,7 +83,12 @@
           "why": "AGENTS.md: C interop stays in the modules that wrap it",
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b",
-            "among": ["Sources/SwiftOneUIImpeller", "Sources/Stage0ProbeApp", "Sources/TestSupport"],
+            "among": [
+              "Sources/SwiftOneUIImpeller",
+              "Sources/SwiftOneUIGallery",
+              "Sources/Stage0ProbeApp",
+              "Sources/TestSupport"
+            ],
             "endings": [".swift"],
             "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift"]
           },

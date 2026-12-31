@@ -24,6 +24,7 @@ enum Probe: String, CaseIterable {
   case offscreenMemory = "offscreen-memory"
   case stage1ViewGraph = "stage1-viewgraph"
   case stage2Controls = "stage2-controls"
+  case stage3Fields = "stage3-fields"
 
   @MainActor
   func run() throws {
@@ -43,6 +44,7 @@ enum Probe: String, CaseIterable {
     case .offscreenMemory: try measureOffscreenMemory()
     case .stage1ViewGraph: try runStage1ViewGraphProbe()
     case .stage2Controls: try runStage2ControlsProbe()
+    case .stage3Fields: try runStage3FieldsProbe()
     }
   }
 }
@@ -767,6 +769,160 @@ private func runStage2ControlsProbe() throws {
       window.frameCount > beforeScroll
     }
     print("mounted_nodes_after_scroll=\(host.graph.mountedNodeCount(for: host.surfaceID))")
+  }
+  print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
+}
+
+// MARK: - Stage 3 End-to-End Text Fields, IME & Clipboard Probe
+
+@MainActor
+private struct Stage3FieldsProbeView: View {
+  @State private var note = ""
+  @State private var secret = ""
+  @State private var query = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextField("Note", text: $note)
+        .frame(width: 320)
+      Text(note)
+        .font(.caption)
+        .accessibilityLabel("NoteValue")
+        .accessibilityValue(note)
+      SecureField("Passcode", text: $secret)
+        .frame(width: 320)
+      Text("\(secret.count)")
+        .font(.caption)
+        .accessibilityLabel("SecretCount")
+        .accessibilityValue("\(secret.count)")
+      SearchField("Find", text: $query)
+        .frame(width: 320)
+      Text(query)
+        .font(.caption)
+        .accessibilityLabel("QueryValue")
+        .accessibilityValue(query)
+    }
+    .padding(24)
+    .background(Color(red: 0.95, green: 0.95, blue: 0.96))
+  }
+}
+
+@MainActor
+private func runStage3FieldsProbe() throws {
+  let (fonts, families) = try systemFonts()
+  let application = try Application(fonts: fonts)
+  let host = try application.makeWindow(
+    title: "Stage 3 Fields",
+    size: SwiftOneUI.Size(width: 520, height: 360),
+    fontFamilies: families,
+    rootView: Stage3FieldsProbeView())
+  let window = host.window
+
+  func center(of label: String) throws -> SwiftOneUI.Point {
+    guard let tree = host.graph.accessibilityTree(for: host.surfaceID),
+      let node = findAccessibilityNode(label: label, in: tree)
+    else {
+      throw ProbeError(description: "missing accessibility node '\(label)'")
+    }
+    return SwiftOneUI.Point(
+      x: node.info.bounds.x + node.info.bounds.width / 2,
+      y: node.info.bounds.y + node.info.bounds.height / 2)
+  }
+
+  func click(_ point: SwiftOneUI.Point) {
+    host.handleEvent(.pointerDown(point, button: .primary, clickCount: 1))
+    host.handleEvent(.pointerUp(point, button: .primary))
+  }
+
+  try run(application) {
+    print("driver=\(application.videoDriver)")
+    try await waitForFirstFrame(window)
+
+    // 1. Focus Note TextField and verify IME caret activation.
+    click(try center(of: "Note"))
+    guard host.graph.activeTextInputCaretRect(for: host.surfaceID) != nil else {
+      throw ProbeError(description: "expected active IME caret after focusing Note")
+    }
+
+    // 2. Commit ASCII + IME preedit + commit CJK.
+    let beforeText = window.frameCount
+    host.handleEvent(.textCommitted("Swift"))
+    host.handleEvent(.textComposing("ㄋㄧˇ", selection: nil))
+    host.handleEvent(.textCommitted("你好"))
+    try await waitForCondition("Note IME commit") {
+      guard window.frameCount > beforeText,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "NoteValue", in: tree)?.info.value == "Swift你好"
+    }
+    print("note_after_ime=Swift你好")
+
+    // 3. Select all, copy, delete, paste back via application.clipboard.
+    host.handleEvent(.keyDown(.a, [.command]))
+    host.handleEvent(.keyDown(.c, [.command]))
+    let copied = application.clipboard
+    let beforePasteCheck = window.frameCount
+    host.handleEvent(.keyDown(.delete, []))
+    host.handleEvent(.keyDown(.v, [.command]))
+    try await waitForCondition("Note clipboard roundtrip") {
+      guard window.frameCount > beforePasteCheck,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "NoteValue", in: tree)?.info.value == "Swift你好"
+    }
+    print("clipboard_roundtrip=\(copied == "Swift你好")")
+
+    // 4. Undo reverts paste back to empty text.
+    let beforeUndo = window.frameCount
+    host.handleEvent(.keyDown(.z, [.command]))
+    try await waitForCondition("Note undo") {
+      guard window.frameCount > beforeUndo,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "NoteValue", in: tree)?.info.value == ""
+    }
+    print("undo_worked=true")
+
+    // 5. Focus SecureField, type secret, verify accessibility redaction and copy refusal.
+    click(try center(of: "Passcode"))
+    let beforeSecret = window.frameCount
+    host.handleEvent(.textCommitted("topsecret"))
+    host.handleEvent(.keyDown(.a, [.command]))
+    host.handleEvent(.keyDown(.c, [.command]))
+    try await waitForCondition("Secret count update") {
+      guard window.frameCount > beforeSecret,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "SecretCount", in: tree)?.info.value == "9"
+    }
+    let passcodeNode = host.graph.accessibilityTree(for: host.surfaceID)
+      .flatMap { findAccessibilityNode(label: "Passcode", in: $0) }
+    print("secure_redacted=\(passcodeNode?.info.value == nil)")
+    print("secure_copy_refused=\(application.clipboard == "Swift你好")")
+
+    // 6. Focus SearchField, enter text, clear with Escape.
+    click(try center(of: "Find"))
+    let beforeSearch = window.frameCount
+    host.handleEvent(.textCommitted("filter"))
+    try await waitForCondition("Search query update") {
+      guard window.frameCount > beforeSearch,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "QueryValue", in: tree)?.info.value == "filter"
+    }
+    let beforeEscape = window.frameCount
+    host.handleEvent(.keyDown(.escape, []))
+    try await waitForCondition("Search clear on Escape") {
+      guard window.frameCount > beforeEscape,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "QueryValue", in: tree)?.info.value == ""
+    }
+    print("search_cleared=true")
+
+    // 7. Click empty background to blur and stop IME session.
+    click(SwiftOneUI.Point(x: 4, y: 4))
+    print("ime_stopped_on_blur=\(host.graph.activeTextInputCaretRect(for: host.surfaceID) == nil)")
   }
   print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
 }
