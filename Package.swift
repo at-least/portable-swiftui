@@ -22,6 +22,7 @@ let package = Package(
   products: [
     .library(name: "Impeller", targets: ["Impeller"]),
     .library(name: "SwiftOneUI", targets: ["SwiftOneUI"]),
+    .library(name: "SwiftOneUIComponents", targets: ["SwiftOneUIComponents"]),
     .library(name: "SwiftOneUIImpeller", targets: ["SwiftOneUIImpeller"]),
     .library(name: "SwiftOneUISDL", targets: ["SwiftOneUISDL"]),
     .executable(name: "Stage0ProbeApp", targets: ["Stage0ProbeApp"]),
@@ -37,6 +38,10 @@ let package = Package(
       dependencies: ["CImpeller", "CVulkan"],
       swiftSettings: library),
     .target(name: "SwiftOneUI", swiftSettings: library),
+    .target(
+      name: "SwiftOneUIComponents",
+      dependencies: ["SwiftOneUI"],
+      swiftSettings: library),
     .target(
       name: "SwiftOneUIImpeller",
       dependencies: ["SwiftOneUI", "Impeller", .target(name: "CFontconfig", condition: linux)],
@@ -56,6 +61,10 @@ let package = Package(
       name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
       swiftSettings: library),
     .testTarget(name: "SwiftOneUITests", dependencies: ["SwiftOneUI"], swiftSettings: strict),
+    .testTarget(
+      name: "SwiftOneUIComponentsTests",
+      dependencies: ["SwiftOneUIComponents", "SwiftOneUI"],
+      swiftSettings: strict),
     .testTarget(name: "ConsumerTests", dependencies: ["TestSupport"], swiftSettings: strict),
     .testTarget(
       name: "Stage0ProbeTests",
