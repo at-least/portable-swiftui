@@ -43,10 +43,11 @@ import Foundation
 #elseif os(Windows)
   /// The working set size of this process in bytes.
   func residentBytes() throws -> Int {
+    let size = DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)
     var counters = PROCESS_MEMORY_COUNTERS()
-    counters.cb = DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)
+    counters.cb = size
     let ok = withUnsafeMutablePointer(to: &counters) { pointer in
-      unsafe K32GetProcessMemoryInfo(GetCurrentProcess(), pointer, counters.cb)
+      unsafe K32GetProcessMemoryInfo(GetCurrentProcess(), pointer, size)
     }
     guard ok != false else {
       throw ProbeError(
