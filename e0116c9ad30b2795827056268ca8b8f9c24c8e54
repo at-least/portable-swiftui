@@ -1,0 +1,68 @@
+https://github.com/at-least/swift-one-ui/actions/runs/52988651635
+-- Linux
+package: stage-0-probes failed after 31s: all it printed: /home/runner/.cache/one-gate/failures/gate-3251_19549b4dd39285-e6ecf957/swift-one-ui-2026-12-31-151933-3CCE.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+atus tells of it) (0s)
+gate: no plan stands in plans/, so no review of one was looked for (0s)
+gate: no commit waits for a push, so no message was read for its trailers (0s)
+gate: one-gate.Dockerfile is there, from which a whole run on Linux makes its container (0s)
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (70s)
+gate: every step runs in a container of its own, gate-3251_19549b4dd39285-e6ecf957, made from one-gate.Dockerfile and gone once it ends
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.59.0 runs what /home/runner/work/swift-one-ui/swift-one-ui/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 1.3 s
+gate: the standard: the rules on Swift's syntax took 2.7 s
+gate: the standard: shell took 1.5 s
+gate: the standard: the packages' settings took 3.0 s
+gate: the standard: the packages' dependencies took 2.3 s
+gate: the files meet the standard (7s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (0s)
+package: no-one-ui-name passed (0s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (29s)
+package: test-list passed (0s)
+package: core: its output holds no warning of its tests
+package: core: 144 tests ran, as swift test list lists them
+package: core passed (6s)
+package: components: its output holds no warning of its tests
+package: components: 32 tests ran, as swift test list lists them
+package: components passed (0s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 3 tests ran, as swift test list lists them
+package: consumer passed (11s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 31s: all it printed: /home/runner/.cache/one-gate/failures/gate-3251_19549b4dd39285-e6ecf957/swift-one-ui-2026-12-31-151933-3CCE.txt
+(387 of the 402 lines printed are left out, 0 of them marked as a failure's)
+✘ Test aCommandAtItsBoundIsKilledWithWhatItStarted() recorded an issue at CommandTests.swift:13:5: Expectation failed: clock.now - began < .seconds(5)
+↳ clock.now - began < .seconds(5) → false
+↳   clock.now - began → 10.073622138 seconds
+↳     _low → 10073622138000000000
+↳     _high → 0
+↳   .seconds(5) → 5.0 seconds
+↳     _low → 5000000000000000000
+↳     _high → 0
+✘ Test aCommandAtItsBoundIsKilledWithWhatItStarted() failed after 10.077 seconds with 1 issue.
+✘ Suite CommandTests failed after 10.078 seconds with 1 issue.
+✔ Test linuxRunnerRoundTripsAndBoundsOversizedCallOutput() passed after 30.036 seconds.
+✔ Suite FileDialogTests passed after 30.038 seconds.
+✘ Test run with 91 tests in 19 suites failed after 30.038 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 91
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on e0116c9ad30b, refs/notes/gate-times/linux: one-gate times compares them
