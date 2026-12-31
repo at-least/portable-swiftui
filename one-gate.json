@@ -72,7 +72,7 @@
           "check": "core-is-memory-safe",
           "why": "C is confined to the modules that wrap it, and SwiftOneUI imports none of them",
           "refuse-lines": {
-            "pattern": "\\bunsafe\\b|@unsafe|@safe\\b|^\\s*((public|package|internal|private|fileprivate|@\\w+)\\s+)*import\\s+(?!Observation\\b)\\w+",
+            "pattern": "\\bunsafe\\b|@unsafe|@safe\\b|^\\s*((public|package|internal|private|fileprivate|@\\w+)\\s+)*import\\s+(?!Observation\\b|Synchronization\\b)\\w+",
             "among": ["Sources/SwiftOneUI"],
             "endings": [".swift"]
           },

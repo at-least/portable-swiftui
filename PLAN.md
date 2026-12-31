@@ -14,10 +14,10 @@ App ──► SwiftOneUIComponents (Sequoia theme + controls) ──► SwiftOne
 
 - **`CImpeller` + `Impeller`**: Strict Swift 6 RAII wrappers over `impeller.h`. Every handle's `Release` thread-safety must be checked individually; non-thread-safe handles (such as `ImpellerTypographyContext`) must never be released from an arbitrary thread's `deinit`. No `unsafeFlags` in `Package.swift`.
 - **`SwiftOneUI`** (zero window, GPU, or host-font dependencies):
-  - Declarative DSL: `View`, `@ViewBuilder`, `TupleView`, `ForEach`, `@State`, `@Binding`, `@Environment`, `EnvironmentValues`, Swift `Observation`.
-  - `@State` semantics: holds a reference box; `ViewGraph` walks fields on mount and reconnects existing storage by structural identity; accessing before mount crashes loudly (`fatalError`).
-  - `Observation` semantics: `withObservationTracking` is one-shot `willSet` and may fire on any thread; callbacks only mark nodes dirty and wake the main loop, never recomputing inline.
-  - Parent-change recomputation scope is explicit and tested.
+  - Declarative DSL aligned with the latest non-deprecated SwiftUI surface (decoupled from macOS Sequoia visual styling): `View`, `@ViewBuilder` (Swift 6 parameter-pack `TupleView`), `EmptyView`, `ConditionalView`, `Optional: View`, `Group`, `ForEach`, `ViewModifier`, `@State`, `@Binding`, `@Bindable`, `@Environment`, `EnvironmentValues` (including `appearsActive`), `.onAppear`/`.onDisappear`, `.onChange(of:initial:_:)`, `.task(id:_:)`, `.id(...)`, and Swift `Observation`. Standard `Double` coordinates are used throughout (no fake `CGFloat`/`CGPoint`/`CGRect` types).
+  - `@State` semantics: holds a reference box; `ViewGraph` walks `DynamicProperty` fields on mount and reconnects existing storage by structural identity; accessing before mount traps loudly (`fatalError`).
+  - `Observation` semantics: `withObservationTracking` is one-shot `willSet` and may fire on any thread; callbacks only buffer dirty node IDs through a `Synchronization.Mutex` and invoke the `@Sendable` wake callback without inline recomputation.
+  - Parent-change recomputation scope is explicit and tested: when a parent rebuilds, an `Equatable` child skips re-evaluating its `body` when `oldView == newView`, the child is not dirty from its own `@State` or observed models, and its inherited `EnvironmentValues` are unchanged; a non-`Equatable` child always re-evaluates its `body` while preserving its mounted `@State`.
   - Two-pass layout (`ProposedViewSize` -> child size -> parent placement) with a bounded proposal measurement cache locked by tests against exponential nested-stack blowup.
   - Core primitives live here: `VStack`, `HStack`, `ZStack`, `Spacer`, `Padding`, `Frame`, `FixedSize`, `Overlay`, `Background`, `Text`, `Shape`, `Image`, `ScrollView`.
   - Multi-surface root (`ViewGraph` supporting multiple surface roots) from Stage 1.
