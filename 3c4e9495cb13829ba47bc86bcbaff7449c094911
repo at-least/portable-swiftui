@@ -1,0 +1,59 @@
+https://github.com/at-least/swift-one-ui/actions/runs/52911791874
+-- Linux
+package: stage-0-probes failed after 29s: all it printed: /home/runner/.cache/one-gate/failures/gate-3655_165940bd512f437-eec41343/swift-one-ui-2026-12-31-055834-5D90.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+r/work/swift-one-ui/swift-one-ui/one-gate.json says
+gate: whether at-least/swift-one-ui, whose .github/workflows/gate.yml stands, is private is not known, as GitHub did not say: gh is not signed in here (gh auth status tells of it) (1s)
+gate: what a push would publish holds none of the 16 kinds of key OneGate knows; no private repository's name was looked for, as GitHub did not give them: gh is not signed in here (gh auth status tells of it) (0s)
+gate: no plan stands in plans/, so no review of one was looked for (0s)
+gate: no commit waits for a push, so no message was read for its trailers (0s)
+gate: one-gate.Dockerfile is there, from which a whole run on Linux makes its container (0s)
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (52s)
+gate: every step runs in a container of its own, gate-3655_165940bd512f437-eec41343, made from one-gate.Dockerfile and gone once it ends
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.59.0 runs what /home/runner/work/swift-one-ui/swift-one-ui/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the files meet the standard (2s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (0s)
+package: no-one-ui-name passed (0s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (17s)
+package: test-list passed (0s)
+package: core: its output holds no warning of its tests
+package: core: 19 tests ran, as swift test list lists them
+package: core passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 1 tests ran, as swift test list lists them
+package: consumer passed (9s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 29s: all it printed: /home/runner/.cache/one-gate/failures/gate-3655_165940bd512f437-eec41343/swift-one-ui-2026-12-31-055834-5D90.txt
+(248 of the 261 lines printed are left out, 0 of them marked as a failure's)
+✘ Test theFirstFrameAfterAResizeHasTheNewSize() recorded an issue at EventLoopTests.swift:58:4: Caught error: /usr/bin/xvfb-run --auto-servernum --server-args -screen 0 1280x800x24 -nolisten tcp /home/runner/work/swift-one-ui/swift-one-ui/.build/out/Products/Debug-linux-x86_64/Stage0ProbeApp resize had not ended after 20.0 seconds; it printed:
+
+✘ Test theFirstFrameAfterAResizeHasTheNewSize() failed after 20.017 seconds with 1 issue.
+committed-shown=Greet 你好 👨‍👩‍👧‍👦你好
+committed-caret=18
+committed-area-x=158.0
+committed-area-off-by=0.6760005950927734
+
+✔ Test anInputMethodsTextAndCandidatePlaceGoThroughTheEditor() passed after 0.530 seconds.
+✘ Suite WindowLoopTests failed after 28.682 seconds with 1 issue.
+✘ Test run with 52 tests in 12 suites failed after 28.683 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 52
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on 3c4e9495cb13, refs/notes/gate-times/linux: one-gate times compares them
