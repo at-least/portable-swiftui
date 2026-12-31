@@ -43,7 +43,7 @@ internal struct VirtualListContainerLayout: Layout, Hashable, Sendable {
 @MainActor
 public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View>: View {
   public var data: Data
-  public var rowHeight: Double
+  public var rowHeight: Double?
   public var spacing: Double
   public var contentInsets: EdgeInsets
   public var overscanRows: Int
@@ -53,7 +53,7 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
   public init(
     _ data: Data,
     id: KeyPath<Data.Element, ID>,
-    rowHeight: Double,
+    rowHeight: Double? = nil,
     spacing: Double = 0,
     contentInsets: EdgeInsets = .zero,
     overscanRows: Int = 2,
@@ -76,7 +76,7 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
 extension List where Data.Element: Identifiable, Data.Element.ID == ID {
   public init(
     _ data: Data,
-    rowHeight: Double,
+    rowHeight: Double? = nil,
     spacing: Double = 0,
     contentInsets: EdgeInsets = .zero,
     overscanRows: Int = 2,
@@ -95,7 +95,7 @@ extension List where Data.Element: Identifiable, Data.Element.ID == ID {
 extension List where Data == Range<Int>, ID == Int {
   public init(
     _ data: Range<Int>,
-    rowHeight: Double,
+    rowHeight: Double? = nil,
     spacing: Double = 0,
     contentInsets: EdgeInsets = .zero,
     overscanRows: Int = 2,
@@ -113,9 +113,10 @@ extension List where Data == Range<Int>, ID == Int {
 
 extension List: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let resolvedRowHeight = rowHeight ?? environment.defaultMinListRowHeight ?? 28
     let virtualLayout = VirtualListLayout(
       rowCount: data.count,
-      rowHeight: rowHeight,
+      rowHeight: resolvedRowHeight,
       spacing: spacing,
       contentInsets: contentInsets,
       overscanRows: overscanRows)

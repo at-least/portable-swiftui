@@ -556,4 +556,58 @@ struct ControlViewsTests {
     let darkOps = graph.render(surface: darkSurface, in: Size(width: 240, height: 240))
     #expect(lightOps.snapshot != darkOps.snapshot)
   }
+
+  @Test func `SwiftUI style modifiers and default List row height work via EnvironmentValues`()
+    throws
+  {
+    let graph = ViewGraph()
+    var saved = false
+    var syncEnabled = false
+    var level = 0.25
+
+    let surface = graph.addSurface(
+      VStack(alignment: .leading, spacing: 8) {
+        Button("Save") { saved = true }
+          .buttonStyle(.borderedProminent)
+        Toggle("Sync", isOn: Binding(get: { syncEnabled }, set: { syncEnabled = $0 }))
+          .toggleStyle(.checkbox)
+        Slider(value: Binding(get: { level }, set: { level = $0 }), in: 0...1)
+        ProgressView(value: 0.5)
+          .progressViewStyle(.linear)
+        List(0..<20) { index in
+          Text("Row \(index)")
+        }
+        .frame(height: 84)
+      }
+      .environment(\.defaultMinListRowHeight, 28)
+    )
+
+    let ops = graph.render(surface: surface, in: Size(width: 240, height: 260))
+    #expect(!ops.isEmpty)
+
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let buttonNode = try #require(findAccessibilityNode(label: "Save", in: tree))
+    let buttonCenter = center(of: buttonNode.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: buttonCenter, timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: buttonCenter, timestamp: 0.05))
+    #expect(saved)
+
+    let toggleNode = try #require(findAccessibilityNode(label: "Sync", in: tree))
+    let toggleCenter = center(of: toggleNode.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: toggleCenter, timestamp: 0.1))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: toggleCenter, timestamp: 0.15))
+    #expect(syncEnabled)
+
+    // Checkbox style renders a squircle box and vector checkmark when enabled.
+    let toggledOps = graph.render(surface: surface, in: Size(width: 240, height: 260))
+    let hasVectorCheckmark = toggledOps.contains { op in
+      if case .rotate(let degrees) = op { return degrees == -45 }
+      return false
+    }
+    #expect(hasVectorCheckmark)
+  }
 }

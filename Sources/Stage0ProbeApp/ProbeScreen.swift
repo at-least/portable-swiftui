@@ -109,14 +109,15 @@ final class ProbeScreen {
     let origin = textOrigin(layout)
     var frame: [DrawOp] = [
       .fill(Color(red: 0.925, green: 0.925, blue: 0.925)),
-      .shadow(card, cornerRadius: 10, elevation: 6, Color(red: 0, green: 0, blue: 0, alpha: 0.35)),
+      .shadow(
+        card, cornerRadius: 10, elevation: 6, Color(red: 0, green: 0, blue: 0, opacity: 0.35)),
       .fillRoundedRect(card, cornerRadius: 10, white),
       .strokeRoundedRect(
-        card, cornerRadius: 10, lineWidth: 1, Color(red: 0, green: 0, blue: 0, alpha: 0.1)),
+        card, cornerRadius: 10, lineWidth: 1, Color(red: 0, green: 0, blue: 0, opacity: 0.1)),
       text("swift-one-ui Wayland CSD", size: 17, weight: .bold, ink, x: 44, y: 28),
       .fillRoundedRect(field, cornerRadius: 6, white),
       .strokeRoundedRect(
-        field, cornerRadius: 6, lineWidth: 1, Color(red: 0, green: 0, blue: 0, alpha: 0.25)),
+        field, cornerRadius: 6, lineWidth: 1, Color(red: 0, green: 0, blue: 0, opacity: 0.25)),
       .save,
       .clip(Rect(x: field.x + 1, y: field.y + 1, width: field.width - 2, height: field.height - 2)),
     ]
@@ -141,7 +142,7 @@ final class ProbeScreen {
     for (index, line) in lines.enumerated() {
       frame.append(
         text(
-          line, size: 11, weight: .regular, Color(red: 0, green: 0, blue: 0, alpha: 0.5), x: 44,
+          line, size: 11, weight: .regular, Color(red: 0, green: 0, blue: 0, opacity: 0.5), x: 44,
           y: 108 + 18 * Double(index)))
     }
     return frame
@@ -157,5 +158,5 @@ final class ProbeScreen {
   }
 }
 
-private let ink = Color(red: 0, green: 0, blue: 0, alpha: 0.85)
+private let ink = Color(red: 0, green: 0, blue: 0, opacity: 0.85)
 private let white = Color(red: 1, green: 1, blue: 1)

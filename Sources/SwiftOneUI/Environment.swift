@@ -150,6 +150,10 @@ private struct DefaultFontFamiliesKey: EnvironmentKey {
   static let defaultValue: [String] = []
 }
 
+private struct DefaultMinListRowHeightKey: EnvironmentKey {
+  static let defaultValue: Double? = nil
+}
+
 extension EnvironmentValues {
   /// Whether the enclosing window or surface currently appears active (focused).
   public var appearsActive: Bool {
@@ -179,6 +183,12 @@ extension EnvironmentValues {
   public var defaultFontFamilies: [String] {
     get { self[DefaultFontFamiliesKey.self] }
     set { self[DefaultFontFamiliesKey.self] = newValue }
+  }
+
+  /// Default minimum row height used by `List` when no explicit `rowHeight:` argument is given.
+  public var defaultMinListRowHeight: Double? {
+    get { self[DefaultMinListRowHeightKey.self] }
+    set { self[DefaultMinListRowHeightKey.self] = newValue }
   }
 }
 

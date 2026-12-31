@@ -5,8 +5,8 @@ import Testing
   private let card = Rect(x: 16, y: 24, width: 240, height: 140)
   private let blue = Color(red: 0, green: 0.48, blue: 1)
   private let purple = Color(red: 0.55, green: 0.25, blue: 0.95)
-  private let tint = Color(red: 1, green: 1, blue: 1, alpha: 0.65)
-  private let shadowColor = Color(red: 0, green: 0, blue: 0, alpha: 0.2)
+  private let tint = Color(red: 1, green: 1, blue: 1, opacity: 0.65)
+  private let shadowColor = Color(red: 0, green: 0, blue: 0, opacity: 0.2)
 
   @Test func `snapshot formats every extended drawing command deterministically`() throws {
     let buffer = try ImageBuffer(

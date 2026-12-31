@@ -4,12 +4,12 @@ public import SwiftOneUI
 @MainActor
 public struct Button: CustomPrimitiveView {
   public var title: String
-  public var style: SequoiaButtonStyle
+  public var style: SequoiaButtonStyle?
   public var action: @MainActor () -> Void
 
   public init(
     _ title: String,
-    style: SequoiaButtonStyle = .bordered,
+    style: SequoiaButtonStyle? = nil,
     action: @escaping @MainActor () -> Void
   ) {
     self.title = title
@@ -30,10 +30,11 @@ public struct Button: CustomPrimitiveView {
     if title.isEmpty {
       textWidth = 0
     } else {
+      let resolvedStyle = style ?? environment.buttonStyle
       let textStyle = TextStyle(
         families: theme.typography.families,
         size: metrics.fontSize,
-        weight: titleWeight,
+        weight: titleWeight(for: resolvedStyle),
         color: theme.colors.labelPrimary)
       textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
@@ -49,7 +50,7 @@ public struct Button: CustomPrimitiveView {
   ) -> [DrawOp] {
     SequoiaButtonRenderer().render(
       title: title,
-      style: style,
+      style: style ?? environment.buttonStyle,
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
@@ -64,7 +65,7 @@ public struct Button: CustomPrimitiveView {
   ) -> AccessibilityInfo {
     SequoiaButtonRenderer().render(
       title: title,
-      style: style,
+      style: style ?? environment.buttonStyle,
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
@@ -84,7 +85,7 @@ public struct Button: CustomPrimitiveView {
     return true
   }
 
-  private var titleWeight: FontWeight {
+  private func titleWeight(for style: SequoiaButtonStyle) -> FontWeight {
     switch style {
     case .default: .semibold
     case .borderedProminent, .destructive: .medium

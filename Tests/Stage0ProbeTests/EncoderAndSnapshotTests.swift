@@ -111,16 +111,16 @@ struct EncoderAndSnapshotTests {
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
           offset: SwiftOneUI.Point(x: 0, y: 12), blurRadius: 14, spread: 0,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, alpha: 0.22)),
+          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.22)),
         // Tight contact shadow.
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
           offset: SwiftOneUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, alpha: 0.16)),
+          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.16)),
         .fillSquircle(card, cornerRadius: 16, SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
         .strokeSquircle(
           card, cornerRadius: 16, lineWidth: 1,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, alpha: 0.08)),
+          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.08)),
       ], size: size)
 
     // White card interior, darkened soft shadow just beneath bottom edge, lighter farther down.
@@ -150,10 +150,10 @@ struct EncoderAndSnapshotTests {
           SwiftOneUI.Color(red: 0.14, green: 0.36, blue: 0.94)),
         .backdropBlur(
           panel, cornerRadius: 16, sigma: 10,
-          tint: SwiftOneUI.Color(red: 1, green: 1, blue: 1, alpha: 0.3)),
+          tint: SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.3)),
         .strokeSquircle(
           panel, cornerRadius: 16, lineWidth: 1,
-          SwiftOneUI.Color(red: 1, green: 1, blue: 1, alpha: 0.55)),
+          SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.55)),
       ], size: size)
 
     // Outside the backdrop panel the red/blue seam stays crisp.
@@ -212,7 +212,7 @@ struct EncoderAndSnapshotTests {
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 0, green: 0, blue: 0, alpha: 0)),
+        .fill(SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0)),
         .save,
         .clipRoundedRect(
           SwiftOneUI.Rect(x: 16, y: 16, width: 64, height: 64), cornerRadius: 16, continuous: true),
@@ -446,28 +446,28 @@ private func sequoiaCompositeCardScene() -> ([DrawOp], SwiftOneUI.Size) {
     // Vivid accent shapes behind the card so the backdrop blur visibly diffuses them.
     .fillSquircle(
       SwiftOneUI.Rect(x: 18, y: 14, width: 124, height: 112), cornerRadius: 40,
-      SwiftOneUI.Color(red: 0.22, green: 0.54, blue: 0.98, alpha: 0.78)),
+      SwiftOneUI.Color(red: 0.22, green: 0.54, blue: 0.98, opacity: 0.78)),
     .fillSquircle(
       SwiftOneUI.Rect(x: 182, y: 86, width: 120, height: 114), cornerRadius: 42,
-      SwiftOneUI.Color(red: 0.96, green: 0.42, blue: 0.34, alpha: 0.75)),
+      SwiftOneUI.Color(red: 0.96, green: 0.42, blue: 0.34, opacity: 0.75)),
 
     // Multi-layer macOS Sequoia shadow (ambient + contact).
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
       offset: SwiftOneUI.Point(x: 0, y: 14), blurRadius: 18, spread: -2,
-      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, alpha: 0.22)),
+      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.22)),
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
       offset: SwiftOneUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
-      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, alpha: 0.14)),
+      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.14)),
 
     // Translucent frosted squircle surface with in-window backdrop blur.
     .backdropBlur(
       card, cornerRadius: 18, sigma: 14,
-      tint: SwiftOneUI.Color(red: 0.98, green: 0.98, blue: 0.99, alpha: 0.72)),
+      tint: SwiftOneUI.Color(red: 0.98, green: 0.98, blue: 0.99, opacity: 0.72)),
     .strokeSquircle(
       card, cornerRadius: 18, lineWidth: 1,
-      SwiftOneUI.Color(red: 1, green: 1, blue: 1, alpha: 0.75)),
+      SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.75)),
 
     // Sequoia traffic light dots in the card header.
     .fillRoundedRect(
@@ -505,7 +505,7 @@ private func sequoiaCompositeCardScene() -> ([DrawOp], SwiftOneUI.Size) {
     .fillSquircle(secondary, cornerRadius: 8, SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
     .strokeSquircle(
       secondary, cornerRadius: 8, lineWidth: 1,
-      SwiftOneUI.Color(red: 0, green: 0, blue: 0, alpha: 0.12)),
+      SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
     .text("Cancel", secondaryTextStyle, at: SwiftOneUI.Point(x: 196, y: 136), width: 64),
     .restore,
   ]

@@ -10,6 +10,21 @@ private struct ControlSizeKey: EnvironmentKey {
   static let defaultValue = ControlSize.regular
 }
 
+@MainActor
+private struct ButtonStyleKey: EnvironmentKey {
+  static let defaultValue = SequoiaButtonStyle.bordered
+}
+
+@MainActor
+private struct ToggleStyleKey: EnvironmentKey {
+  static let defaultValue = SequoiaToggleStyle.switch
+}
+
+@MainActor
+private struct ProgressViewStyleKey: EnvironmentKey {
+  static let defaultValue = SequoiaProgressStyle.linear
+}
+
 extension EnvironmentValues {
   /// The active macOS 15 Sequoia visual theme for controls and material surfaces in this subtree.
   public var sequoiaTheme: SequoiaTheme {
@@ -21,6 +36,24 @@ extension EnvironmentValues {
   public var controlSize: ControlSize {
     get { self[ControlSizeKey.self] }
     set { self[ControlSizeKey.self] = newValue }
+  }
+
+  /// The default style applied to `Button` views in this subtree.
+  public var buttonStyle: SequoiaButtonStyle {
+    get { self[ButtonStyleKey.self] }
+    set { self[ButtonStyleKey.self] = newValue }
+  }
+
+  /// The default style applied to `Toggle` views in this subtree.
+  public var toggleStyle: SequoiaToggleStyle {
+    get { self[ToggleStyleKey.self] }
+    set { self[ToggleStyleKey.self] = newValue }
+  }
+
+  /// The default style applied to `ProgressView` views in this subtree.
+  public var progressViewStyle: SequoiaProgressStyle {
+    get { self[ProgressViewStyleKey.self] }
+    set { self[ProgressViewStyleKey.self] = newValue }
   }
 }
 
@@ -74,5 +107,20 @@ extension View {
   /// Overrides the `ControlSize` applied to controls in this view's subtree.
   public func controlSize(_ size: ControlSize) -> EnvironmentModifierView<Self> {
     environment(\.controlSize, size)
+  }
+
+  /// Sets the style for `Button` views within this view's subtree.
+  public func buttonStyle(_ style: SequoiaButtonStyle) -> EnvironmentModifierView<Self> {
+    environment(\.buttonStyle, style)
+  }
+
+  /// Sets the style for `Toggle` views within this view's subtree.
+  public func toggleStyle(_ style: SequoiaToggleStyle) -> EnvironmentModifierView<Self> {
+    environment(\.toggleStyle, style)
+  }
+
+  /// Sets the style for `ProgressView` views within this view's subtree.
+  public func progressViewStyle(_ style: SequoiaProgressStyle) -> EnvironmentModifierView<Self> {
+    environment(\.progressViewStyle, style)
   }
 }

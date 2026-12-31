@@ -234,16 +234,34 @@ public struct SequoiaToggleRenderer: Sendable {
       let glyphColor = scaleAlpha(
         glyphBaseColor,
         by: progress * (state.isDisabled ? 0.5 : 1.0))
-      let glyphSize = boxSize * 0.72
-      let glyphStyle = TextStyle(
-        families: theme.typography.families,
-        size: glyphSize,
-        weight: .bold,
-        color: glyphColor)
-      let glyphOrigin = Point(
-        x: boxRect.x + (boxSize - glyphSize) * 0.5,
-        y: boxRect.y + (boxSize - glyphSize) * 0.5)
-      ops.append(.text("✓", glyphStyle, at: glyphOrigin, width: boxSize))
+      let stroke = max(1.3, boxSize * 0.13)
+      let corner = stroke * 0.5
+      let pivotX = boxRect.x + boxSize * 0.42
+      let pivotY = boxRect.y + boxSize * 0.67
+      let shortLength = boxSize * 0.28
+      let longLength = boxSize * 0.50
+
+      // Short left leg angled downward-right to the checkmark vertex.
+      ops.append(.save)
+      ops.append(.translate(x: pivotX, y: pivotY))
+      ops.append(.rotate(degrees: 45))
+      ops.append(
+        .fillRoundedRect(
+          Rect(x: -shortLength + corner, y: -corner, width: shortLength, height: stroke),
+          cornerRadius: corner,
+          glyphColor))
+      ops.append(.restore)
+
+      // Long right leg angled upward-right from the checkmark vertex.
+      ops.append(.save)
+      ops.append(.translate(x: pivotX, y: pivotY))
+      ops.append(.rotate(degrees: -45))
+      ops.append(
+        .fillRoundedRect(
+          Rect(x: -corner, y: -corner, width: longLength, height: stroke),
+          cornerRadius: corner,
+          glyphColor))
+      ops.append(.restore)
     }
 
     return boxRect.maxX

@@ -13,7 +13,7 @@ private let snapshotsDirectory = URL(fileURLWithPath: #filePath)
 private struct Stage2SequoiaShowcase: View {
   let theme: SequoiaTheme
   @State private var switchOn = true
-  @State private var checkboxOn = false
+  @State private var checkboxOn = true
   @State private var sliderValue = 0.65
   @State private var segmentIndex = 1
   @State private var radioSelection = "auto"
@@ -38,14 +38,14 @@ private struct Stage2SequoiaShowcase: View {
           }
 
           HStack(alignment: .center, spacing: 8) {
-            Button("Default", style: .default) {}
-            Button("Bordered", style: .bordered) {}
-            Button("Delete", style: .destructive) {}
+            Button("Default") {}.buttonStyle(.default)
+            Button("Bordered") {}.buttonStyle(.bordered)
+            Button("Delete") {}.buttonStyle(.destructive)
           }
 
           HStack(alignment: .center, spacing: 18) {
-            Toggle("Auto Sync", isOn: $switchOn, style: .switch)
-            Toggle("Beta Channel", isOn: $checkboxOn, style: .checkbox)
+            Toggle("Auto Sync", isOn: $switchOn).toggleStyle(.switch)
+            Toggle("Beta Channel", isOn: $checkboxOn).toggleStyle(.checkbox)
           }
 
           RadioGroup(

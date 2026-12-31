@@ -114,9 +114,13 @@ import Testing
       label: "Auto", isOn: true, style: .checkbox, thumbProgress: 1.0, frame: frame, theme: .dark)
     let hasCheckmark: ([DrawOp]) -> Bool = { ops in
       ops.contains { op in
-        if case .text(let glyph, _, _, _) = op { return glyph == "✓" }
+        if case .rotate(let degrees) = op { return degrees == 45 }
         return false
       }
+        && ops.contains { op in
+          if case .rotate(let degrees) = op { return degrees == -45 }
+          return false
+        }
     }
     #expect(!hasCheckmark(unchecked.drawOps))
     #expect(hasCheckmark(checked.drawOps))

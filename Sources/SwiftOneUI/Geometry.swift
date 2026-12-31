@@ -75,13 +75,6 @@ public struct Color: Hashable, Sendable {
     self.alpha = opacity
   }
 
-  public init(red: Double, green: Double, blue: Double, alpha: Double) {
-    self.red = red
-    self.green = green
-    self.blue = blue
-    self.alpha = alpha
-  }
-
   /// Returns a copy of this color with its opacity multiplied by `opacity`.
   public func opacity(_ opacity: Double) -> Color {
     Color(red: red, green: green, blue: blue, opacity: alpha * opacity)

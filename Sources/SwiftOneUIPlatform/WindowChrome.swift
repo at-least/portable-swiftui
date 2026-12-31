@@ -218,7 +218,7 @@ public struct WindowChromeLayout: Hashable, Sendable {
       ops.append(
         .fillRect(
           Rect(x: 0, y: max(0, bar.height - 1), width: bar.width, height: 1),
-          Color(red: 0, green: 0, blue: 0, alpha: dividerAlpha)))
+          Color(red: 0, green: 0, blue: 0, opacity: dividerAlpha)))
 
       // macOS Sequoia traffic-light buttons.
       let showActiveColors = state.isFocused || state.isHoveringTrafficLights
@@ -239,8 +239,8 @@ public struct WindowChromeLayout: Hashable, Sendable {
       if !state.title.isEmpty, !titleFontFamilies.isEmpty {
         let titleColor =
           state.isFocused
-          ? Color(red: 0, green: 0, blue: 0, alpha: 0.85)
-          : Color(red: 0, green: 0, blue: 0, alpha: 0.45)
+          ? Color(red: 0, green: 0, blue: 0, opacity: 0.85)
+          : Color(red: 0, green: 0, blue: 0, opacity: 0.45)
         let availableWidth = max(0, bar.width - 140)
         if availableWidth > 0 {
           let estimatedTextWidth = min(availableWidth, Double(state.title.count) * 7.2)
@@ -263,7 +263,7 @@ public struct WindowChromeLayout: Hashable, Sendable {
           Rect(x: 0.5, y: 0.5, width: max(0, full.width - 1), height: max(0, full.height - 1)),
           cornerRadius: cornerRadius,
           lineWidth: 1,
-          Color(red: 0, green: 0, blue: 0, alpha: borderAlpha)))
+          Color(red: 0, green: 0, blue: 0, opacity: borderAlpha)))
     }
 
     return ops
@@ -319,7 +319,7 @@ public struct WindowChromeLayout: Hashable, Sendable {
     let cy = rect.y + rect.height / 2
     switch button {
     case .close:
-      let glyph = Color(red: 0.30, green: 0.0, blue: 0.0, alpha: 0.70)
+      let glyph = Color(red: 0.30, green: 0.0, blue: 0.0, opacity: 0.70)
       return [
         .fillRect(Rect(x: cx - 2.5, y: cy - 2.5, width: 1.5, height: 1.5), glyph),
         .fillRect(Rect(x: cx + 1.0, y: cy - 2.5, width: 1.5, height: 1.5), glyph),
@@ -328,10 +328,10 @@ public struct WindowChromeLayout: Hashable, Sendable {
         .fillRect(Rect(x: cx + 1.0, y: cy + 1.0, width: 1.5, height: 1.5), glyph),
       ]
     case .minimize:
-      let glyph = Color(red: 0.55, green: 0.33, blue: 0.0, alpha: 0.70)
+      let glyph = Color(red: 0.55, green: 0.33, blue: 0.0, opacity: 0.70)
       return [.fillRect(Rect(x: cx - 3.5, y: cy - 0.6, width: 7.0, height: 1.2), glyph)]
     case .zoom:
-      let glyph = Color(red: 0.0, green: 0.38, blue: 0.0, alpha: 0.70)
+      let glyph = Color(red: 0.0, green: 0.38, blue: 0.0, opacity: 0.70)
       return [
         .fillRect(Rect(x: cx - 3.0, y: cy - 0.6, width: 6.0, height: 1.2), glyph),
         .fillRect(Rect(x: cx - 0.6, y: cy - 3.0, width: 1.2, height: 6.0), glyph),

@@ -14,13 +14,13 @@ public struct ProgressView: CustomPrimitiveView {
   public var label: String
   public var value: Double?
   public var total: Double
-  public var style: SequoiaProgressStyle
+  public var style: SequoiaProgressStyle?
 
   public init(
     _ label: String = "",
     value: Double? = nil,
     total: Double = 1.0,
-    style: SequoiaProgressStyle = .linear
+    style: SequoiaProgressStyle? = nil
   ) {
     self.label = label
     self.value = value

@@ -9,7 +9,7 @@ import Testing
     let style = TextStyle(families: ["Latin", "CJK"], size: 13, weight: .bold, color: red)
     let frame: [DrawOp] = [
       .fill(red), .save, .clip(rect), .translate(x: 0.1, y: -2), .fillRect(rect, red),
-      .fillRoundedRect(rect, cornerRadius: 6, Color(red: 0, green: 0.5, blue: 0, alpha: 0.25)),
+      .fillRoundedRect(rect, cornerRadius: 6, Color(red: 0, green: 0.5, blue: 0, opacity: 0.25)),
       .strokeRoundedRect(rect, cornerRadius: 6, lineWidth: 1, red),
       .shadow(rect, cornerRadius: 6, elevation: 4, red),
       .text("a\n\"哈\"", style, at: Point(x: 3, y: 4), width: 100), .restore,

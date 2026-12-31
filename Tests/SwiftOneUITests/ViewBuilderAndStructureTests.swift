@@ -267,17 +267,15 @@ import Testing
     #expect(updated.children[0].info.label == "save-2")
   }
 
-  @Test func `Color supports SwiftUI opacity initializer, constants, and alpha compatibility`() {
-    let byOpacity = Color(red: 0.2, green: 0.4, blue: 0.6, opacity: 0.5)
-    let byAlpha = Color(red: 0.2, green: 0.4, blue: 0.6, alpha: 0.5)
-    #expect(byOpacity == byAlpha)
-    #expect(byOpacity.opacity == 0.5)
-    #expect(byOpacity.alpha == 0.5)
+  @Test func `Color supports SwiftUI opacity initializer and constants`() {
+    let color = Color(red: 0.2, green: 0.4, blue: 0.6, opacity: 0.5)
+    #expect(color.opacity == 0.5)
+    #expect(color.alpha == 0.5)
 
     let defaultOpaque = Color(red: 0.1, green: 0.2, blue: 0.3)
     #expect(defaultOpaque.opacity == 1)
 
-    let halved = byOpacity.opacity(0.5)
+    let halved = color.opacity(0.5)
     #expect(halved.opacity == 0.25)
 
     #expect(Color.clear.opacity == 0)

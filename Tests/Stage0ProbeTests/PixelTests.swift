@@ -28,7 +28,7 @@ struct PixelTests {
       .fillRect(SwiftOneUI.Rect(x: 0, y: 0, width: 32, height: 32), red),
       .fillRect(
         SwiftOneUI.Rect(x: 32, y: 0, width: 32, height: 32),
-        Color(red: 0, green: 1, blue: 0, alpha: 0.5)
+        Color(red: 0, green: 1, blue: 0, opacity: 0.5)
       ),
       .fillRect(
         SwiftOneUI.Rect(x: 0, y: 32, width: 32, height: 32), Color(red: 0, green: 0, blue: 1)),

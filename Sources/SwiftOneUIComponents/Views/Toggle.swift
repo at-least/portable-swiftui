@@ -5,12 +5,12 @@ public import SwiftOneUI
 public struct Toggle: CustomPrimitiveView {
   public var title: String
   public var isOn: Binding<Bool>
-  public var style: SequoiaToggleStyle
+  public var style: SequoiaToggleStyle?
 
   public init(
     _ title: String,
     isOn: Binding<Bool>,
-    style: SequoiaToggleStyle = .switch
+    style: SequoiaToggleStyle? = nil
   ) {
     self.title = title
     self.isOn = isOn
@@ -26,8 +26,9 @@ public struct Toggle: CustomPrimitiveView {
   ) -> Size {
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
+    let resolvedStyle = style ?? environment.toggleStyle
     let indicatorWidth =
-      switch style {
+      switch resolvedStyle {
       case .switch: metrics.switchWidth
       case .checkbox: metrics.checkboxSize
       }
@@ -53,7 +54,7 @@ public struct Toggle: CustomPrimitiveView {
     SequoiaToggleRenderer().render(
       label: title,
       isOn: isOn.wrappedValue,
-      style: style,
+      style: style ?? environment.toggleStyle,
       thumbProgress: nil,
       size: environment.controlSize,
       state: controlState(from: interaction),
@@ -70,7 +71,7 @@ public struct Toggle: CustomPrimitiveView {
     SequoiaToggleRenderer().render(
       label: title,
       isOn: isOn.wrappedValue,
-      style: style,
+      style: style ?? environment.toggleStyle,
       thumbProgress: nil,
       size: environment.controlSize,
       state: controlState(from: interaction),

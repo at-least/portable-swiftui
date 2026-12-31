@@ -180,7 +180,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
           color: color)
         let textX = seg.x + horizontalPad
         let textWidth = max(0, seg.width - horizontalPad * 2)
-        let textY = seg.y + max(0, (seg.height - metrics.fontSize) * 0.5)
+        let lineHeight = metrics.fontSize * 1.35
+        let textY = seg.y + max(0, (seg.height - lineHeight) * 0.5)
         ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
 
