@@ -48,7 +48,7 @@ public final class Application {
     private var beforeNextDispatchHook: (@MainActor () -> Void)?
   #endif
 
-  private let encoder: SceneEncoder
+  let fonts: FontRegistry
   private var windows: [ObjectIdentifier: Window] = [:]
   private var isStopped = false
   /// Deferred error thrown inside a C callback where Swift cannot throw directly.
@@ -57,7 +57,7 @@ public final class Application {
   private var madeContext: Context?
 
   public init(fonts: FontRegistry) throws {
-    encoder = SceneEncoder(fonts: fonts)
+    self.fonts = fonts
     #if os(Linux)
       // Ignore SIGPIPE so a clipboard peer closing its pipe early yields EPIPE instead of killing the process.
       _ = signal(SIGPIPE, SIG_IGN)
@@ -117,12 +117,13 @@ public final class Application {
   /// Creates a new top-level window sized in logical points.
   public func makeWindow(title: String, size: Size) throws -> Window {
     #if os(Linux)
+      let ctx = try context()
       let window = try Window(
         application: self,
         title: title,
         size: size,
-        context: try context(),
-        encoder: encoder
+        context: ctx,
+        encoder: SceneEncoder(fonts: fonts, context: ctx)
       ) { [mainQueue] in
         mainQueue.wake()
       }

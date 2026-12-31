@@ -43,6 +43,25 @@ internal protocol GraphReconcilable: View {
   func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues)
 }
 
+internal enum NodeLayoutSpec {
+  case transparent
+  case layout(makeNode: ([LayoutNode], Double) -> LayoutNode)
+  case leaf(measure: (ProposedViewSize) -> Size)
+  case scroll(axes: Axis.Set)
+}
+
+internal enum NodePaintSpec {
+  case passthrough
+  case leaf((Rect) -> [DrawOp])
+  case backgroundContainer
+  case overlayContainer
+  case opacity(Double)
+  case clipRect
+  case clipShape((Rect) -> DrawOp)
+  case shadow(color: Color, radius: Double, x: Double, y: Double)
+  case scrollClip
+}
+
 /// A persistent node in a `ViewGraph` owning state storage, environment, lifecycle, layout geometry,
 /// `DrawOp` output, and accessibility metadata.
 @MainActor
@@ -63,6 +82,14 @@ internal final class Node {
   var accessibilityOverride = AccessibilityOverride()
   var intrinsicAccessibility: AccessibilityInfo?
 
+  var layoutSpec: NodeLayoutSpec = .transparent
+  var layoutPriorityOverride: Double?
+  var paintSpec: NodePaintSpec = .passthrough
+  var tapAction: (@MainActor () -> Void)?
+  var scrollAxes: Axis.Set?
+  var scrollOffset = Point(x: 0, y: 0)
+  var lastScrollContentSize = Size(width: 0, height: 0)
+
   var childOrder: [ChildSlotKey] = []
   var childrenByKey: [ChildSlotKey: Node] = [:]
 
@@ -81,6 +108,16 @@ internal final class Node {
 
   var children: [Node] {
     childOrder.compactMap { childrenByKey[$0] }
+  }
+
+  func resetTransientSpecs() {
+    layoutSpec = .transparent
+    layoutPriorityOverride = nil
+    paintSpec = .passthrough
+    tapAction = nil
+    scrollAxes = nil
+    intrinsicAccessibility = nil
+    accessibilityOverride = AccessibilityOverride()
   }
 
   init(id: NodeID, surfaceID: SurfaceID, parent: Node?, depth: Int, viewType: ObjectIdentifier) {
@@ -113,10 +150,12 @@ internal final class Node {
 }
 
 @MainActor
-private final class SurfaceEntry {
+internal final class SurfaceEntry {
   let id: SurfaceID
   var environment: EnvironmentValues
   var rootNode: Node?
+  var lastLayoutSize: Size?
+  var needsLayout = true
 
   init(id: SurfaceID, environment: EnvironmentValues) {
     self.id = id
@@ -154,17 +193,25 @@ private final class ObservedDirtyBuffer: Sendable {
 ///   mounted `@State` storage.
 @MainActor
 public final class ViewGraph {
+  internal let textMeasurer: any TextMeasurer
   private let onNeedsUpdate: (@Sendable () -> Void)?
   private let observedDirtyNodes = ObservedDirtyBuffer()
 
   private var nextSurfaceRawID: UInt64 = 1
   private var nextNodeRawID: UInt64 = 1
-  private var surfaces: [SurfaceID: SurfaceEntry] = [:]
+  internal var surfaces: [SurfaceID: SurfaceEntry] = [:]
   private var nodesByID: [NodeID: Node] = [:]
   private var dirtyNodeIDs: Set<NodeID> = []
   private var pendingAppearActions: [@MainActor () -> Void] = []
 
-  public init(onNeedsUpdate: (@Sendable () -> Void)? = nil) {
+  /// Total uncached layout node measurements recorded during the most recent `layout(surface:in:)` pass.
+  public internal(set) var lastLayoutMeasurementCount: Int = 0
+
+  public init(
+    textMeasurer: (any TextMeasurer)? = nil,
+    onNeedsUpdate: (@Sendable () -> Void)? = nil
+  ) {
+    self.textMeasurer = textMeasurer ?? FixedWidthTextMeasurer()
     self.onNeedsUpdate = onNeedsUpdate
   }
 
@@ -275,6 +322,7 @@ public final class ViewGraph {
     for nodeID in observedIDs {
       if let node = nodesByID[nodeID], node.isMounted {
         node.needsRebuild = true
+        surfaces[node.surfaceID]?.needsLayout = true
         dirtyNodeIDs.insert(nodeID)
       }
     }
@@ -283,10 +331,15 @@ public final class ViewGraph {
   internal func markDirty(_ node: Node) {
     guard node.isMounted else { return }
     node.needsRebuild = true
+    surfaces[node.surfaceID]?.needsLayout = true
     let inserted = dirtyNodeIDs.insert(node.id).inserted
     if inserted {
       onNeedsUpdate?()
     }
+  }
+
+  internal func wakeHost() {
+    onNeedsUpdate?()
   }
 
   internal func enqueueAppear(_ action: @escaping @MainActor () -> Void) {
@@ -421,6 +474,8 @@ public final class ViewGraph {
       node.rebuildAction = { targetNode, targetGraph, targetEnvironment in
         targetGraph.reconcileView(view, in: targetNode, environment: targetEnvironment)
       }
+      node.resetTransientSpecs()
+      surfaces[node.surfaceID]?.needsLayout = true
       builtIn.reconcile(node: node, in: self, environment: environment)
       return
     }
@@ -435,6 +490,9 @@ public final class ViewGraph {
     {
       return
     }
+
+    node.resetTransientSpecs()
+    surfaces[node.surfaceID]?.needsLayout = true
 
     var slotIndex = 0
     bindDynamicProperties(of: view, to: node, slotIndex: &slotIndex)
@@ -505,7 +563,22 @@ public final class ViewGraph {
     let childNodes = current.children.flatMap { collectAccessibilityNodes(from: $0) }
 
     if let intrinsic = current.intrinsicAccessibility {
-      let info = combinedOverride.applied(to: intrinsic)
+      var info = combinedOverride.applied(to: intrinsic)
+      if current.tapAction != nil {
+        info.actions.insert(.press)
+      }
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
+
+    if current.tapAction != nil {
+      let base = AccessibilityInfo(
+        role: combinedOverride.role ?? .button,
+        label: combinedOverride.label ?? "",
+        value: nil,
+        bounds: current.frame,
+        actions: (combinedOverride.actions ?? []).union([.press]))
+      var info = combinedOverride.applied(to: base)
+      info.actions.insert(.press)
       return [AccessibilityNode(info: info, children: childNodes)]
     }
 
@@ -553,7 +626,14 @@ extension EmptyView: GraphReconcilable {
 
 extension Color: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    node.drawOps = [.fill(self)]
+    let color = self
+    node.layoutSpec = .leaf { proposal in
+      let size = proposal.replacingUnspecifiedDimensions(by: Size(width: 10, height: 10))
+      return Size(width: max(0, size.width), height: max(0, size.height))
+    }
+    node.paintSpec = .leaf { frame in
+      [.fillRect(frame, color)]
+    }
     graph.finalizeChildren(of: node, activeKeys: [])
   }
 }

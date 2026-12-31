@@ -1,0 +1,857 @@
+// MARK: - Layout Containers
+
+/// A view that arranges its subviews in a vertical line.
+@MainActor
+public struct VStack<Content: View>: View {
+  public var alignment: HorizontalAlignment
+  public var spacing: Double?
+  public var content: Content
+
+  public init(
+    alignment: HorizontalAlignment = .center,
+    spacing: Double? = nil,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.alignment = alignment
+    self.spacing = spacing
+    self.content = content()
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: VStack is a primitive view and has no body.")
+  }
+}
+
+extension VStack: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = VStackLayout(alignment: alignment, spacing: spacing)
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+/// A view that arranges its subviews in a horizontal line.
+@MainActor
+public struct HStack<Content: View>: View {
+  public var alignment: VerticalAlignment
+  public var spacing: Double?
+  public var content: Content
+
+  public init(
+    alignment: VerticalAlignment = .center,
+    spacing: Double? = nil,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.alignment = alignment
+    self.spacing = spacing
+    self.content = content()
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: HStack is a primitive view and has no body.")
+  }
+}
+
+extension HStack: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = HStackLayout(alignment: alignment, spacing: spacing)
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+/// A view that overlays its subviews, aligning them in both axes.
+@MainActor
+public struct ZStack<Content: View>: View {
+  public var alignment: Alignment
+  public var content: Content
+
+  public init(alignment: Alignment = .center, @ViewBuilder content: () -> Content) {
+    self.alignment = alignment
+    self.content = content()
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: ZStack is a primitive view and has no body.")
+  }
+}
+
+extension ZStack: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = ZStackLayout(alignment: alignment)
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+/// A flexible space that expands along the major axis of its containing stack, or both axes otherwise.
+@MainActor
+public struct Spacer: View, Equatable {
+  public var minLength: Double?
+
+  public init(minLength: Double? = nil) {
+    self.minLength = minLength
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: Spacer is a primitive view and has no body.")
+  }
+}
+
+extension Spacer: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let minLen = minLength
+    node.layoutSpec = .layout { _, priority in
+      LayoutNode.spacer(minLength: minLen, priority: priority)
+    }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A scrollable viewport container clipping its content to its placed bounds.
+@MainActor
+public struct ScrollView<Content: View>: View {
+  public var axes: Axis.Set
+  public var content: Content
+
+  public init(_ axes: Axis.Set = .vertical, @ViewBuilder content: () -> Content) {
+    self.axes = axes
+    self.content = content()
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: ScrollView is a primitive view and has no body.")
+  }
+}
+
+extension ScrollView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.scrollAxes = axes
+    node.layoutSpec = .scroll(axes: axes)
+    node.paintSpec = .scrollClip
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+// MARK: - Shapes
+
+/// Corner curve style used by `RoundedRectangle` and `Capsule`.
+public enum RoundedCornerStyle: Hashable, Sendable {
+  case circular
+  case continuous
+}
+
+/// A 2D shape that can be laid out, filled, stroked, or used as a clip region.
+@MainActor
+public protocol Shape: View {
+  func sizeThatFits(_ proposal: ProposedViewSize) -> Size
+  func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp]
+  func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp]
+  func clipDrawOp(in rect: Rect) -> DrawOp
+}
+
+extension Shape {
+  public func sizeThatFits(_ proposal: ProposedViewSize) -> Size {
+    let size = proposal.replacingUnspecifiedDimensions(by: Size(width: 10, height: 10))
+    return Size(width: max(0, size.width), height: max(0, size.height))
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: Shape is a primitive view and has no body.")
+  }
+
+  public func fill(_ color: Color) -> FilledShape<Self> {
+    FilledShape(shape: self, color: color)
+  }
+
+  public func stroke(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
+    StrokedShape(shape: self, color: color, lineWidth: lineWidth)
+  }
+}
+
+/// A shape filled with a solid `Color`.
+@MainActor
+public struct FilledShape<S: Shape>: View {
+  public var shape: S
+  public var color: Color
+
+  public init(shape: S, color: Color) {
+    self.shape = shape
+    self.color = color
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: FilledShape is a primitive view and has no body.")
+  }
+}
+
+extension FilledShape: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self.shape
+    let fillColor = self.color
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: fillColor) }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A shape stroked with a solid `Color` and `lineWidth`.
+@MainActor
+public struct StrokedShape<S: Shape>: View {
+  public var shape: S
+  public var color: Color
+  public var lineWidth: Double
+
+  public init(shape: S, color: Color, lineWidth: Double) {
+    self.shape = shape
+    self.color = color
+    self.lineWidth = lineWidth
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: StrokedShape is a primitive view and has no body.")
+  }
+}
+
+extension StrokedShape: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self.shape
+    let strokeColor = self.color
+    let width = self.lineWidth
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in
+      shape.strokeDrawOps(in: frame, color: strokeColor, lineWidth: width)
+    }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A rectangular shape aligned to the frame of the view containing it.
+@MainActor
+public struct Rectangle: Shape, Hashable, Sendable {
+  public init() {}
+
+  public func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp] {
+    [.fillRect(rect, color)]
+  }
+
+  public func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    [.strokeRoundedRect(rect, cornerRadius: 0, lineWidth: lineWidth, color)]
+  }
+
+  public func clipDrawOp(in rect: Rect) -> DrawOp {
+    .clip(rect)
+  }
+}
+
+extension Rectangle: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self
+    let color = environment.foregroundStyle
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: color) }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A rectangular shape with rounded corners (continuous macOS Sequoia squircle by default).
+@MainActor
+public struct RoundedRectangle: Shape, Hashable, Sendable {
+  public var cornerRadius: Double
+  public var style: RoundedCornerStyle
+
+  public init(cornerRadius: Double, style: RoundedCornerStyle = .continuous) {
+    self.cornerRadius = cornerRadius
+    self.style = style
+  }
+
+  public func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp] {
+    switch style {
+    case .continuous: [.fillSquircle(rect, cornerRadius: cornerRadius, color)]
+    case .circular: [.fillRoundedRect(rect, cornerRadius: cornerRadius, color)]
+    }
+  }
+
+  public func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    switch style {
+    case .continuous:
+      [.strokeSquircle(rect, cornerRadius: cornerRadius, lineWidth: lineWidth, color)]
+    case .circular:
+      [.strokeRoundedRect(rect, cornerRadius: cornerRadius, lineWidth: lineWidth, color)]
+    }
+  }
+
+  public func clipDrawOp(in rect: Rect) -> DrawOp {
+    .clipRoundedRect(rect, cornerRadius: cornerRadius, continuous: style == .continuous)
+  }
+}
+
+extension RoundedRectangle: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self
+    let color = environment.foregroundStyle
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: color) }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A pill shape whose corner radius equals half the shorter side of its bounding rectangle.
+@MainActor
+public struct Capsule: Shape, Hashable, Sendable {
+  public var style: RoundedCornerStyle
+
+  public init(style: RoundedCornerStyle = .continuous) {
+    self.style = style
+  }
+
+  public func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp] {
+    let radius = min(rect.width, rect.height) / 2
+    switch style {
+    case .continuous: return [.fillSquircle(rect, cornerRadius: radius, color)]
+    case .circular: return [.fillRoundedRect(rect, cornerRadius: radius, color)]
+    }
+  }
+
+  public func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    let radius = min(rect.width, rect.height) / 2
+    switch style {
+    case .continuous:
+      return [.strokeSquircle(rect, cornerRadius: radius, lineWidth: lineWidth, color)]
+    case .circular:
+      return [.strokeRoundedRect(rect, cornerRadius: radius, lineWidth: lineWidth, color)]
+    }
+  }
+
+  public func clipDrawOp(in rect: Rect) -> DrawOp {
+    let radius = min(rect.width, rect.height) / 2
+    return .clipRoundedRect(rect, cornerRadius: radius, continuous: style == .continuous)
+  }
+}
+
+extension Capsule: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self
+    let color = environment.foregroundStyle
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: color) }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A circle centered on the frame of the view containing it.
+@MainActor
+public struct Circle: Shape, Hashable, Sendable {
+  public init() {}
+
+  public func sizeThatFits(_ proposal: ProposedViewSize) -> Size {
+    let w = proposal.width.flatMap { $0.isNaN ? nil : max(0, $0) }
+    let h = proposal.height.flatMap { $0.isNaN ? nil : max(0, $0) }
+    let side: Double
+    switch (w, h) {
+    case (let pw?, let ph?):
+      if pw.isFinite && ph.isFinite {
+        side = min(pw, ph)
+      } else if pw.isFinite {
+        side = pw
+      } else if ph.isFinite {
+        side = ph
+      } else {
+        side = 10
+      }
+    case (let pw?, nil):
+      side = pw.isFinite ? pw : 10
+    case (nil, let ph?):
+      side = ph.isFinite ? ph : 10
+    case (nil, nil):
+      side = 10
+    }
+    return Size(width: side, height: side)
+  }
+
+  public func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp] {
+    let radius = min(rect.width, rect.height) / 2
+    return [.fillRoundedRect(rect, cornerRadius: radius, color)]
+  }
+
+  public func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    let radius = min(rect.width, rect.height) / 2
+    return [.strokeRoundedRect(rect, cornerRadius: radius, lineWidth: lineWidth, color)]
+  }
+
+  public func clipDrawOp(in rect: Rect) -> DrawOp {
+    let radius = min(rect.width, rect.height) / 2
+    return .clipRoundedRect(rect, cornerRadius: radius, continuous: false)
+  }
+}
+
+extension Circle: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self
+    let color = environment.foregroundStyle
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: color) }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+// MARK: - Text & Image
+
+/// A view that displays one or more lines of read-only text styled by `EnvironmentValues`.
+@MainActor
+public struct Text: View, Equatable {
+  public var content: String
+
+  public init(_ content: String) {
+    self.content = content
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: Text is a primitive view and has no body.")
+  }
+}
+
+extension Text: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let text = content
+    let style = environment.font.resolvedTextStyle(
+      defaultFamilies: environment.defaultFontFamilies,
+      color: environment.foregroundStyle)
+    let measurer = graph.textMeasurer
+    node.layoutSpec = .leaf { proposal in
+      measurer.measure(text, style: style, proposedWidth: proposal.width)
+    }
+    node.paintSpec = .leaf { frame in
+      [.text(text, style, at: Point(x: frame.x, y: frame.y), width: max(frame.width, 1))]
+    }
+    node.intrinsicAccessibility = AccessibilityInfo(
+      role: .staticText,
+      label: text,
+      value: nil,
+      bounds: node.frame,
+      actions: [])
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A view that displays an RGBA8888 `ImageBuffer`.
+@MainActor
+public struct Image: View, Equatable {
+  public var buffer: ImageBuffer
+  public var scale: Double
+  public var isResizable: Bool
+
+  public init(_ buffer: ImageBuffer, scale: Double = 1) {
+    self.buffer = buffer
+    self.scale = max(scale, 0.0001)
+    self.isResizable = false
+  }
+
+  private init(buffer: ImageBuffer, scale: Double, isResizable: Bool) {
+    self.buffer = buffer
+    self.scale = scale
+    self.isResizable = isResizable
+  }
+
+  public func resizable() -> Image {
+    Image(buffer: buffer, scale: scale, isResizable: true)
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: Image is a primitive view and has no body.")
+  }
+}
+
+extension Image: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let buffer = self.buffer
+    let intrinsic = Size(width: Double(buffer.width) / scale, height: Double(buffer.height) / scale)
+    let resizable = isResizable
+    node.layoutSpec = .leaf { proposal in
+      guard resizable else { return intrinsic }
+      let resolved = proposal.replacingUnspecifiedDimensions(by: intrinsic)
+      return Size(width: max(0, resolved.width), height: max(0, resolved.height))
+    }
+    node.paintSpec = .leaf { frame in
+      [.image(buffer, in: frame)]
+    }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+// MARK: - Layout, Paint & Interaction Modifier Views
+
+@MainActor
+public struct LayoutModifierView<Content: View, L: Layout>: View {
+  public var content: Content
+  public var layout: L
+
+  public init(content: Content, layout: L) {
+    self.content = content
+    self.layout = layout
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: LayoutModifierView is a primitive view and has no body.")
+  }
+}
+
+extension LayoutModifierView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = self.layout
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct LayoutPriorityView<Content: View>: View {
+  public var content: Content
+  public var value: Double
+
+  public init(content: Content, value: Double) {
+    self.content = content
+    self.value = value
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: LayoutPriorityView is a primitive view and has no body.")
+  }
+}
+
+extension LayoutPriorityView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.layoutPriorityOverride = value
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct BackgroundView<Content: View, Background: View>: View {
+  public var content: Content
+  public var background: Background
+  public var alignment: Alignment
+
+  public init(content: Content, background: Background, alignment: Alignment) {
+    self.content = content
+    self.background = background
+    self.alignment = alignment
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: BackgroundView is a primitive view and has no body.")
+  }
+}
+
+extension BackgroundView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = BackgroundLayout(alignment: alignment)
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    node.paintSpec = .backgroundContainer
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .tupleIndex(0), of: node, environment: environment, activeKeys: &activeKeys)
+    graph.reconcileChild(
+      background, at: .tupleIndex(1), of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct OverlayView<Content: View, Overlay: View>: View {
+  public var content: Content
+  public var overlay: Overlay
+  public var alignment: Alignment
+
+  public init(content: Content, overlay: Overlay, alignment: Alignment) {
+    self.content = content
+    self.overlay = overlay
+    self.alignment = alignment
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: OverlayView is a primitive view and has no body.")
+  }
+}
+
+extension OverlayView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let layout = OverlayLayout(alignment: alignment)
+    node.layoutSpec = .layout { children, priority in
+      LayoutNode(layout: layout, children: children, priority: priority)
+    }
+    node.paintSpec = .overlayContainer
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .tupleIndex(0), of: node, environment: environment, activeKeys: &activeKeys)
+    graph.reconcileChild(
+      overlay, at: .tupleIndex(1), of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct OpacityView<Content: View>: View {
+  public var content: Content
+  public var opacity: Double
+
+  public init(content: Content, opacity: Double) {
+    self.content = content
+    self.opacity = opacity
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: OpacityView is a primitive view and has no body.")
+  }
+}
+
+extension OpacityView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.paintSpec = .opacity(opacity)
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct ClipRectView<Content: View>: View {
+  public var content: Content
+
+  public init(content: Content) {
+    self.content = content
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: ClipRectView is a primitive view and has no body.")
+  }
+}
+
+extension ClipRectView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.paintSpec = .clipRect
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct ClipShapeView<Content: View, S: Shape>: View {
+  public var content: Content
+  public var shape: S
+
+  public init(content: Content, shape: S) {
+    self.content = content
+    self.shape = shape
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: ClipShapeView is a primitive view and has no body.")
+  }
+}
+
+extension ClipShapeView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let shape = self.shape
+    node.paintSpec = .clipShape { frame in shape.clipDrawOp(in: frame) }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct ShadowView<Content: View>: View {
+  public var content: Content
+  public var color: Color
+  public var radius: Double
+  public var x: Double
+  public var y: Double
+
+  public init(content: Content, color: Color, radius: Double, x: Double, y: Double) {
+    self.content = content
+    self.color = color
+    self.radius = radius
+    self.x = x
+    self.y = y
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: ShadowView is a primitive view and has no body.")
+  }
+}
+
+extension ShadowView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.paintSpec = .shadow(color: color, radius: radius, x: x, y: y)
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+@MainActor
+public struct TapGestureView<Content: View>: View {
+  public var content: Content
+  public var action: @MainActor () -> Void
+
+  public init(content: Content, action: @escaping @MainActor () -> Void) {
+    self.content = content
+    self.action = action
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: TapGestureView is a primitive view and has no body.")
+  }
+}
+
+extension TapGestureView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.tapAction = action
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+// MARK: - View Modifiers
+
+extension View {
+  public func padding(_ insets: EdgeInsets) -> LayoutModifierView<Self, PaddingLayout> {
+    LayoutModifierView(content: self, layout: PaddingLayout(insets: insets))
+  }
+
+  public func padding(
+    _ edges: Edge.Set = .all,
+    _ length: Double = PaddingLayout.defaultPadding
+  ) -> LayoutModifierView<Self, PaddingLayout> {
+    LayoutModifierView(content: self, layout: PaddingLayout(edges, length))
+  }
+
+  public func padding(_ length: Double) -> LayoutModifierView<Self, PaddingLayout> {
+    LayoutModifierView(content: self, layout: PaddingLayout(.all, length))
+  }
+
+  public func frame(
+    width: Double? = nil,
+    height: Double? = nil,
+    alignment: Alignment = .center
+  ) -> LayoutModifierView<Self, FrameLayout> {
+    LayoutModifierView(
+      content: self,
+      layout: FrameLayout(width: width, height: height, alignment: alignment))
+  }
+
+  public func frame(
+    minWidth: Double? = nil,
+    idealWidth: Double? = nil,
+    maxWidth: Double? = nil,
+    minHeight: Double? = nil,
+    idealHeight: Double? = nil,
+    maxHeight: Double? = nil,
+    alignment: Alignment = .center
+  ) -> LayoutModifierView<Self, FrameLayout> {
+    LayoutModifierView(
+      content: self,
+      layout: FrameLayout(
+        minWidth: minWidth,
+        idealWidth: idealWidth,
+        maxWidth: maxWidth,
+        minHeight: minHeight,
+        idealHeight: idealHeight,
+        maxHeight: maxHeight,
+        alignment: alignment))
+  }
+
+  public func fixedSize(
+    horizontal: Bool = true,
+    vertical: Bool = true
+  ) -> LayoutModifierView<Self, FixedSizeLayout> {
+    LayoutModifierView(
+      content: self,
+      layout: FixedSizeLayout(horizontal: horizontal, vertical: vertical))
+  }
+
+  public func layoutPriority(_ value: Double) -> LayoutPriorityView<Self> {
+    LayoutPriorityView(content: self, value: value)
+  }
+
+  public func background<Background: View>(
+    alignment: Alignment = .center,
+    @ViewBuilder content: () -> Background
+  ) -> BackgroundView<Self, Background> {
+    BackgroundView(content: self, background: content(), alignment: alignment)
+  }
+
+  public func background(_ color: Color) -> BackgroundView<Self, Color> {
+    BackgroundView(content: self, background: color, alignment: .center)
+  }
+
+  public func overlay<Overlay: View>(
+    alignment: Alignment = .center,
+    @ViewBuilder content: () -> Overlay
+  ) -> OverlayView<Self, Overlay> {
+    OverlayView(content: self, overlay: content(), alignment: alignment)
+  }
+
+  public func opacity(_ opacity: Double) -> OpacityView<Self> {
+    OpacityView(content: self, opacity: opacity)
+  }
+
+  public func clipped() -> ClipRectView<Self> {
+    ClipRectView(content: self)
+  }
+
+  public func clipShape<S: Shape>(_ shape: S) -> ClipShapeView<Self, S> {
+    ClipShapeView(content: self, shape: shape)
+  }
+
+  public func shadow(
+    color: Color = Color(red: 0, green: 0, blue: 0, opacity: 0.33),
+    radius: Double,
+    x: Double = 0,
+    y: Double = 0
+  ) -> ShadowView<Self> {
+    ShadowView(content: self, color: color, radius: radius, x: x, y: y)
+  }
+
+  public func onTapGesture(
+    perform action: @escaping @MainActor () -> Void
+  ) -> TapGestureView<Self> {
+    TapGestureView(content: self, action: action)
+  }
+}

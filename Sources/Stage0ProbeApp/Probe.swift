@@ -1,5 +1,6 @@
 import Foundation
 import Impeller
+import Observation
 import SwiftOneUI
 import SwiftOneUIImpeller
 import SwiftOneUIPlatform
@@ -20,6 +21,7 @@ enum Probe: String, CaseIterable {
   case undefinedExtent = "undefined-extent"
   case fontMemory = "font-memory"
   case offscreenMemory = "offscreen-memory"
+  case stage1ViewGraph = "stage1-viewgraph"
 
   @MainActor
   func run() throws {
@@ -37,6 +39,7 @@ enum Probe: String, CaseIterable {
     case .undefinedExtent: try drawWithUndefinedExtent()
     case .fontMemory: try measureFontMemory()
     case .offscreenMemory: try measureOffscreenMemory()
+    case .stage1ViewGraph: try runStage1ViewGraphProbe()
     }
   }
 }
@@ -449,4 +452,170 @@ private func measureOffscreenMemory() throws {
   let before = try residentBytes()
   try draw(1_000)
   print("bytes-kept-of-an-image=\((try residentBytes() - before) / 1_000)")
+}
+
+// MARK: - Stage 1 End-to-End ViewGraph Probe
+
+@MainActor
+@Observable
+private final class Stage1ProbeModel {
+  var title: String
+  var count: Int
+
+  init(title: String, count: Int) {
+    self.title = title
+    self.count = count
+  }
+}
+
+@MainActor
+private struct Stage1ProbeView: View {
+  let model: Stage1ProbeModel
+  @State private var taps = 0
+  @Environment(\.appearsActive) private var appearsActive
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .center, spacing: 8) {
+        Text(model.title)
+          .font(.headline)
+          .foregroundStyle(Color(red: 0.1, green: 0.1, blue: 0.12))
+          .accessibilityLabel("Title")
+        Spacer()
+        Text("Count: \(model.count)")
+          .font(.body)
+          .foregroundStyle(Color(red: 0.25, green: 0.25, blue: 0.3))
+          .accessibilityLabel("Count")
+          .accessibilityValue("\(model.count)")
+      }
+      Text(appearsActive ? "Active" : "Inactive")
+        .font(.subheadline)
+        .foregroundStyle(appearsActive ? Color.blue : Color.secondary)
+        .accessibilityLabel("ActiveState")
+        .accessibilityValue(appearsActive ? "active" : "inactive")
+      Spacer()
+      HStack {
+        Text("Tap (\(taps))")
+          .font(.body)
+          .foregroundStyle(Color.white)
+          .padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+          .background {
+            RoundedRectangle(cornerRadius: 6).fill(Color.blue)
+          }
+          .onTapGesture {
+            taps += 1
+          }
+          .accessibilityLabel("TapButton")
+          .accessibilityValue("\(taps)")
+        Spacer()
+      }
+    }
+    .padding(16)
+    .background(Color(red: 0.96, green: 0.96, blue: 0.97))
+  }
+}
+
+private func findAccessibilityNode(label: String, in node: AccessibilityNode) -> AccessibilityNode?
+{
+  if node.info.label == label { return node }
+  for child in node.children {
+    if let match = findAccessibilityNode(label: label, in: child) {
+      return match
+    }
+  }
+  return nil
+}
+
+@MainActor
+private func waitForCondition(
+  _ description: String,
+  _ predicate: @MainActor () -> Bool
+) async throws {
+  for _ in 0..<250 {
+    if predicate() { return }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  throw ProbeError(description: "timed out waiting for \(description)")
+}
+
+@MainActor
+private func runStage1ViewGraphProbe() throws {
+  let (fonts, families) = try systemFonts()
+  let application = try Application(fonts: fonts)
+  let model = Stage1ProbeModel(title: "Stage 1 ViewGraph", count: 1)
+  let host = try application.makeWindow(
+    title: "Stage 1 ViewGraph",
+    size: SwiftOneUI.Size(width: 420, height: 280),
+    fontFamilies: families,
+    rootView: Stage1ProbeView(model: model))
+  let window = host.window
+
+  try run(application) {
+    print("driver=\(application.videoDriver)")
+    try await waitForFirstFrame(window)
+    let initialFrames = window.frameCount
+    print("initial_frames=\(initialFrames)")
+
+    guard let initialTree = host.graph.accessibilityTree(for: host.surfaceID),
+      let titleNode = findAccessibilityNode(label: "Title", in: initialTree),
+      titleNode.info.bounds.width > 0, titleNode.info.bounds.height > 0
+    else {
+      throw ProbeError(description: "missing or zero-sized Title accessibility node")
+    }
+
+    // 1. Mutate @Observable model from a detached task and wait for automatic repaint.
+    let beforeObs = window.frameCount
+    await Task.detached {
+      await MainActor.run {
+        model.count = 42
+      }
+    }.value
+    try await waitForCondition("observable repaint with count=42") {
+      guard window.frameCount > beforeObs,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "Count", in: tree)?.info.value == "42"
+    }
+    print("observable_updated=true")
+
+    // 2. Resize window and verify backing swapchain size.
+    let expectedResize = SwiftOneUI.PixelSize(width: 520, height: 340)
+    try window.requestSize(SwiftOneUI.Size(width: 520, height: 340))
+    try await waitForCondition("swapchain resize to 520x340") {
+      window.imageSize == expectedResize
+    }
+    let resized = window.imageSize.map { "\($0.width)x\($0.height)" } ?? "none"
+    print("resized_size=\(resized)")
+
+    // 3. Deliver focusChanged(false) and verify @Environment(\.appearsActive) updated.
+    let beforeBlur = window.frameCount
+    host.handleEvent(.focusChanged(false))
+    try await waitForCondition("appearsActive blur repaint") {
+      guard window.frameCount > beforeBlur,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "ActiveState", in: tree)?.info.value == "inactive"
+    }
+    print("appears_active_after_blur=false")
+
+    // 4. Click center of TapButton using accessibility bounds in content coordinates.
+    guard let preTapTree = host.graph.accessibilityTree(for: host.surfaceID),
+      let buttonNode = findAccessibilityNode(label: "TapButton", in: preTapTree)
+    else {
+      throw ProbeError(description: "missing TapButton accessibility node")
+    }
+    let center = SwiftOneUI.Point(
+      x: buttonNode.info.bounds.x + buttonNode.info.bounds.width / 2,
+      y: buttonNode.info.bounds.y + buttonNode.info.bounds.height / 2)
+    let beforeTap = window.frameCount
+    host.handleEvent(.pointerUp(center, button: .primary))
+    try await waitForCondition("tap repaint with taps=1") {
+      guard window.frameCount > beforeTap,
+        let tree = host.graph.accessibilityTree(for: host.surfaceID)
+      else { return false }
+      return findAccessibilityNode(label: "TapButton", in: tree)?.info.value == "1"
+    }
+    print("taps_after_click=1")
+  }
+  print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
 }

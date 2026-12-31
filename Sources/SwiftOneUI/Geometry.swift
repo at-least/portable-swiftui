@@ -45,6 +45,7 @@ public struct Rect: Hashable, Sendable {
 
   public var maxX: Double { x + width }
   public var maxY: Double { y + height }
+  public var size: Size { Size(width: width, height: height) }
 
   public func contains(_ point: Point) -> Bool {
     point.x >= x && point.x < maxX && point.y >= y && point.y < maxY

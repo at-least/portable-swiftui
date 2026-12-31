@@ -36,7 +36,7 @@ public final class Window {
   #endif
 
   private var context: Context?
-  private let encoder: SceneEncoder
+  private var encoder: SceneEncoder?
   private let wake: () -> Void
   private var visibility = Visibility()
   private var needsDisplay = true
@@ -277,7 +277,7 @@ public final class Window {
 
   func drawIfNeeded() throws {
     #if os(Linux)
-      guard canDraw, let swapchain else { return }
+      guard canDraw, let swapchain, let encoder else { return }
       needsDisplay = false
 
       let contentOps = try onDraw()
@@ -359,6 +359,7 @@ public final class Window {
       swapchain = nil
     #endif
     context = nil
+    encoder = nil
     onEvent = { _ in }
     onDraw = { [] }
   }

@@ -1,0 +1,351 @@
+/// Two-pass layout, `DrawOp` emission, and hit-testing integration on `ViewGraph`.
+extension ViewGraph {
+  /// Runs two-pass layout for `surfaceID` within `size`, updating every mounted node's `frame`,
+  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, and `lastLayoutMeasurementCount`.
+  public func layout(surface id: SurfaceID, in size: Size) {
+    guard let entry = surfaces[id], let root = entry.rootNode else {
+      fatalError("SwiftOneUI: layout(surface:in:) called for unknown or removed surface \(id).")
+    }
+    let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
+    var bindings: [(Node, LayoutNode)] = []
+    var transparentNodes: [Node] = []
+
+    let builtChildren = buildLayoutNodes(
+      for: root,
+      inheritedPriority: 0,
+      bindings: &bindings,
+      transparentNodes: &transparentNodes)
+
+    let contentLayoutNode: LayoutNode
+    if builtChildren.count == 1 {
+      contentLayoutNode = builtChildren[0]
+    } else if builtChildren.isEmpty {
+      contentLayoutNode = LayoutNode.fixed(width: 0, height: 0)
+    } else {
+      contentLayoutNode = LayoutNode(
+        layout: ZStackLayout(alignment: .center),
+        children: builtChildren)
+    }
+
+    let rootLayoutNode = LayoutNode(
+      layout: FrameLayout(
+        width: clampedSize.width,
+        height: clampedSize.height,
+        alignment: .center),
+      children: [contentLayoutNode])
+
+    rootLayoutNode.layout(
+      in: Rect(x: 0, y: 0, width: clampedSize.width, height: clampedSize.height))
+    lastLayoutMeasurementCount = rootLayoutNode.totalMeasurementCount
+
+    // Write back concrete layout frames first.
+    for (node, layoutNode) in bindings {
+      node.frame = layoutNode.frame
+      if node.intrinsicAccessibility != nil {
+        node.intrinsicAccessibility?.bounds = layoutNode.frame
+      }
+      if let axes = node.scrollAxes {
+        let contentSize = layoutNode.children.first?.size ?? Size(width: 0, height: 0)
+        node.lastScrollContentSize = contentSize
+        let viewportSize = Size(width: layoutNode.frame.width, height: layoutNode.frame.height)
+        node.scrollOffset = ScrollLayout(axes: axes, offset: node.scrollOffset)
+          .clampedOffset(contentSize: contentSize, viewportSize: viewportSize)
+      }
+    }
+
+    // Back-fill transparent wrapper frames from their laid-out descendants (deepest first).
+    for node in transparentNodes.reversed() {
+      let childFrames = node.children.map(\.frame)
+      if childFrames.isEmpty {
+        node.frame = Rect(x: 0, y: 0, width: 0, height: 0)
+      } else if childFrames.count == 1 {
+        node.frame = childFrames[0]
+      } else {
+        var minX = Double.infinity
+        var minY = Double.infinity
+        var maxX = -Double.infinity
+        var maxY = -Double.infinity
+        for rect in childFrames {
+          minX = min(minX, rect.x)
+          minY = min(minY, rect.y)
+          maxX = max(maxX, rect.maxX)
+          maxY = max(maxY, rect.maxY)
+        }
+        node.frame = Rect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+      }
+      if node.intrinsicAccessibility != nil {
+        node.intrinsicAccessibility?.bounds = node.frame
+      }
+    }
+
+    entry.lastLayoutSize = clampedSize
+    entry.needsLayout = false
+  }
+
+  /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`.
+  public func drawOps(for surfaceID: SurfaceID) -> [DrawOp] {
+    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return [] }
+    var ops: [DrawOp] = []
+    emitDrawOps(from: root, into: &ops)
+    return ops
+  }
+
+  /// Flushes pending state/observation updates, runs layout if dirty or resized, and emits the frame's `DrawOp`s.
+  public func render(surface id: SurfaceID, in size: Size) -> [DrawOp] {
+    _ = update()
+    guard let entry = surfaces[id] else {
+      fatalError("SwiftOneUI: render(surface:in:) called for unknown or removed surface \(id).")
+    }
+    let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
+    if entry.needsLayout || entry.lastLayoutSize != clampedSize {
+      layout(surface: id, in: clampedSize)
+    }
+    return drawOps(for: id)
+  }
+
+  /// Dispatches a primary pointer click at `point` (in surface content coordinates) using `HitTestTree`.
+  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked.
+  @discardableResult
+  public func sendPointerClick(surface id: SurfaceID, at point: Point) -> Bool {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    var actionsByID: [InteractionID: @MainActor () -> Void] = [:]
+    let target = buildHitTarget(for: root, actions: &actionsByID)
+    let tree = HitTestTree(roots: [target])
+    guard let hitID = tree.hitTest(point), let action = actionsByID[hitID] else {
+      return false
+    }
+    action()
+    return true
+  }
+
+  /// Dispatches a scroll delta at `point` (in surface content coordinates) to the front-most enabled `ScrollView`.
+  /// Returns `true` if a `ScrollView` accepted the scroll and its offset changed.
+  @discardableResult
+  public func sendScroll(
+    surface id: SurfaceID,
+    deltaX: Double,
+    deltaY: Double,
+    at point: Point
+  ) -> Bool {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    var scrollNodesByID: [InteractionID: Node] = [:]
+    let target = buildScrollHitTarget(for: root, scrollNodes: &scrollNodesByID)
+    let tree = HitTestTree(roots: [target])
+    guard let hitID = tree.hitTest(point), let scrollNode = scrollNodesByID[hitID],
+      let axes = scrollNode.scrollAxes
+    else {
+      return false
+    }
+    let candidate = Point(
+      x: scrollNode.scrollOffset.x + (axes.contains(.horizontal) ? deltaX : 0),
+      y: scrollNode.scrollOffset.y + (axes.contains(.vertical) ? deltaY : 0))
+    let clamped = ScrollLayout(axes: axes, offset: candidate).clampedOffset(
+      contentSize: scrollNode.lastScrollContentSize,
+      viewportSize: Size(width: scrollNode.frame.width, height: scrollNode.frame.height))
+    guard clamped != scrollNode.scrollOffset else { return false }
+    scrollNode.scrollOffset = clamped
+    entry.needsLayout = true
+    wakeHost()
+    return true
+  }
+
+  // MARK: - Internal Tree Builders
+
+  private func buildLayoutNodes(
+    for node: Node,
+    inheritedPriority: Double,
+    bindings: inout [(Node, LayoutNode)],
+    transparentNodes: inout [Node]
+  ) -> [LayoutNode] {
+    let effectivePriority = node.layoutPriorityOverride ?? inheritedPriority
+
+    switch node.layoutSpec {
+    case .transparent:
+      transparentNodes.append(node)
+      var collected: [LayoutNode] = []
+      for child in node.children {
+        collected.append(
+          contentsOf: buildLayoutNodes(
+            for: child,
+            inheritedPriority: effectivePriority,
+            bindings: &bindings,
+            transparentNodes: &transparentNodes))
+      }
+      return collected
+
+    case .leaf(let measure):
+      let leaf = LayoutNode(priority: effectivePriority, measure: measure)
+      bindings.append((node, leaf))
+      return [leaf]
+
+    case .layout(let makeNode):
+      var childNodes: [LayoutNode] = []
+      for child in node.children {
+        childNodes.append(
+          contentsOf: buildLayoutNodes(
+            for: child,
+            inheritedPriority: 0,
+            bindings: &bindings,
+            transparentNodes: &transparentNodes))
+      }
+      let container = makeNode(childNodes, effectivePriority)
+      bindings.append((node, container))
+      return [container]
+
+    case .scroll(let axes):
+      var childNodes: [LayoutNode] = []
+      for child in node.children {
+        childNodes.append(
+          contentsOf: buildLayoutNodes(
+            for: child,
+            inheritedPriority: 0,
+            bindings: &bindings,
+            transparentNodes: &transparentNodes))
+      }
+      let scrollNode = LayoutNode(
+        layout: ScrollLayout(axes: axes, offset: node.scrollOffset),
+        children: childNodes,
+        priority: effectivePriority)
+      bindings.append((node, scrollNode))
+      return [scrollNode]
+    }
+  }
+
+  private func emitDrawOps(from node: Node, into ops: inout [DrawOp]) {
+    let children = node.children
+    switch node.paintSpec {
+    case .passthrough:
+      for child in children {
+        emitDrawOps(from: child, into: &ops)
+      }
+
+    case .leaf(let emit):
+      ops.append(contentsOf: emit(node.frame))
+
+    case .backgroundContainer:
+      // Background children (1..<count) paint behind primary child (0).
+      if children.count > 1 {
+        for index in 1..<children.count {
+          emitDrawOps(from: children[index], into: &ops)
+        }
+      }
+      if let primary = children.first {
+        emitDrawOps(from: primary, into: &ops)
+      }
+
+    case .overlayContainer:
+      // Primary child (0) paints behind overlay children (1..<count).
+      if let primary = children.first {
+        emitDrawOps(from: primary, into: &ops)
+      }
+      if children.count > 1 {
+        for index in 1..<children.count {
+          emitDrawOps(from: children[index], into: &ops)
+        }
+      }
+
+    case .opacity(let alpha):
+      ops.append(.saveLayer(bounds: node.frame, opacity: alpha))
+      for child in children {
+        emitDrawOps(from: child, into: &ops)
+      }
+      ops.append(.restore)
+
+    case .clipRect, .scrollClip:
+      ops.append(.save)
+      ops.append(.clip(node.frame))
+      for child in children {
+        emitDrawOps(from: child, into: &ops)
+      }
+      ops.append(.restore)
+
+    case .clipShape(let makeClip):
+      ops.append(.save)
+      ops.append(makeClip(node.frame))
+      for child in children {
+        emitDrawOps(from: child, into: &ops)
+      }
+      ops.append(.restore)
+
+    case .shadow(let color, let radius, let x, let y):
+      ops.append(
+        .blurShadow(
+          node.frame,
+          cornerRadius: 0,
+          continuous: false,
+          offset: Point(x: x, y: y),
+          blurRadius: radius,
+          spread: 0,
+          color))
+      for child in children {
+        emitDrawOps(from: child, into: &ops)
+      }
+    }
+  }
+
+  private func buildHitTarget(
+    for node: Node,
+    actions: inout [InteractionID: @MainActor () -> Void]
+  ) -> HitTarget {
+    let interactionID = InteractionID("tap-\(node.id.rawValue)")
+    let hasTap = node.tapAction != nil
+    if let tap = node.tapAction {
+      actions[interactionID] = tap
+    }
+    let clipRect: Rect?
+    switch node.paintSpec {
+    case .clipRect, .clipShape, .scrollClip:
+      clipRect = node.frame
+    default:
+      clipRect = nil
+    }
+    let orderedChildren = paintOrderedChildren(of: node)
+    let childTargets = orderedChildren.map { buildHitTarget(for: $0, actions: &actions) }
+    return HitTarget(
+      id: interactionID,
+      bounds: node.frame,
+      isEnabled: node.lastEnvironment.isEnabled,
+      acceptsHit: hasTap,
+      clipRect: clipRect,
+      children: childTargets)
+  }
+
+  private func buildScrollHitTarget(
+    for node: Node,
+    scrollNodes: inout [InteractionID: Node]
+  ) -> HitTarget {
+    let interactionID = InteractionID("scroll-\(node.id.rawValue)")
+    let isScroll = node.scrollAxes != nil
+    if isScroll {
+      scrollNodes[interactionID] = node
+    }
+    let clipRect: Rect?
+    switch node.paintSpec {
+    case .clipRect, .clipShape, .scrollClip:
+      clipRect = node.frame
+    default:
+      clipRect = nil
+    }
+    let orderedChildren = paintOrderedChildren(of: node)
+    let childTargets = orderedChildren.map {
+      buildScrollHitTarget(for: $0, scrollNodes: &scrollNodes)
+    }
+    return HitTarget(
+      id: interactionID,
+      bounds: node.frame,
+      isEnabled: node.lastEnvironment.isEnabled,
+      acceptsHit: isScroll,
+      clipRect: clipRect,
+      children: childTargets)
+  }
+
+  private func paintOrderedChildren(of node: Node) -> [Node] {
+    let children = node.children
+    switch node.paintSpec {
+    case .backgroundContainer where children.count > 1:
+      return Array(children[1...]) + [children[0]]
+    default:
+      return children
+    }
+  }
+}

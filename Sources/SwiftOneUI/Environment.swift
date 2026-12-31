@@ -89,12 +89,65 @@ public struct EnvironmentValues {
   }
 }
 
+/// A typography description propagated down a `ViewGraph` via `EnvironmentValues.font`.
+public struct Font: Hashable, Sendable {
+  public var size: Double
+  public var weight: FontWeight
+  public var families: [String]?
+
+  public init(size: Double, weight: FontWeight = .regular, families: [String]? = nil) {
+    self.size = size
+    self.weight = weight
+    self.families = families
+  }
+
+  public static let largeTitle = Font(size: 26, weight: .regular)
+  public static let title = Font(size: 22, weight: .regular)
+  public static let title2 = Font(size: 17, weight: .regular)
+  public static let title3 = Font(size: 15, weight: .regular)
+  public static let headline = Font(size: 13, weight: .bold)
+  public static let subheadline = Font(size: 11, weight: .regular)
+  public static let body = Font(size: 13, weight: .regular)
+  public static let callout = Font(size: 12, weight: .regular)
+  public static let footnote = Font(size: 10, weight: .regular)
+  public static let caption = Font(size: 10, weight: .regular)
+  public static let caption2 = Font(size: 10, weight: .regular)
+
+  public static func system(size: Double, weight: FontWeight = .regular) -> Font {
+    Font(size: size, weight: weight)
+  }
+
+  public static func custom(_ name: String, size: Double, weight: FontWeight = .regular) -> Font {
+    Font(size: size, weight: weight, families: [name])
+  }
+
+  public func weight(_ weight: FontWeight) -> Font {
+    Font(size: size, weight: weight, families: families)
+  }
+
+  internal func resolvedTextStyle(defaultFamilies: [String], color: Color) -> TextStyle {
+    TextStyle(families: families ?? defaultFamilies, size: size, weight: weight, color: color)
+  }
+}
+
 private struct AppearsActiveKey: EnvironmentKey {
   static let defaultValue = true
 }
 
 private struct IsEnabledKey: EnvironmentKey {
   static let defaultValue = true
+}
+
+private struct FontKey: EnvironmentKey {
+  static let defaultValue = Font.body
+}
+
+private struct ForegroundStyleKey: EnvironmentKey {
+  static let defaultValue = Color.primary
+}
+
+private struct DefaultFontFamiliesKey: EnvironmentKey {
+  static let defaultValue: [String] = []
 }
 
 extension EnvironmentValues {
@@ -108,6 +161,24 @@ extension EnvironmentValues {
   public var isEnabled: Bool {
     get { self[IsEnabledKey.self] }
     set { self[IsEnabledKey.self] = newValue }
+  }
+
+  /// Default font applied to `Text` views in this subtree.
+  public var font: Font {
+    get { self[FontKey.self] }
+    set { self[FontKey.self] = newValue }
+  }
+
+  /// Default foreground color applied to `Text` and `Shape` views in this subtree.
+  public var foregroundStyle: Color {
+    get { self[ForegroundStyleKey.self] }
+    set { self[ForegroundStyleKey.self] = newValue }
+  }
+
+  /// Fallback font family chain used when `Font.families` is `nil`.
+  public var defaultFontFamilies: [String] {
+    get { self[DefaultFontFamiliesKey.self] }
+    set { self[DefaultFontFamiliesKey.self] = newValue }
   }
 }
 
@@ -201,5 +272,15 @@ extension View {
   /// Disables or enables interactive controls in this view's subtree via `EnvironmentValues.isEnabled`.
   public func disabled(_ disabled: Bool) -> EnvironmentModifierView<Self> {
     environment(\.isEnabled, !disabled)
+  }
+
+  /// Sets the default font for `Text` views in this subtree.
+  public func font(_ font: Font) -> EnvironmentModifierView<Self> {
+    environment(\.font, font)
+  }
+
+  /// Sets the default foreground color for `Text` and `Shape` views in this subtree.
+  public func foregroundStyle(_ color: Color) -> EnvironmentModifierView<Self> {
+    environment(\.foregroundStyle, color)
   }
 }
