@@ -7,9 +7,15 @@ import SwiftOneUIPlatform
 @MainActor
 private func loadGalleryFonts() throws -> (registry: FontRegistry, families: [String]) {
   let registry = try FontRegistry(missingGlyphs: .drawnAsBoxes)
-  try registry.registerSystemFamily("Noto Sans CJK TC", weights: [.regular, .bold])
-  try registry.registerSystemFamily("Noto Color Emoji", weights: [.regular])
-  return (registry, ["Noto Sans CJK TC", "Noto Color Emoji"])
+  #if os(Windows)
+    try registry.registerSystemFamily("Segoe UI", weights: [.regular, .bold])
+    try registry.registerSystemFamily("Segoe UI Emoji", weights: [.regular])
+    return (registry, ["Segoe UI", "Segoe UI Emoji"])
+  #else
+    try registry.registerSystemFamily("Noto Sans CJK TC", weights: [.regular, .bold])
+    try registry.registerSystemFamily("Noto Color Emoji", weights: [.regular])
+    return (registry, ["Noto Sans CJK TC", "Noto Color Emoji"])
+  #endif
 }
 
 do {
