@@ -187,7 +187,7 @@
       return unsafe DefWindowProcW(hwnd, msg, wParam, lParam)
     }
 
-    let hwndBits = unsafe Int(bitPattern: hwnd)
+    let hwndBits = Int(bitPattern: hwnd)
     return MainActor.assumeIsolated {
       guard let isolatedHwnd = unsafe HWND(bitPattern: hwndBits) else { return 0 }
       let window = unsafe Unmanaged<Window>.fromOpaque(rawSelf).takeUnretainedValue()
