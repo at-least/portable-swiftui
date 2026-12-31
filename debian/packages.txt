@@ -6,16 +6,16 @@
 # build
 # curl fetches the pinned Impeller, binutils' nm lists what it exports, and pkg-config finds the C libraries
 curl binutils pkg-config
-# SDL3, Fontconfig, and Vulkan development headers for CSDL3, system font discovery, and Impeller Vulkan
-libsdl3-dev libfontconfig-dev libvulkan-dev
+# Wayland client, Wayland protocol XMLs, xkbcommon, Fontconfig, and Vulkan development headers
+libwayland-dev wayland-protocols libxkbcommon-dev libfontconfig-dev libvulkan-dev
 # Mesa Vulkan drivers (including lavapipe software Vulkan) for headless Linux rendering tests
 mesa-vulkan-drivers
 # Noto CJK and color emoji fonts, which the tests of the machine's own fonts look for by name
 fonts-noto-cjk fonts-noto-color-emoji
-# An X11 server with no screen, which the window tests open their windows on (xvfb-run needs xauth)
-xvfb xauth
+# Headless Wayland compositor for automated Wayland window and CSD gate tests
+weston
 # PixelTests reads a PNG back with it
 python3
 
 # run
-libc6 libstdc++6 libgcc-s1 libfontconfig1 libvulkan1 libsdl3-0
+libc6 libstdc++6 libgcc-s1 libfontconfig1 libvulkan1 libwayland-client0 libxkbcommon0

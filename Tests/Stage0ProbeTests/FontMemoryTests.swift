@@ -7,7 +7,7 @@ struct FontMemoryTests {
   private let mebibyte = 1_048_576.0
 
   @Test func chineseFontsStayInsideTheirMemoryBudget() async throws {
-    let report = try await ProbeApp.run("font-memory", on: .dummy)
+    let report = try await ProbeApp.run("font-memory", on: .headless)
     let start = try report.number("start-bytes")
     let registered = try report.number("registered-bytes")
     let oneCharacter = try report.number("one-character-bytes")
@@ -24,7 +24,7 @@ struct FontMemoryTests {
   /// offscreen image leaves some memory behind, as a window's frame does not. The test fails with the first Impeller
   /// that has it mended; then this is to say "< 1_000", and OffscreenRenderer's comment goes.
   @Test func anOffscreenImageStillLeavesMemoryBehind() async throws {
-    let kept = try await ProbeApp.run("offscreen-memory", on: .dummy).number(
+    let kept = try await ProbeApp.run("offscreen-memory", on: .headless).number(
       "bytes-kept-of-an-image")
     #expect(kept > 1_000)
     #expect(kept < 100_000)

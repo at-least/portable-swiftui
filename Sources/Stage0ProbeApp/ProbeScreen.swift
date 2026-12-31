@@ -1,8 +1,9 @@
 import SwiftOneUI
 import SwiftOneUIImpeller
-import SwiftOneUISDL
+import SwiftOneUIPlatform
 
-/// The window of the spike: a card with an editor of one line and what the window measures.
+/// The window of the probe app: a card with a single-line editor and window geometry readout beneath the Sequoia CSD
+/// titlebar.
 @MainActor
 final class ProbeScreen {
   private(set) var editor = LineEditor(text: "Greet 你好 👨‍👩‍👧‍👦")
@@ -11,7 +12,7 @@ final class ProbeScreen {
   private let fonts: FontRegistry
   private let families: [String]
 
-  private let field = Rect(x: 44, y: 92, width: 352, height: 28)
+  private let field = Rect(x: 44, y: 64, width: 352, height: 28)
   private let inset = 7.0
   /// Wider than any line, so that none is wrapped.
   private let unwrapped = 100_000.0
@@ -23,14 +24,14 @@ final class ProbeScreen {
     self.families = families
   }
 
-  /// Connects the screen to its window and begins to take text.
+  /// Connects the screen to its window and begins accepting text input.
   func open() throws {
     window.onDraw = { [unowned self] in try frame() }
     window.onEvent = { [unowned self] in try handle($0) }
-    try window.startTextInput(caret: try caretInWindow())
+    try window.startTextInput(caret: try caretInContent())
   }
 
-  func caretInWindow() throws -> Rect {
+  func caretInContent() throws -> Rect {
     let layout = try layout()
     return layout.caretRect(at: editor.displayedCaret).offset(by: textOrigin(layout))
   }
@@ -38,15 +39,19 @@ final class ProbeScreen {
   private func handle(_ event: WindowEvent) throws {
     switch event {
     case .closeRequested: application.stop()
-    case .geometryChanged, .focusChanged: break
+    case .geometryChanged, .focusChanged, .chromeChanged, .pointerMoved, .pointerExited, .scroll,
+      .keyUp:
+      break
     case .textCommitted(let text): try editor.insert(text)
     case .textComposing(let text, let selection): try editor.setPreedit(text, selection: selection)
-    case .pointerDown(let point): try moveCaret(to: point, extendingSelection: false)
+    case .pointerDown(let point, button: .primary, clickCount: _):
+      try moveCaret(to: point, extendingSelection: false)
+    case .pointerDown: break
     case .pointerDragged(let point): try moveCaret(to: point, extendingSelection: true)
     case .pointerUp: break
     case .keyDown(let key, let modifiers): try press(key, modifiers)
     }
-    try window.setTextInputCaret(try caretInWindow())
+    try window.setTextInputCaret(try caretInContent())
     window.setNeedsDisplay()
   }
 
@@ -69,7 +74,7 @@ final class ProbeScreen {
       application.clipboard = String(try editor.selection.text(in: editor.text))
       try editor.insert("")
     case .v where isShortcut: try editor.insert(application.clipboard)
-    case .a, .c, .x, .v, .enter, .escape: break
+    case .a, .c, .x, .v, .z, .enter, .escape, .tab, .up, .down, .pageUp, .pageDown: break
     }
   }
 
@@ -96,9 +101,10 @@ final class ProbeScreen {
 
   private func frame() throws -> [DrawOp] {
     let geometry = window.geometry
+    let contentSize = window.chromeLayout.contentRect
     let card = Rect(
-      x: 20, y: 20, width: max(0, geometry.size.width - 40),
-      height: max(0, geometry.size.height - 40))
+      x: 20, y: 16, width: max(0, contentSize.width - 40),
+      height: max(0, contentSize.height - 32))
     let layout = try layout()
     let origin = textOrigin(layout)
     var frame: [DrawOp] = [
@@ -107,7 +113,7 @@ final class ProbeScreen {
       .fillRoundedRect(card, cornerRadius: 10, white),
       .strokeRoundedRect(
         card, cornerRadius: 10, lineWidth: 1, Color(red: 0, green: 0, blue: 0, alpha: 0.1)),
-      text("swift-one-ui Stage 0", size: 17, weight: .bold, ink, x: 44, y: 44),
+      text("swift-one-ui Wayland CSD", size: 17, weight: .bold, ink, x: 44, y: 28),
       .fillRoundedRect(field, cornerRadius: 6, white),
       .strokeRoundedRect(
         field, cornerRadius: 6, lineWidth: 1, Color(red: 0, green: 0, blue: 0, alpha: 0.25)),
@@ -130,13 +136,13 @@ final class ProbeScreen {
     let lines = [
       "driver \(application.videoDriver), frame \(window.frameCount + 1)",
       "\(geometry.size.width) x \(geometry.size.height) points, \(geometry.pixels.width) x \(geometry.pixels.height) pixels",
-      "\(geometry.pixelsPerPoint) pixels a point, \(geometry.pixelsPerUnit) pixels a unit of SDL",
+      "\(geometry.pixelsPerPoint) pixels per point (wp_fractional_scale_v1)",
     ]
     for (index, line) in lines.enumerated() {
       frame.append(
         text(
           line, size: 11, weight: .regular, Color(red: 0, green: 0, blue: 0, alpha: 0.5), x: 44,
-          y: 136 + 18 * Double(index)))
+          y: 108 + 18 * Double(index)))
     }
     return frame
   }

@@ -76,7 +76,7 @@
             "among": ["Sources/SwiftOneUI"],
             "endings": [".swift"]
           },
-          "fix": "move what needs C, a window, a font or the graphics device into SwiftOneUIImpeller or SwiftOneUISDL, and give SwiftOneUI a value"
+          "fix": "move what needs C, a window, a font or the graphics device into SwiftOneUIImpeller or SwiftOneUIPlatform, and give SwiftOneUI a value"
         },
         {
           "check": "unsafe-is-confined",
@@ -87,7 +87,14 @@
             "endings": [".swift"],
             "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift"]
           },
-          "fix": "move the call into Sources/Impeller or Sources/SwiftOneUISDL and give this module a safe function"
+          "fix": "move the call into Sources/Impeller or Sources/SwiftOneUIPlatform and give this module a safe function"
+        },
+        {
+          "check": "wayland-protocols-in-sync",
+          "why": "generated CWaylandProtocols headers and sources must match the system wayland-protocols XML definitions",
+          "run": ["scripts/generate-wayland-protocols.sh", "--check"],
+          "reads": ["scripts/generate-wayland-protocols.sh", "Sources/CWaylandProtocols"],
+          "fix": "run scripts/generate-wayland-protocols.sh and commit the updated Sources/CWaylandProtocols files"
         },
         {
           "check": "one-impeller-pin",
@@ -144,7 +151,7 @@
         },
         {
           "step": "stage-0-probes",
-          "why": "PLAN.md, section 2: each probe has its budget in its test",
+          "why": "PLAN.md, section 2 and Stage 1W: each probe has its budget in its test",
           "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"] },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller", "VK_LOADER_DRIVERS_SELECT": "lvp_icd*" },
           "reads": ["Package.swift", "Sources", "scripts/fetch-impeller.sh"],
