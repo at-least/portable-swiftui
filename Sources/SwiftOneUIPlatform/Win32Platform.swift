@@ -118,6 +118,22 @@
     return unsafe LoadCursorW(nil, win32MakeIntResource(id))
   }
 
+  /// Matches the C layout of `VkWin32SurfaceCreateInfoKHR` so `CVulkan` never has to include `<windows.h>` inside a
+  /// Clang module (which collides with `WinSDK` under Swift on Windows).
+  private struct Win32SurfaceCreateInfoKHR {
+    var sType: VkStructureType
+    var pNext: UnsafeRawPointer?
+    var flags: UInt32
+    var hinstance: HINSTANCE?
+    var hwnd: HWND?
+  }
+
+  private typealias Win32CreateSurfaceProc =
+    @convention(c) (
+      VkInstance?, UnsafePointer<Win32SurfaceCreateInfoKHR>?, UnsafePointer<VkAllocationCallbacks>?,
+      UnsafeMutablePointer<VkSurfaceKHR?>?
+    ) -> VkResult
+
   @unsafe
   func win32CreateVulkanSurface(
     context: Context, hinstance: HINSTANCE, hwnd: HWND
@@ -127,9 +143,10 @@
       throw PlatformError.vulkanSurfaceFailed(
         reason: "vkGetInstanceProcAddr(\"vkCreateWin32SurfaceKHR\") returned nil")
     }
-    let create = unsafe unsafeBitCast(proc, to: PFN_vkCreateWin32SurfaceKHR.self)
-    var info = unsafe VkWin32SurfaceCreateInfoKHR(
-      sType: VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
+    let create = unsafe unsafeBitCast(proc, to: Win32CreateSurfaceProc.self)
+    // VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR == 1000009000.
+    var info = unsafe Win32SurfaceCreateInfoKHR(
+      sType: VkStructureType(rawValue: 1_000_009_000),
       pNext: nil,
       flags: 0,
       hinstance: hinstance,
