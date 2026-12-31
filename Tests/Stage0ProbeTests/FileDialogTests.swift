@@ -290,6 +290,30 @@ struct FileDialogTests {
       Issue.record(
         "Expected invalidResponse for oversized stdout, got \(String(describing: oversizedError))")
     }
+
+    let hangingScript = """
+      #!/bin/sh
+      exec sleep 10
+      """
+    let hangingGDBus = tempDir.appending(path: "hanging-gdbus")
+    try Data(hangingScript.utf8).write(to: hangingGDBus)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755], ofItemAtPath: hangingGDBus.path)
+
+    let cancellableRunner = FileDialog.makeSystemRunner(
+      environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
+      gdbusPath: hangingGDBus.path,
+      callTimeout: .seconds(10),
+      responseTimeout: .seconds(10)
+    )
+    let task = Task {
+      try await FileDialog.open(OpenPanelOptions(title: "Pick"), runner: cancellableRunner)
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    task.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await task.value
+    }
   }
 }
 

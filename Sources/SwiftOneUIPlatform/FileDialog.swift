@@ -1456,7 +1456,7 @@ private struct GVariantCursor {
             try await Task.sleep(for: timeout)
             return false
           } catch {
-            return true
+            return false
           }
         }
         let first = await group.next() ?? false
@@ -1472,19 +1472,20 @@ private struct GVariantCursor {
     }
     process.waitUntilExit()
     terminator.markExited()
-    stdoutCollector.drainRemaining(from: stdoutPipe.fileHandleForReading)
-    stderrCollector.drainRemaining(from: stderrPipe.fileHandleForReading)
-
-    let stdout = stdoutCollector.result()
-    let stderr = stderrCollector.result()
-
     if !finishedInTime {
+      stdoutCollector.detach(from: stdoutPipe.fileHandleForReading)
+      stderrCollector.detach(from: stderrPipe.fileHandleForReading)
       if Task.isCancelled {
         throw CancellationError()
       }
       throw FileDialogError.portalUnavailable(
         reason: "Portal call timed out after \(timeout).")
     }
+    stdoutCollector.drainRemaining(from: stdoutPipe.fileHandleForReading)
+    stderrCollector.drainRemaining(from: stderrPipe.fileHandleForReading)
+
+    let stdout = stdoutCollector.result()
+    let stderr = stderrCollector.result()
 
     if stdout.truncated {
       throw FileDialogError.invalidResponse(
