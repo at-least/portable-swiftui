@@ -45,7 +45,7 @@ import Foundation
   func residentBytes() throws -> Int {
     var counters = PROCESS_MEMORY_COUNTERS()
     counters.cb = DWORD(MemoryLayout<PROCESS_MEMORY_COUNTERS>.size)
-    let ok = unsafe withUnsafeMutablePointer(to: &counters) { pointer in
+    let ok = withUnsafeMutablePointer(to: &counters) { pointer in
       unsafe K32GetProcessMemoryInfo(GetCurrentProcess(), pointer, counters.cb)
     }
     guard ok != false else {
@@ -64,7 +64,7 @@ import Foundation
   func threadNames() throws -> [String] {
     let processID = GetCurrentProcessId()
     let snapshot = unsafe CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPTHREAD), 0)
-    guard let snapshot, unsafe snapshot != INVALID_HANDLE_VALUE else {
+    guard let snapshot = unsafe snapshot, unsafe snapshot != INVALID_HANDLE_VALUE else {
       throw ProbeError(
         description: "CreateToolhelp32Snapshot failed (Win32 error \(GetLastError()))")
     }

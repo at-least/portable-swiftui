@@ -23,7 +23,7 @@
     var buffer: LPWSTR?
     let flags = DWORD(
       FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS)
-    let length = unsafe withUnsafeMutablePointer(to: &buffer) { pointer -> DWORD in
+    let length = withUnsafeMutablePointer(to: &buffer) { pointer -> DWORD in
       let out = unsafe UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: WCHAR.self)
       return unsafe FormatMessageW(flags, nil, code, 0, out, 0, nil)
     }

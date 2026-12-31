@@ -54,7 +54,7 @@ public struct FontFile: Sendable {
         throw error
       }
     #elseif os(Windows)
-      let file = unsafe path.withCString(encodedAs: UTF16.self) { widePath in
+      let file = path.withCString(encodedAs: UTF16.self) { widePath in
         unsafe CreateFileW(
           widePath,
           DWORD(GENERIC_READ),
@@ -64,18 +64,18 @@ public struct FontFile: Sendable {
           DWORD(FILE_ATTRIBUTE_NORMAL),
           nil)
       }
-      guard let file, unsafe file != INVALID_HANDLE_VALUE else {
+      guard let file = unsafe file, unsafe file != INVALID_HANDLE_VALUE else {
         throw unusable("opening it failed (Win32 error \(GetLastError()))")
       }
       defer { unsafe CloseHandle(file) }
       var fileSize = LARGE_INTEGER()
-      let sized = unsafe withUnsafeMutablePointer(to: &fileSize) { pointer in
+      let sized = withUnsafeMutablePointer(to: &fileSize) { pointer in
         unsafe GetFileSizeEx(file, pointer)
       }
       guard sized != false else {
         throw unusable("reading its size failed (Win32 error \(GetLastError()))")
       }
-      let length64 = fileSize.QuadPart
+      let length64 = unsafe fileSize.QuadPart
       guard length64 >= 12, length64 <= Int64(Int.max) else {
         throw unusable("it has \(length64) bytes, less than a font's header or out of range")
       }

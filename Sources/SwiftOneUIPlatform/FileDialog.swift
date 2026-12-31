@@ -1554,11 +1554,11 @@ private struct GVariantCursor {
       var pathCount: Int = 0
       let filters = normalizedFilters(options.filters)
 
-      let status = unsafe withOptionalCString(options.title) { titlePtr in
-        unsafe withOptionalCString(options.defaultDirectory) { dirPtr in
-          unsafe withWin32FilterSpecs(filters) { specsPtr, specCount in
-            unsafe pathsBuffer.withUnsafeMutableBufferPointer { pathsPtr in
-              unsafe errorBuffer.withUnsafeMutableBufferPointer { errPtr in
+      let status = withOptionalCString(options.title) { titlePtr in
+        withOptionalCString(options.defaultDirectory) { dirPtr in
+          withWin32FilterSpecs(filters) { specsPtr, specCount in
+            pathsBuffer.withUnsafeMutableBufferPointer { pathsPtr in
+              errorBuffer.withUnsafeMutableBufferPointer { errPtr in
                 guard let pathsBase = unsafe pathsPtr.baseAddress,
                   let errBase = unsafe errPtr.baseAddress
                 else { return Int32(-1) }
@@ -1586,7 +1586,7 @@ private struct GVariantCursor {
       case 1:
         return .cancelled
       default:
-        let message = unsafe errorBuffer.withUnsafeBufferPointer { ptr in
+        let message = errorBuffer.withUnsafeBufferPointer { ptr in
           guard let base = unsafe ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
@@ -1599,12 +1599,12 @@ private struct GVariantCursor {
       var errorBuffer = [CChar](repeating: 0, count: maxErrorBytes)
       let filters = normalizedFilters(options.filters)
 
-      let status = unsafe withOptionalCString(options.title) { titlePtr in
-        unsafe withOptionalCString(options.defaultDirectory) { dirPtr in
-          unsafe withOptionalCString(options.suggestedFileName) { namePtr in
-            unsafe withWin32FilterSpecs(filters) { specsPtr, specCount in
-              unsafe pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
-                unsafe errorBuffer.withUnsafeMutableBufferPointer { errPtr in
+      let status = withOptionalCString(options.title) { titlePtr in
+        withOptionalCString(options.defaultDirectory) { dirPtr in
+          withOptionalCString(options.suggestedFileName) { namePtr in
+            withWin32FilterSpecs(filters) { specsPtr, specCount in
+              pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
+                errorBuffer.withUnsafeMutableBufferPointer { errPtr in
                   guard let pathBase = unsafe pathPtr.baseAddress,
                     let errBase = unsafe errPtr.baseAddress
                   else { return Int32(-1) }
@@ -1627,7 +1627,7 @@ private struct GVariantCursor {
 
       switch status {
       case 0:
-        let path = unsafe pathBuffer.withUnsafeBufferPointer { ptr in
+        let path = pathBuffer.withUnsafeBufferPointer { ptr in
           guard let base = unsafe ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
@@ -1635,7 +1635,7 @@ private struct GVariantCursor {
       case 1:
         return .cancelled
       default:
-        let message = unsafe errorBuffer.withUnsafeBufferPointer { ptr in
+        let message = errorBuffer.withUnsafeBufferPointer { ptr in
           guard let base = unsafe ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
@@ -1692,7 +1692,7 @@ private struct GVariantCursor {
       guard let string, !string.isEmpty else {
         return unsafe body(nil)
       }
-      return unsafe string.withCString { pointer in
+      return string.withCString { pointer in
         unsafe body(pointer)
       }
     }
@@ -1724,7 +1724,7 @@ private struct GVariantCursor {
             label_utf8: UnsafePointer(label),
             pattern_utf8: UnsafePointer(pattern)))
       }
-      return unsafe specs.withUnsafeBufferPointer { buffer in
+      return specs.withUnsafeBufferPointer { buffer in
         unsafe body(buffer.baseAddress, buffer.count)
       }
     }
@@ -1732,7 +1732,7 @@ private struct GVariantCursor {
     private static func copyCString(_ text: String) -> UnsafeMutablePointer<CChar> {
       let utf8 = text.utf8CString
       let pointer = unsafe UnsafeMutablePointer<CChar>.allocate(capacity: utf8.count)
-      unsafe utf8.withUnsafeBufferPointer { source in
+      utf8.withUnsafeBufferPointer { source in
         if let base = unsafe source.baseAddress {
           unsafe pointer.initialize(from: base, count: utf8.count)
         }

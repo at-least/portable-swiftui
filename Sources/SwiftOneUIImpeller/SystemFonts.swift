@@ -73,9 +73,9 @@ enum SystemFonts {
       var pathBuffer = [CChar](repeating: 0, count: pathCapacity)
       var foundBuffer = [CChar](repeating: 0, count: foundCapacity)
       var faceIndex: Int32 = 0
-      let status = unsafe family.withCString { familyPtr in
-        unsafe pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
-          unsafe foundBuffer.withUnsafeMutableBufferPointer { foundPtr in
+      let status = family.withCString { familyPtr in
+        pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
+          foundBuffer.withUnsafeMutableBufferPointer { foundPtr in
             guard let pathBase = unsafe pathPtr.baseAddress,
               let foundBase = unsafe foundPtr.baseAddress
             else { return Int32(1) }
@@ -91,14 +91,14 @@ enum SystemFonts {
         }
       }
       if status != 0 {
-        let found = unsafe foundBuffer.withUnsafeBufferPointer { ptr -> String? in
+        let found = foundBuffer.withUnsafeBufferPointer { ptr -> String? in
           guard let base = unsafe ptr.baseAddress else { return nil }
           let text = unsafe String(cString: base)
           return text.isEmpty ? nil : text
         }
         throw .notOnThisSystem(family: family, weight: weight, found: found)
       }
-      let path = unsafe pathBuffer.withUnsafeBufferPointer { ptr in
+      let path = pathBuffer.withUnsafeBufferPointer { ptr in
         guard let base = unsafe ptr.baseAddress else { return "" }
         return unsafe String(cString: base)
       }
