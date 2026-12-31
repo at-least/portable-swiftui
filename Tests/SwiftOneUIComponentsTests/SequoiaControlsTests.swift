@@ -30,7 +30,7 @@ import Testing
     let plainNormal = renderer.render(title: "Close", style: .plain, frame: frame)
     #expect(plainNormal.drawOps.count == 1)
 
-    // Focused active button adds focus ring stroke; inactive window suppresses focus ring.
+    // Focused active button adds continuous squircle focus ring; inactive window suppresses focus ring.
     let focusedActive = renderer.render(
       title: "Save",
       style: .bordered,
@@ -42,6 +42,28 @@ import Testing
       state: ControlState(isFocused: true, appearsActive: false),
       frame: frame)
     #expect(focusedActive.drawOps.count == focusedInactive.drawOps.count + 1)
+
+    // Buttons use continuous squircle fills/strokes/focus rings and soft blurShadow (no flat .shadow).
+    let hasFlatShadow = focusedActive.drawOps.contains {
+      if case .shadow = $0 { return true }
+      return false
+    }
+    let hasContinuousBlurShadow = focusedActive.drawOps.contains {
+      if case .blurShadow(_, _, let continuous, _, _, _, _) = $0 { return continuous }
+      return false
+    }
+    let hasFillSquircle = focusedActive.drawOps.contains {
+      if case .fillSquircle = $0 { return true }
+      return false
+    }
+    let squircleStrokeCount = focusedActive.drawOps.filter {
+      if case .strokeSquircle = $0 { return true }
+      return false
+    }.count
+    #expect(!hasFlatShadow)
+    #expect(hasContinuousBlurShadow)
+    #expect(hasFillSquircle)
+    #expect(squircleStrokeCount == 2)
 
     // Disabled button exposes no interactive accessibility actions.
     let disabled = renderer.render(
@@ -84,9 +106,10 @@ import Testing
     #expect(xMid < x1)
     #expect(abs(xMid - (x0 + x1) * 0.5) < 1e-9)
 
-    // Checkbox emits checkmark text op only when thumbProgress > 0.
+    // Checkbox emits checkmark text op only when thumbProgress > 0 and uses squircle geometry.
     let unchecked = renderer.render(
-      label: "Auto", isOn: false, style: .checkbox, thumbProgress: 0.0, frame: frame, theme: .dark)
+      label: "Auto", isOn: false, style: .checkbox, thumbProgress: 0.0,
+      state: ControlState(isFocused: true), frame: frame, theme: .dark)
     let checked = renderer.render(
       label: "Auto", isOn: true, style: .checkbox, thumbProgress: 1.0, frame: frame, theme: .dark)
     let hasCheckmark: ([DrawOp]) -> Bool = { ops in
@@ -97,6 +120,38 @@ import Testing
     }
     #expect(!hasCheckmark(unchecked.drawOps))
     #expect(hasCheckmark(checked.drawOps))
+
+    let switchBlurShadow = switchOn.drawOps.contains { op in
+      if case .blurShadow(let rect, let radius, let continuous, _, _, _, _) = op {
+        return !continuous && radius == rect.width * 0.5 && rect.width == 14
+      }
+      return false
+    }
+    let switchHasFlatShadow = switchOn.drawOps.contains {
+      if case .shadow = $0 { return true }
+      return false
+    }
+    #expect(switchBlurShadow)
+    #expect(!switchHasFlatShadow)
+
+    let switchFocused = renderer.render(
+      label: "Sync", isOn: true, style: .switch, state: ControlState(isFocused: true),
+      frame: frame, theme: .light)
+    #expect(
+      switchFocused.drawOps.contains {
+        if case .strokeSquircle = $0 { return true }
+        return false
+      })
+    #expect(
+      unchecked.drawOps.contains {
+        if case .fillSquircle = $0 { return true }
+        return false
+      })
+    #expect(
+      unchecked.drawOps.filter {
+        if case .strokeSquircle = $0 { return true }
+        return false
+      }.count == 2)
   }
 
   @Test func `slider renderer clamps, snaps to steps, maps pointer x cleanly, and emits DrawOps`() {
@@ -125,6 +180,20 @@ import Testing
     #expect(rendered.accessibility.value == "60")
     #expect(rendered.accessibility.actions == [.setValue, .focus])
     #expect(!rendered.drawOps.isEmpty)
+
+    // Slider knob casts a circular (non-continuous) blurShadow with no flat .shadow op.
+    #expect(
+      !rendered.drawOps.contains {
+        if case .shadow = $0 { return true }
+        return false
+      })
+    #expect(
+      rendered.drawOps.contains {
+        if case .blurShadow(let rect, let radius, let continuous, _, _, _, _) = $0 {
+          return !continuous && radius == rect.width * 0.5 && rect.width == 16
+        }
+        return false
+      })
   }
 
   @Test
@@ -142,6 +211,13 @@ import Testing
     let half = renderer.render(label: "Download", value: .determinate(0.5), frame: frame)
     #expect(half.accessibility.value == "50%")
     #expect(half.drawOps.count > 1)
+    #expect(
+      half.drawOps.contains {
+        if case .clipRoundedRect(_, let radius, let continuous) = $0 {
+          return !continuous && radius == 3
+        }
+        return false
+      })
 
     let over = renderer.render(label: "Download", value: .determinate(1.8), frame: frame)
     #expect(over.accessibility.value == "100%")
@@ -156,6 +232,11 @@ import Testing
     #expect(phaseA.drawOps == phaseB.drawOps)
     #expect(phaseA.drawOps == phaseC.drawOps)
     #expect(phaseA.drawOps != phaseD.drawOps)
+    #expect(
+      phaseA.drawOps.contains {
+        if case .clipRoundedRect(_, _, let continuous) = $0 { return !continuous }
+        return false
+      })
   }
 
   @Test
@@ -186,7 +267,7 @@ import Testing
       selectedIndex: 1,
       hoveredIndex: 3,
       size: .regular,
-      state: .normal,
+      state: ControlState(isFocused: true),
       frame: frame,
       theme: .light)
 
@@ -195,6 +276,28 @@ import Testing
       return false
     }.count
     #expect(dividerCount == 1)
+
+    // Container, hover pill, selected pill, and focus ring use squircles + continuous blurShadow.
+    #expect(
+      !rendered.drawOps.contains {
+        if case .shadow = $0 { return true }
+        return false
+      })
+    #expect(
+      rendered.drawOps.contains {
+        if case .blurShadow(_, _, let continuous, _, _, _, _) = $0 { return continuous }
+        return false
+      })
+    #expect(
+      rendered.drawOps.filter {
+        if case .fillSquircle = $0 { return true }
+        return false
+      }.count == 3)
+    #expect(
+      rendered.drawOps.filter {
+        if case .strokeSquircle = $0 { return true }
+        return false
+      }.count == 3)
 
     #expect(rendered.accessibility.role == .group)
     #expect(rendered.accessibility.value == "Grid")

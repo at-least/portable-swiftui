@@ -59,20 +59,20 @@ public enum AccentColor: Hashable, Sendable {
         red: max(0, base.red * 0.84),
         green: max(0, base.green * 0.84),
         blue: max(0, base.blue * 0.84),
-        alpha: base.alpha)
+        opacity: base.opacity)
     case .dark:
       return Color(
         red: min(1, base.red + (1 - base.red) * 0.16),
         green: min(1, base.green + (1 - base.green) * 0.16),
         blue: min(1, base.blue + (1 - base.blue) * 0.16),
-        alpha: base.alpha)
+        opacity: base.opacity)
     }
   }
 
   /// Translucent halo used for keyboard focus rings.
   public func focusRingColor(for scheme: ColorScheme) -> Color {
     let base = color(for: scheme)
-    return Color(red: base.red, green: base.green, blue: base.blue, alpha: 0.5)
+    return Color(red: base.red, green: base.green, blue: base.blue, opacity: 0.5)
   }
 }
 
@@ -126,16 +126,16 @@ package func blendColors(_ a: Color, _ b: Color, t: Double) -> Color {
     red: a.red * inv + b.red * clamped,
     green: a.green * inv + b.green * clamped,
     blue: a.blue * inv + b.blue * clamped,
-    alpha: a.alpha * inv + b.alpha * clamped)
+    opacity: a.opacity * inv + b.opacity * clamped)
 }
 
-/// Scales a color's alpha channel by `factor` clamped to `0...1`.
+/// Scales a color's opacity channel by `factor` clamped to `0...1`.
 package func scaleAlpha(_ color: Color, by factor: Double) -> Color {
   Color(
     red: color.red,
     green: color.green,
     blue: color.blue,
-    alpha: min(1, max(0, color.alpha * factor)))
+    opacity: min(1, max(0, color.opacity * factor)))
 }
 
 /// Formats a floating-point number cleanly for accessibility labels, dropping a trailing `.0`.

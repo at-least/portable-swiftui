@@ -63,8 +63,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
     let rects = segmentRects(count: segments.count, in: frame)
 
     var ops: [DrawOp] = [
-      .fillRoundedRect(frame, cornerRadius: outerRadius, theme.colors.segmentedBackground),
-      .strokeRoundedRect(
+      .fillSquircle(frame, cornerRadius: outerRadius, theme.colors.segmentedBackground),
+      .strokeSquircle(
         frame,
         cornerRadius: outerRadius,
         lineWidth: 0.5,
@@ -104,7 +104,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
           height: max(0, seg.height - pillInset * 2))
         let highlight = isPressed ? theme.colors.controlFillPressed : theme.colors.trackOff
         ops.append(
-          .fillRoundedRect(pillRect, cornerRadius: innerRadius, scaleAlpha(highlight, by: 0.5)))
+          .fillSquircle(pillRect, cornerRadius: innerRadius, scaleAlpha(highlight, by: 0.5)))
       }
     }
 
@@ -118,7 +118,14 @@ public struct SequoiaSegmentedRenderer: Sendable {
         height: max(0, seg.height - pillInset * 2))
       if !state.isDisabled {
         ops.append(
-          .shadow(pillRect, cornerRadius: innerRadius, elevation: 1.0, theme.colors.shadowColor))
+          .blurShadow(
+            pillRect,
+            cornerRadius: innerRadius,
+            continuous: true,
+            offset: Point(x: 0, y: 0.5),
+            blurRadius: 1.5,
+            spread: 0,
+            theme.colors.shadowColor))
       }
       let pillFill: Color
       if state.isDisabled {
@@ -130,9 +137,9 @@ public struct SequoiaSegmentedRenderer: Sendable {
       } else {
         pillFill = theme.colors.segmentedSelectedFill
       }
-      ops.append(.fillRoundedRect(pillRect, cornerRadius: innerRadius, pillFill))
+      ops.append(.fillSquircle(pillRect, cornerRadius: innerRadius, pillFill))
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           pillRect,
           cornerRadius: innerRadius,
           lineWidth: 0.5,
@@ -147,7 +154,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
         width: frame.width + outset * 2,
         height: frame.height + outset * 2)
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           ringRect,
           cornerRadius: outerRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,

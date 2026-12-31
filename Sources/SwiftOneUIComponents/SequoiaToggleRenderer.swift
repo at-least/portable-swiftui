@@ -121,7 +121,7 @@ public struct SequoiaToggleRenderer: Sendable {
         width: trackRect.width + outset * 2,
         height: trackRect.height + outset * 2)
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           ringRect,
           cornerRadius: trackRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,
@@ -140,7 +140,14 @@ public struct SequoiaToggleRenderer: Sendable {
 
     if !state.isDisabled {
       ops.append(
-        .shadow(knobRect, cornerRadius: knobRadius, elevation: 1.5, theme.colors.shadowColor))
+        .blurShadow(
+          knobRect,
+          cornerRadius: knobRadius,
+          continuous: false,
+          offset: Point(x: 0, y: 1.0),
+          blurRadius: 2.0,
+          spread: 0,
+          theme.colors.shadowColor))
     }
     let knobFill =
       state.isDisabled ? scaleAlpha(theme.colors.knobFill, by: 0.6) : theme.colors.knobFill
@@ -195,11 +202,11 @@ public struct SequoiaToggleRenderer: Sendable {
     }
 
     let fillColor = blendColors(offFill, onFill, t: progress)
-    ops.append(.fillRoundedRect(boxRect, cornerRadius: boxRadius, fillColor))
+    ops.append(.fillSquircle(boxRect, cornerRadius: boxRadius, fillColor))
 
     if progress < 1.0 || state.isDisabled || !state.appearsActive {
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           boxRect,
           cornerRadius: boxRadius,
           lineWidth: 1,
@@ -214,7 +221,7 @@ public struct SequoiaToggleRenderer: Sendable {
         width: boxRect.width + outset * 2,
         height: boxRect.height + outset * 2)
       ops.append(
-        .strokeRoundedRect(
+        .strokeSquircle(
           ringRect,
           cornerRadius: boxRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,
