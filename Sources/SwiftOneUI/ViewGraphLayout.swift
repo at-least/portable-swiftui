@@ -1,7 +1,8 @@
 /// Two-pass layout, `DrawOp` emission, and hit-testing integration on `ViewGraph`.
 extension ViewGraph {
   /// Runs two-pass layout for `surfaceID` within `size`, updating every mounted node's `frame`,
-  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, and `lastLayoutMeasurementCount`.
+  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, virtualized `List` rows,
+  /// `PointerDispatcher` reconciliation, `FocusManager` ring, and `lastLayoutMeasurementCount`.
   public func layout(surface id: SurfaceID, in size: Size) {
     guard let entry = surfaces[id], let root = entry.rootNode else {
       fatalError("SwiftOneUI: layout(surface:in:) called for unknown or removed surface \(id).")
@@ -9,12 +10,14 @@ extension ViewGraph {
     let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
     var bindings: [(Node, LayoutNode)] = []
     var transparentNodes: [Node] = []
+    var listBindings: [(Node, LayoutNode, VirtualListNodeSpec)] = []
 
     let builtChildren = buildLayoutNodes(
       for: root,
       inheritedPriority: 0,
       bindings: &bindings,
-      transparentNodes: &transparentNodes)
+      transparentNodes: &transparentNodes,
+      listBindings: &listBindings)
 
     let contentLayoutNode: LayoutNode
     if builtChildren.count == 1 {
@@ -38,13 +41,94 @@ extension ViewGraph {
       in: Rect(x: 0, y: 0, width: clampedSize.width, height: clampedSize.height))
     lastLayoutMeasurementCount = rootLayoutNode.totalMeasurementCount
 
+    applyLayoutFrames(bindings: bindings, transparentNodes: transparentNodes)
+    materializeAndLayoutVirtualLists(listBindings)
+    reconcileInteractions(for: entry, root: root)
+
+    entry.lastLayoutSize = clampedSize
+    entry.needsLayout = false
+  }
+
+  /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`.
+  public func drawOps(for surfaceID: SurfaceID) -> [DrawOp] {
+    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return [] }
+    var ops: [DrawOp] = []
+    emitDrawOps(from: root, in: entry, into: &ops)
+    return ops
+  }
+
+  /// Flushes pending state/observation updates, runs layout if dirty or resized, and emits the frame's `DrawOp`s.
+  public func render(surface id: SurfaceID, in size: Size) -> [DrawOp] {
+    _ = update()
+    guard let entry = surfaces[id] else {
+      fatalError("SwiftOneUI: render(surface:in:) called for unknown or removed surface \(id).")
+    }
+    let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
+    if entry.needsLayout || entry.lastLayoutSize != clampedSize {
+      layout(surface: id, in: clampedSize)
+    }
+    return drawOps(for: id)
+  }
+
+  /// Dispatches a primary pointer click at `point` (in surface content coordinates) using `HitTestTree`.
+  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked.
+  @discardableResult
+  public func sendPointerClick(surface id: SurfaceID, at point: Point) -> Bool {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    var actionsByID: [InteractionID: @MainActor () -> Void] = [:]
+    let target = buildTapOnlyHitTarget(for: root, actions: &actionsByID)
+    let tree = HitTestTree(roots: [target])
+    guard let hitID = tree.hitTest(point), let action = actionsByID[hitID] else {
+      return false
+    }
+    action()
+    return true
+  }
+
+  /// Dispatches a scroll delta at `point` (in surface content coordinates) to the front-most enabled
+  /// `ScrollView` or `List`. Returns `true` if a scrollable view accepted the scroll and its offset changed.
+  @discardableResult
+  public func sendScroll(
+    surface id: SurfaceID,
+    deltaX: Double,
+    deltaY: Double,
+    at point: Point
+  ) -> Bool {
+    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    var scrollNodesByID: [InteractionID: Node] = [:]
+    let target = buildScrollHitTarget(for: root, scrollNodes: &scrollNodesByID)
+    let tree = HitTestTree(roots: [target])
+    guard let hitID = tree.hitTest(point), let scrollNode = scrollNodesByID[hitID],
+      let axes = scrollNode.scrollAxes
+    else {
+      return false
+    }
+    let candidate = Point(
+      x: scrollNode.scrollOffset.x + (axes.contains(.horizontal) ? deltaX : 0),
+      y: scrollNode.scrollOffset.y + (axes.contains(.vertical) ? deltaY : 0))
+    let clamped = ScrollLayout(axes: axes, offset: candidate).clampedOffset(
+      contentSize: scrollNode.lastScrollContentSize,
+      viewportSize: Size(width: scrollNode.frame.width, height: scrollNode.frame.height))
+    guard clamped != scrollNode.scrollOffset else { return false }
+    scrollNode.scrollOffset = clamped
+    entry.needsLayout = true
+    wakeHost()
+    return true
+  }
+
+  // MARK: - Internal Tree Builders
+
+  private func applyLayoutFrames(
+    bindings: [(Node, LayoutNode)],
+    transparentNodes: [Node]
+  ) {
     // Write back concrete layout frames first.
     for (node, layoutNode) in bindings {
       node.frame = layoutNode.frame
       if node.intrinsicAccessibility != nil {
         node.intrinsicAccessibility?.bounds = layoutNode.frame
       }
-      if let axes = node.scrollAxes {
+      if case .scroll(let axes) = node.layoutSpec {
         let contentSize = layoutNode.children.first?.size ?? Size(width: 0, height: 0)
         node.lastScrollContentSize = contentSize
         let viewportSize = Size(width: layoutNode.frame.width, height: layoutNode.frame.height)
@@ -77,85 +161,83 @@ extension ViewGraph {
         node.intrinsicAccessibility?.bounds = node.frame
       }
     }
-
-    entry.lastLayoutSize = clampedSize
-    entry.needsLayout = false
   }
 
-  /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`.
-  public func drawOps(for surfaceID: SurfaceID) -> [DrawOp] {
-    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return [] }
-    var ops: [DrawOp] = []
-    emitDrawOps(from: root, into: &ops)
-    return ops
-  }
+  private func materializeAndLayoutVirtualLists(
+    _ initialLists: [(Node, LayoutNode, VirtualListNodeSpec)]
+  ) {
+    guard !initialLists.isEmpty else { return }
+    var queue = initialLists
+    var index = 0
+    while index < queue.count {
+      let (listNode, listLayoutNode, spec) = queue[index]
+      index += 1
 
-  /// Flushes pending state/observation updates, runs layout if dirty or resized, and emits the frame's `DrawOp`s.
-  public func render(surface id: SurfaceID, in size: Size) -> [DrawOp] {
-    _ = update()
-    guard let entry = surfaces[id] else {
-      fatalError("SwiftOneUI: render(surface:in:) called for unknown or removed surface \(id).")
+      let viewport = listLayoutNode.frame
+      let clampedY = spec.layout.clampedOffset(
+        listNode.scrollOffset.y, viewportHeight: viewport.height)
+      listNode.scrollOffset = Point(x: 0, y: clampedY)
+      listNode.lastScrollContentSize = Size(
+        width: viewport.width, height: spec.layout.contentHeight)
+
+      let visibleRange = spec.layout.visibleRange(
+        viewportOffset: clampedY, viewportHeight: viewport.height)
+      let rowIndices = spec.materializeRows(
+        visibleRange, listNode, self, listNode.lastEnvironment)
+      let rowNodes = listNode.children
+
+      for (childOffset, rowNode) in rowNodes.enumerated() where childOffset < rowIndices.count {
+        let rowIndex = rowIndices[childOffset]
+        let rowRect = spec.layout.rowRect(at: rowIndex, width: viewport.width)
+        let placedRect = Rect(
+          x: viewport.x + rowRect.x,
+          y: viewport.y + rowRect.y - clampedY,
+          width: rowRect.width,
+          height: rowRect.height)
+
+        var rowBindings: [(Node, LayoutNode)] = []
+        var rowTransparent: [Node] = []
+        var nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)] = []
+        let builtRow = buildLayoutNodes(
+          for: rowNode,
+          inheritedPriority: 0,
+          bindings: &rowBindings,
+          transparentNodes: &rowTransparent,
+          listBindings: &nestedLists)
+
+        let rowContentNode: LayoutNode
+        if builtRow.count == 1 {
+          rowContentNode = builtRow[0]
+        } else if builtRow.isEmpty {
+          rowContentNode = LayoutNode.fixed(width: 0, height: 0)
+        } else {
+          rowContentNode = LayoutNode(
+            layout: ZStackLayout(alignment: .leading),
+            children: builtRow)
+        }
+
+        let rowFrameNode = LayoutNode(
+          layout: FrameLayout(
+            width: placedRect.width,
+            height: placedRect.height,
+            alignment: .leading),
+          children: [rowContentNode])
+        rowFrameNode.layout(in: placedRect)
+        lastLayoutMeasurementCount += rowFrameNode.totalMeasurementCount
+
+        applyLayoutFrames(bindings: rowBindings, transparentNodes: rowTransparent)
+        queue.append(contentsOf: nestedLists)
+      }
     }
-    let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
-    if entry.needsLayout || entry.lastLayoutSize != clampedSize {
-      layout(surface: id, in: clampedSize)
-    }
-    return drawOps(for: id)
+    flushPendingAppearActions()
   }
-
-  /// Dispatches a primary pointer click at `point` (in surface content coordinates) using `HitTestTree`.
-  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked.
-  @discardableResult
-  public func sendPointerClick(surface id: SurfaceID, at point: Point) -> Bool {
-    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
-    var actionsByID: [InteractionID: @MainActor () -> Void] = [:]
-    let target = buildHitTarget(for: root, actions: &actionsByID)
-    let tree = HitTestTree(roots: [target])
-    guard let hitID = tree.hitTest(point), let action = actionsByID[hitID] else {
-      return false
-    }
-    action()
-    return true
-  }
-
-  /// Dispatches a scroll delta at `point` (in surface content coordinates) to the front-most enabled `ScrollView`.
-  /// Returns `true` if a `ScrollView` accepted the scroll and its offset changed.
-  @discardableResult
-  public func sendScroll(
-    surface id: SurfaceID,
-    deltaX: Double,
-    deltaY: Double,
-    at point: Point
-  ) -> Bool {
-    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
-    var scrollNodesByID: [InteractionID: Node] = [:]
-    let target = buildScrollHitTarget(for: root, scrollNodes: &scrollNodesByID)
-    let tree = HitTestTree(roots: [target])
-    guard let hitID = tree.hitTest(point), let scrollNode = scrollNodesByID[hitID],
-      let axes = scrollNode.scrollAxes
-    else {
-      return false
-    }
-    let candidate = Point(
-      x: scrollNode.scrollOffset.x + (axes.contains(.horizontal) ? deltaX : 0),
-      y: scrollNode.scrollOffset.y + (axes.contains(.vertical) ? deltaY : 0))
-    let clamped = ScrollLayout(axes: axes, offset: candidate).clampedOffset(
-      contentSize: scrollNode.lastScrollContentSize,
-      viewportSize: Size(width: scrollNode.frame.width, height: scrollNode.frame.height))
-    guard clamped != scrollNode.scrollOffset else { return false }
-    scrollNode.scrollOffset = clamped
-    entry.needsLayout = true
-    wakeHost()
-    return true
-  }
-
-  // MARK: - Internal Tree Builders
 
   private func buildLayoutNodes(
     for node: Node,
     inheritedPriority: Double,
     bindings: inout [(Node, LayoutNode)],
-    transparentNodes: inout [Node]
+    transparentNodes: inout [Node],
+    listBindings: inout [(Node, LayoutNode, VirtualListNodeSpec)]
   ) -> [LayoutNode] {
     let effectivePriority = node.layoutPriorityOverride ?? inheritedPriority
 
@@ -169,7 +251,8 @@ extension ViewGraph {
             for: child,
             inheritedPriority: effectivePriority,
             bindings: &bindings,
-            transparentNodes: &transparentNodes))
+            transparentNodes: &transparentNodes,
+            listBindings: &listBindings))
       }
       return collected
 
@@ -186,7 +269,8 @@ extension ViewGraph {
             for: child,
             inheritedPriority: 0,
             bindings: &bindings,
-            transparentNodes: &transparentNodes))
+            transparentNodes: &transparentNodes,
+            listBindings: &listBindings))
       }
       let container = makeNode(childNodes, effectivePriority)
       bindings.append((node, container))
@@ -200,7 +284,8 @@ extension ViewGraph {
             for: child,
             inheritedPriority: 0,
             bindings: &bindings,
-            transparentNodes: &transparentNodes))
+            transparentNodes: &transparentNodes,
+            listBindings: &listBindings))
       }
       let scrollNode = LayoutNode(
         layout: ScrollLayout(axes: axes, offset: node.scrollOffset),
@@ -208,46 +293,62 @@ extension ViewGraph {
         priority: effectivePriority)
       bindings.append((node, scrollNode))
       return [scrollNode]
+
+    case .virtualList(let spec):
+      let listNode = LayoutNode(
+        layout: VirtualListContainerLayout(virtualLayout: spec.layout),
+        priority: effectivePriority)
+      bindings.append((node, listNode))
+      listBindings.append((node, listNode, spec))
+      return [listNode]
     }
   }
 
-  private func emitDrawOps(from node: Node, into ops: inout [DrawOp]) {
+  private func emitDrawOps(from node: Node, in entry: SurfaceEntry, into ops: inout [DrawOp]) {
     let children = node.children
     switch node.paintSpec {
     case .passthrough:
       for child in children {
-        emitDrawOps(from: child, into: &ops)
+        emitDrawOps(from: child, in: entry, into: &ops)
       }
 
     case .leaf(let emit):
       ops.append(contentsOf: emit(node.frame))
 
+    case .primitive:
+      if let primitive = node.primitiveSpec {
+        let interaction = interactionState(for: node, in: entry)
+        var effectiveEnvironment = node.lastEnvironment
+        effectiveEnvironment.appearsActive = interaction.appearsActive
+        ops.append(contentsOf: primitive.draw(node.frame, effectiveEnvironment, interaction))
+      }
+
     case .backgroundContainer:
       // Background children (1..<count) paint behind primary child (0).
       if children.count > 1 {
         for index in 1..<children.count {
-          emitDrawOps(from: children[index], into: &ops)
+          emitDrawOps(from: children[index], in: entry, into: &ops)
         }
       }
       if let primary = children.first {
-        emitDrawOps(from: primary, into: &ops)
+        emitDrawOps(from: primary, in: entry, into: &ops)
       }
 
     case .overlayContainer:
       // Primary child (0) paints behind overlay children (1..<count).
       if let primary = children.first {
-        emitDrawOps(from: primary, into: &ops)
+        emitDrawOps(from: primary, in: entry, into: &ops)
       }
       if children.count > 1 {
         for index in 1..<children.count {
-          emitDrawOps(from: children[index], into: &ops)
+          emitDrawOps(from: children[index], in: entry, into: &ops)
         }
       }
 
     case .opacity(let alpha):
       ops.append(.saveLayer(bounds: node.frame, opacity: alpha))
       for child in children {
-        emitDrawOps(from: child, into: &ops)
+        emitDrawOps(from: child, in: entry, into: &ops)
       }
       ops.append(.restore)
 
@@ -255,7 +356,7 @@ extension ViewGraph {
       ops.append(.save)
       ops.append(.clip(node.frame))
       for child in children {
-        emitDrawOps(from: child, into: &ops)
+        emitDrawOps(from: child, in: entry, into: &ops)
       }
       ops.append(.restore)
 
@@ -263,7 +364,7 @@ extension ViewGraph {
       ops.append(.save)
       ops.append(makeClip(node.frame))
       for child in children {
-        emitDrawOps(from: child, into: &ops)
+        emitDrawOps(from: child, in: entry, into: &ops)
       }
       ops.append(.restore)
 
@@ -278,12 +379,12 @@ extension ViewGraph {
           spread: 0,
           color))
       for child in children {
-        emitDrawOps(from: child, into: &ops)
+        emitDrawOps(from: child, in: entry, into: &ops)
       }
     }
   }
 
-  private func buildHitTarget(
+  private func buildTapOnlyHitTarget(
     for node: Node,
     actions: inout [InteractionID: @MainActor () -> Void]
   ) -> HitTarget {
@@ -300,7 +401,7 @@ extension ViewGraph {
       clipRect = nil
     }
     let orderedChildren = paintOrderedChildren(of: node)
-    let childTargets = orderedChildren.map { buildHitTarget(for: $0, actions: &actions) }
+    let childTargets = orderedChildren.map { buildTapOnlyHitTarget(for: $0, actions: &actions) }
     return HitTarget(
       id: interactionID,
       bounds: node.frame,
@@ -339,7 +440,7 @@ extension ViewGraph {
       children: childTargets)
   }
 
-  private func paintOrderedChildren(of node: Node) -> [Node] {
+  internal func paintOrderedChildren(of node: Node) -> [Node] {
     let children = node.children
     switch node.paintSpec {
     case .backgroundContainer where children.count > 1:
