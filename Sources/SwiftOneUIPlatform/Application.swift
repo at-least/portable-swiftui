@@ -56,6 +56,7 @@ public final class Application {
 
   let fonts: FontRegistry
   private var windows: [ObjectIdentifier: Window] = [:]
+  private var viewWindowHosts: [ObjectIdentifier: ViewWindowHost] = [:]
   private var isStopped = false
   /// Deferred error thrown inside a C callback where Swift cannot throw directly.
   private var failure: (any Error)?
@@ -159,8 +160,13 @@ public final class Application {
   }
 
   public func close(_ window: Window) {
+    viewWindowHosts[ObjectIdentifier(window)] = nil
     windows[ObjectIdentifier(window)] = nil
     window.close()
+  }
+
+  func retainHost(_ host: ViewWindowHost, for window: Window) {
+    viewWindowHosts[ObjectIdentifier(window)] = host
   }
 
   /// Ends `run()` after the current loop iteration completes.
@@ -184,6 +190,7 @@ public final class Application {
       }
       defer {
         for window in windows.values { window.close() }
+        viewWindowHosts = [:]
         windows = [:]
         // Release the Impeller context before process exit so its threads terminate cleanly before driver teardown.
         madeContext = nil
@@ -276,6 +283,7 @@ public final class Application {
       try win32MainQueue.checkIsServed()
       defer {
         for window in windows.values { window.close() }
+        viewWindowHosts = [:]
         windows = [:]
         madeContext = nil
       }

@@ -339,6 +339,7 @@ public final class ViewWindowHost {
 
 extension Application {
   /// Creates a top-level window hosting a declarative `SwiftOneUI` root view inside a `ViewGraph`.
+  @discardableResult
   public func makeWindow<Content: View>(
     title: String,
     size: Size,
@@ -348,12 +349,14 @@ extension Application {
   ) throws -> ViewWindowHost {
     let window = try makeWindow(title: title, size: size)
     window.titleFontFamilies = fontFamilies
-    return ViewWindowHost(
+    let host = ViewWindowHost(
       application: self,
       window: window,
       fonts: fonts,
       fontFamilies: fontFamilies,
       stopOnClose: stopOnClose,
       rootView: rootView)
+    retainHost(host, for: window)
+    return host
   }
 }

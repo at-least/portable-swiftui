@@ -228,6 +228,14 @@ public final class Window {
 
       do {
         let scale = unsafe win32DpiScale(for: created)
+        var margins = MARGINS(cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0)
+        _ = unsafe DwmExtendFrameIntoClientArea(created, &margins)
+        let scaledWidth = max(1, Int32((size.width * scale).rounded()))
+        let scaledHeight = max(1, Int32((size.height * scale).rounded()))
+        _ = unsafe SetWindowPos(
+          created, nil, 0, 0, scaledWidth, scaledHeight,
+          UINT(SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
+
         var client = RECT()
         if unsafe GetClientRect(created, &client) {
           let pixelWidth = max(1, Int(client.right - client.left))

@@ -21,7 +21,7 @@ private func loadGalleryFonts() throws -> (registry: FontRegistry, families: [St
 do {
   let (fonts, families) = try loadGalleryFonts()
   let application = try Application(fonts: fonts)
-  let _ = try application.makeWindow(
+  try application.makeWindow(
     title: "SwiftOneUI Gallery",
     size: Size(width: 640, height: 520),
     fontFamilies: families,

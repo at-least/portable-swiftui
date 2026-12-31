@@ -1,6 +1,7 @@
 import SwiftOneUI
 import Testing
 
+@testable import Impeller
 @testable import SwiftOneUIPlatform
 
 struct Win32MappingTests {
@@ -38,15 +39,15 @@ struct Win32MappingTests {
     let size = Size(width: 600, height: 400)
     let floating = WindowChromeState(title: "Sequoia", isFocused: true)
 
-    let resizeCases: [(Point, Int32)] = [
-      (Point(x: 2, y: 2), Win32HitTestMapping.htTopLeft),
-      (Point(x: 598, y: 2), Win32HitTestMapping.htTopRight),
-      (Point(x: 2, y: 398), Win32HitTestMapping.htBottomLeft),
-      (Point(x: 598, y: 398), Win32HitTestMapping.htBottomRight),
-      (Point(x: 300, y: 2), Win32HitTestMapping.htTop),
-      (Point(x: 300, y: 398), Win32HitTestMapping.htBottom),
-      (Point(x: 2, y: 200), Win32HitTestMapping.htLeft),
-      (Point(x: 598, y: 200), Win32HitTestMapping.htRight),
+    let resizeCases: [(SwiftOneUI.Point, Int32)] = [
+      (SwiftOneUI.Point(x: 2, y: 2), Win32HitTestMapping.htTopLeft),
+      (SwiftOneUI.Point(x: 598, y: 2), Win32HitTestMapping.htTopRight),
+      (SwiftOneUI.Point(x: 2, y: 398), Win32HitTestMapping.htBottomLeft),
+      (SwiftOneUI.Point(x: 598, y: 398), Win32HitTestMapping.htBottomRight),
+      (SwiftOneUI.Point(x: 300, y: 2), Win32HitTestMapping.htTop),
+      (SwiftOneUI.Point(x: 300, y: 398), Win32HitTestMapping.htBottom),
+      (SwiftOneUI.Point(x: 2, y: 200), Win32HitTestMapping.htLeft),
+      (SwiftOneUI.Point(x: 598, y: 200), Win32HitTestMapping.htRight),
     ]
     for (point, expectedCode) in resizeCases {
       #expect(
@@ -56,21 +57,26 @@ struct Win32MappingTests {
 
     // Traffic lights return HTCLIENT so clicks reach the custom close/minimize/zoom handlers.
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 14, y: 14), windowSize: size, state: floating)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 14, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 34, y: 14), windowSize: size, state: floating)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 34, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 54, y: 14), windowSize: size, state: floating)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 54, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
 
     // Draggable titlebar returns HTCAPTION; content returns HTCLIENT.
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 300, y: 14), windowSize: size, state: floating)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 300, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htCaption)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 300, y: 120), windowSize: size, state: floating)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 300, y: 120), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
   }
 
@@ -78,21 +84,26 @@ struct Win32MappingTests {
     let size = Size(width: 600, height: 400)
     let maximized = WindowChromeState(title: "Max", isFocused: true, isMaximized: true)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 2, y: 2), windowSize: size, state: maximized)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 2, y: 2), windowSize: size, state: maximized)
         == Win32HitTestMapping.htCaption)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 2, y: 200), windowSize: size, state: maximized)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 2, y: 200), windowSize: size, state: maximized)
         == Win32HitTestMapping.htClient)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 598, y: 398), windowSize: size, state: maximized)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 598, y: 398), windowSize: size, state: maximized)
         == Win32HitTestMapping.htClient)
 
     let fullscreen = WindowChromeState(title: "Full", isFocused: true, isFullscreen: true)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 2, y: 2), windowSize: size, state: fullscreen)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 2, y: 2), windowSize: size, state: fullscreen)
         == Win32HitTestMapping.htClient)
     #expect(
-      Win32HitTestMapping.hitTestCode(at: Point(x: 300, y: 14), windowSize: size, state: fullscreen)
+      Win32HitTestMapping.hitTestCode(
+        at: SwiftOneUI.Point(x: 300, y: 14), windowSize: size, state: fullscreen)
         == Win32HitTestMapping.htClient)
   }
 
@@ -138,5 +149,16 @@ struct Win32MappingTests {
     assembler.reset()
     #expect(!assembler.hasPendingHighSurrogate)
     #expect(assembler.feed(0xDE00) == nil)
+  }
+
+  @Test func preferredWin32SurfaceFormatsFiltersRgbaWhenBgraIsAvailable() {
+    let bgra = VulkanInterposer.SurfaceFormat(format: 44, colorSpace: 0)
+    let rgba = VulkanInterposer.SurfaceFormat(format: 37, colorSpace: 0)
+    let bgraSrgb = VulkanInterposer.SurfaceFormat(format: 50, colorSpace: 0)
+
+    #expect(
+      VulkanInterposer.preferredWin32SurfaceFormats([bgra, rgba, bgraSrgb]) == [bgra, bgraSrgb])
+    #expect(VulkanInterposer.preferredWin32SurfaceFormats([rgba, bgraSrgb]) == [rgba, bgraSrgb])
+    #expect(VulkanInterposer.preferredWin32SurfaceFormats([rgba]) == [rgba])
   }
 }

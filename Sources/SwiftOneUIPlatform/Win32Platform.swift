@@ -207,7 +207,7 @@
     ) -> LRESULT? {
       switch msg {
       case win32WmNcCalcSize:
-        guard wParam != 0 else { return nil }
+        guard wParam != 0 else { return 0 }
         if unsafe IsZoomed(hwnd),
           let params = unsafe UnsafeMutablePointer<NCCALCSIZE_PARAMS>(bitPattern: Int(lParam))
         {
@@ -221,6 +221,9 @@
           unsafe params.pointee.rgrc.0.bottom -= frameY
         }
         return 0
+
+      case UINT(WM_NCACTIVATE):
+        return unsafe IsIconic(hwnd) ? nil : 1
 
       case win32WmNcHitTest:
         var pt = POINT(x: win32GetX(lParam), y: win32GetY(lParam))
