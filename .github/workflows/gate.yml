@@ -67,8 +67,44 @@ jobs:
             throw "Could not find lvp_icd*.json in extracted Mesa archive"
           }
           Write-Host "Found lavapipe ICD: $($icd.FullName)"
+          Get-Content $icd.FullName
+          Get-ChildItem $icd.DirectoryName | Select-Object Name, Length
+          $manifest = Get-Content $icd.FullName -Raw | ConvertFrom-Json
+          $libPath = $manifest.ICD.library_path
+          if (-not [System.IO.Path]::IsPathRooted($libPath)) {
+            $candidate = Join-Path $icd.DirectoryName $libPath
+            if (-not (Test-Path $candidate)) {
+              $foundDll = Get-ChildItem -Path $mesaDir -Recurse -Filter "vulkan_lvp.dll" | Select-Object -First 1
+              if (-not $foundDll) {
+                throw "Could not find vulkan_lvp.dll referenced by $($icd.FullName)"
+              }
+              $candidate = $foundDll.FullName
+            }
+            $manifest.ICD.library_path = (Resolve-Path $candidate).Path
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $icd.FullName -Encoding utf8
+            Write-Host "Updated ICD manifest:"
+            Get-Content $icd.FullName
+          }
+          "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $icd.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:VK_DRIVER_FILES = $icd.FullName
+          $env:VK_ICD_FILENAMES = $icd.FullName
+          $env:VK_LOADER_DEBUG = "error,warn,driver"
+          $env:PATH = "$($icd.DirectoryName);C:\VulkanSDK\1.4.370.0\Bin;$env:PATH"
+          $vulkanInfo = "C:\VulkanSDK\1.4.370.0\Bin\vulkaninfoSDK.exe"
+          if (-not (Test-Path $vulkanInfo)) {
+            $vulkanInfo = "C:\VulkanSDK\1.4.370.0\Bin\vulkaninfo.exe"
+          }
+          $summary = & $vulkanInfo --summary 2>&1
+          $exit = $LASTEXITCODE
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($exit -ne 0) {
+            throw "vulkaninfo failed with exit code $exit"
+          }
+          if (-not ($summary -match "llvmpipe")) {
+            throw "vulkaninfo did not report llvmpipe device"
+          }
 
       - name: Fetch pinned Impeller and build import library
         shell: bash

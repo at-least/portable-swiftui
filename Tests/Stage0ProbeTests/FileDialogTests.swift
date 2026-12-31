@@ -248,15 +248,15 @@ struct FileDialogTests {
         printf "(objectpath '/org/freedesktop/portal/desktop/request/1_5/%s',)\\n" "$token"
       fi
       """
-    let writeScript: (String, URL) throws -> Void = { contents, destination in
-      let staging = destination.deletingLastPathComponent().appending(
-        path: ".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
-      try Data(contents.utf8).write(to: staging, options: .atomic)
-      try FileManager.default.setAttributes(
-        [.posixPermissions: 0o755], ofItemAtPath: staging.path)
-      try FileManager.default.moveItem(at: staging, to: destination)
+    let writeScript: (String, URL) async throws -> Void = { contents, destination in
+      // Write via a child shell so the Swift test process never holds a writable fd to the script inode
+      // (a concurrent fork/exec from a sibling test suite would otherwise inherit it and fail with ETXTBSY).
+      _ = try await Command(
+        "/bin/sh",
+        ["-c", "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh", destination.path, contents]
+      ).output(within: .seconds(10))
     }
-    try writeScript(script, fakeGDBus)
+    try await writeScript(script, fakeGDBus)
 
     let runner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
@@ -276,7 +276,7 @@ struct FileDialogTests {
       fi
       """
     let oversizedGDBus = tempDir.appending(path: "oversized-gdbus")
-    try writeScript(oversizedScript, oversizedGDBus)
+    try await writeScript(oversizedScript, oversizedGDBus)
 
     let boundedRunner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
@@ -301,7 +301,7 @@ struct FileDialogTests {
       exec sleep 10
       """
     let hangingGDBus = tempDir.appending(path: "hanging-gdbus")
-    try writeScript(hangingScript, hangingGDBus)
+    try await writeScript(hangingScript, hangingGDBus)
 
     let cancellableRunner = FileDialog.makeSystemRunner(
       environment: ["DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"],
