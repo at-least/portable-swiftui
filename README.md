@@ -17,4 +17,4 @@ swift package resolve
 
 ## Status
 
-**Stage 0's Go/No-Go passed on Linux.** The Stage 0A spike drew through Impeller in an SDL3 window and offscreen, and every P0 and P1 probe is a Go, with one gap: this Impeller has no letter spacing, which a thin patch of our own adds in Stage 2 (Impeller Option A). [PLAN.md](PLAN.md) has each probe's verdict and measurement. Next is **Stage 1**: the `OneUI` core engine and layout with the three-tier test suite. Windows shares the Vulkan pipeline and is not built yet; what its bring-up adds is decided in [AGENTS.md](AGENTS.md).
+**Stage 0's Go/No-Go passed on Linux.** The Stage 0A spike drew through Impeller in an SDL3 window and offscreen, and every P0 and P1 probe is a Go, with one gap: this Impeller has no letter spacing, which a thin patch of our own adds in Stage 2 (Impeller Option A). [PLAN.md](PLAN.md) has each probe's verdict and measurement. Next is **Stage 1**: the `SwiftOneUI` core engine and layout with the three-tier test suite. Windows shares the Vulkan pipeline and is not built yet; what its bring-up adds is decided in [AGENTS.md](AGENTS.md).

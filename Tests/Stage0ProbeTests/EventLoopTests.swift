@@ -1,7 +1,7 @@
 import TestSupport
 import Testing
 
-/// P0-1. Each probe is a process whose main thread is in OneUISDL's own loop.
+/// P0-1. Each probe is a process whose main thread is in SwiftOneUISDL's own loop.
 @Suite(.serialized)
 struct EventLoopTests {
   private let wakeBudget = 100.0

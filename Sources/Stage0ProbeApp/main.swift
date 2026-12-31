@@ -1,6 +1,6 @@
 import Foundation
-import OneUI
-import OneUISDL
+import SwiftOneUI
+import SwiftOneUISDL
 
 let arguments = CommandLine.arguments.dropFirst()
 do {
@@ -8,7 +8,7 @@ do {
     let (fonts, families) = try systemFonts()
     let application = try Application(fonts: fonts)
     let window = try application.makeWindow(
-      title: "swift-one-ui Stage 0", size: OneUI.Size(width: 440, height: 220))
+      title: "swift-one-ui Stage 0", size: SwiftOneUI.Size(width: 440, height: 220))
     let screen = ProbeScreen(
       application: application, window: window, fonts: fonts, families: families)
     try screen.open()

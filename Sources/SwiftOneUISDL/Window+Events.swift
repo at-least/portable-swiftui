@@ -1,5 +1,5 @@
 import CSDL3
-import OneUI
+import SwiftOneUI
 
 extension Window {
   func handle(_ event: SDL_Event) throws {

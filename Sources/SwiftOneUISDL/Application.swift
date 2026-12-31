@@ -1,7 +1,7 @@
 import CSDL3
 import Impeller
-public import OneUI
-public import OneUIImpeller
+public import SwiftOneUI
+public import SwiftOneUIImpeller
 
 /// Owns SDL, the main thread's event loop, the graphics context and the windows. One is made in a process.
 @MainActor

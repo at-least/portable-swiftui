@@ -1,12 +1,12 @@
 import Impeller
-public import OneUI
+public import SwiftOneUI
 
 public enum FontError: Error, Equatable, Sendable, CustomStringConvertible {
   case unregisteredFamily(String, registered: [String])
   /// `scalars` are the code points of the character, as "U+54C8".
   case missingGlyph(scalars: [String], families: [String])
   /// The system answered with another family or with none.
-  case notOnThisSystem(family: String, weight: OneUI.FontWeight, found: String?)
+  case notOnThisSystem(family: String, weight: SwiftOneUI.FontWeight, found: String?)
 
   public var description: String {
     switch self {
@@ -64,7 +64,7 @@ public final class FontRegistry {
   }
 
   /// Finds the family among the machine's fonts and registers a face for each weight, under the family's own name.
-  public func registerSystemFamily(_ family: String, weights: [OneUI.FontWeight]) throws {
+  public func registerSystemFamily(_ family: String, weights: [SwiftOneUI.FontWeight]) throws {
     for weight in weights {
       let face = try SystemFonts.face(family: family, weight: weight)
       try register(path: face.path, faceIndex: face.index, family: family)

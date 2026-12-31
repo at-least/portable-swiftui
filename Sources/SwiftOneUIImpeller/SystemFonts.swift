@@ -1,4 +1,4 @@
-import OneUI
+import SwiftOneUI
 
 // Fontconfig alone: Windows finds its fonts through DirectWrite, which its bring-up adds here.
 #if os(Linux)

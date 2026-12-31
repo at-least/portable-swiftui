@@ -1,7 +1,7 @@
 import CSDL3
 import Impeller
-public import OneUI
-import OneUIImpeller
+public import SwiftOneUI
+import SwiftOneUIImpeller
 
 @MainActor
 @safe
@@ -27,7 +27,7 @@ public final class Window {
   public var isVisible: Bool { visibility.isVisible }
 
   init(
-    title: String, size: OneUI.Size, context: Context, encoder: SceneEncoder,
+    title: String, size: SwiftOneUI.Size, context: Context, encoder: SceneEncoder,
     wake: @escaping () -> Void
   ) throws {
     // SDL counts the size in its own units, of which X11 with a scale of 2 has two in a point.
@@ -59,13 +59,13 @@ public final class Window {
   }
 
   /// Gives the window's keys to the input method. `caret` is where its list of candidates belongs.
-  public func startTextInput(caret: OneUI.Rect) throws {
+  public func startTextInput(caret: SwiftOneUI.Rect) throws {
     guard let handle = unsafe handle else { return }
     try setTextInputCaret(caret)
     try unsafe sdl(SDL_StartTextInput(handle), "SDL_StartTextInput")
   }
 
-  public func setTextInputCaret(_ caret: OneUI.Rect) throws {
+  public func setTextInputCaret(_ caret: SwiftOneUI.Rect) throws {
     guard let handle = unsafe handle else { return }
     let units = geometry.units(caret)
     var area = SDL_Rect(
@@ -76,11 +76,11 @@ public final class Window {
   }
 
   /// The caret's rectangle that SDL was last given, in SDL's units.
-  public func textInputArea() throws -> OneUI.Rect {
+  public func textInputArea() throws -> SwiftOneUI.Rect {
     var area = SDL_Rect()
     var cursor: Int32 = 0
     try unsafe sdl(SDL_GetTextInputArea(handle, &area, &cursor), "SDL_GetTextInputArea")
-    return OneUI.Rect(
+    return SwiftOneUI.Rect(
       x: Double(area.x), y: Double(area.y), width: Double(area.w), height: Double(area.h))
   }
 
@@ -94,8 +94,8 @@ public final class Window {
   }
 
   /// Asks the window system for another size, in points. It comes with `geometryChanged`, if at all.
-  public func requestSize(_ size: OneUI.Size) throws {
-    let units = geometry.units(OneUI.Rect(x: 0, y: 0, width: size.width, height: size.height))
+  public func requestSize(_ size: SwiftOneUI.Size) throws {
+    let units = geometry.units(SwiftOneUI.Rect(x: 0, y: 0, width: size.width, height: size.height))
     let done = unsafe SDL_SetWindowSize(
       handle, Int32(units.width.rounded()), Int32(units.height.rounded()))
     try sdl(done, "SDL_SetWindowSize")
@@ -106,8 +106,8 @@ public final class Window {
   public func show() throws { try unsafe sdl(SDL_ShowWindow(handle), "SDL_ShowWindow") }
 
   /// What the images the window is shown from measure. It is `geometry.pixels` once the frame after a resize is shown.
-  public var imageSize: OneUI.PixelSize? {
-    swapchain?.imageSize.map { OneUI.PixelSize(width: $0.width, height: $0.height) }
+  public var imageSize: SwiftOneUI.PixelSize? {
+    swapchain?.imageSize.map { SwiftOneUI.PixelSize(width: $0.width, height: $0.height) }
   }
 
   var canDraw: Bool {
@@ -161,7 +161,7 @@ public final class Window {
     let density = unsafe SDL_GetWindowPixelDensity(window)
     try sdl(density > 0, "SDL_GetWindowPixelDensity")
     return WindowGeometry(
-      pixels: OneUI.PixelSize(width: Int(width), height: Int(height)),
+      pixels: SwiftOneUI.PixelSize(width: Int(width), height: Int(height)),
       pixelsPerPoint: Double(scale),
       pixelsPerUnit: Double(density))
   }
@@ -187,5 +187,7 @@ public final class Window {
 }
 
 extension Impeller.PixelSize {
-  fileprivate init(_ size: OneUI.PixelSize) { self.init(width: size.width, height: size.height) }
+  fileprivate init(_ size: SwiftOneUI.PixelSize) {
+    self.init(width: size.width, height: size.height)
+  }
 }

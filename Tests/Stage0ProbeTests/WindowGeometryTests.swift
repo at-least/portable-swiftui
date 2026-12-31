@@ -1,5 +1,5 @@
-import OneUI
-import OneUISDL
+import SwiftOneUI
+import SwiftOneUISDL
 import Testing
 
 /// The two numbers are SDL's display scale and pixel density of the same screen.

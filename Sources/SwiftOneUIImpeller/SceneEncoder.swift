@@ -1,5 +1,5 @@
 public import Impeller
-public import OneUI
+public import SwiftOneUI
 
 /// Turns a frame's commands into what Impeller draws.
 @MainActor

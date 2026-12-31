@@ -1,7 +1,7 @@
-public import OneUI
+public import SwiftOneUI
 
-/// A window's size in the three units in use: OneUI's points, the pixels that Impeller draws, and the units that SDL
-/// places windows and pointers in. SDL's units are points on Wayland and pixels on X11.
+/// A window's size in the three units in use: SwiftOneUI's points, the pixels that Impeller draws, and the units that
+/// SDL places windows and pointers in. SDL's units are points on Wayland and pixels on X11.
 public struct WindowGeometry: Hashable, Sendable {
   public var pixels: PixelSize
   /// What SDL calls the display scale: the content scale of the desktop times the density.

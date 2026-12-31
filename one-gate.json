@@ -59,25 +59,35 @@
           "fix": "delete the branch and what it alone used: macOS is not a target (AGENTS.md, Platforms)"
         },
         {
+          "check": "no-one-ui-name",
+          "why": "AGENTS.md, Module names: without Swift before it, One UI is Samsung's and a consumer takes the module for it; the pattern's brackets keep this file from refusing itself",
+          "refuse-lines": {
+            "pattern": "(^|[^A-Za-z])O[n]eUI",
+            "among": ["Package.swift", "one-gate.json", "README.md", "AGENTS.md", "PLAN.md", "Sources", "Tests"],
+            "endings": [".swift", ".json", ".md"]
+          },
+          "fix": "write SwiftOneUI… there, as the module, its target, product and folder are named (AGENTS.md, Module names)"
+        },
+        {
           "check": "core-is-memory-safe",
-          "why": "C is confined to the modules that wrap it, and OneUI imports none of them",
+          "why": "C is confined to the modules that wrap it, and SwiftOneUI imports none of them",
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b|^\\s*((public|package|internal|private|fileprivate|@\\w+)\\s+)*import\\s+(?!Observation\\b)\\w+",
-            "among": ["Sources/OneUI"],
+            "among": ["Sources/SwiftOneUI"],
             "endings": [".swift"]
           },
-          "fix": "move what needs C, a window, a font or the graphics device into OneUIImpeller or OneUISDL, and give OneUI a value"
+          "fix": "move what needs C, a window, a font or the graphics device into SwiftOneUIImpeller or SwiftOneUISDL, and give SwiftOneUI a value"
         },
         {
           "check": "unsafe-is-confined",
           "why": "AGENTS.md: C interop stays in the modules that wrap it",
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b",
-            "among": ["Sources/OneUIImpeller", "Sources/Stage0ProbeApp", "Sources/TestSupport"],
+            "among": ["Sources/SwiftOneUIImpeller", "Sources/Stage0ProbeApp", "Sources/TestSupport"],
             "endings": [".swift"],
-            "except": ["Sources/OneUIImpeller/SystemFonts.swift"]
+            "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift"]
           },
-          "fix": "move the call into Sources/Impeller or Sources/OneUISDL and give this module a safe function"
+          "fix": "move the call into Sources/Impeller or Sources/SwiftOneUISDL and give this module a safe function"
         },
         {
           "check": "one-impeller-pin",
@@ -106,7 +116,7 @@
       "steps": [
         {
           "step": "core",
-          "swift-test": { "package": ".", "targets": ["OneUITests"] },
+          "swift-test": { "package": ".", "targets": ["SwiftOneUITests"] },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
           "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,

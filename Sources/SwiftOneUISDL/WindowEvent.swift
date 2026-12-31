@@ -1,4 +1,4 @@
-public import OneUI
+public import SwiftOneUI
 
 public enum Key: Hashable, Sendable {
   case left

@@ -5,15 +5,15 @@
 ## 1. Architecture and Module Graph
 
 ```
-App ──► OneUIComponents (Sequoia theme + controls) ──► OneUI (pure Swift core)
- │                                                       ▲
- └──► OneUISDL (event loop, window, IME, surface) ───────┘
+App ──► SwiftOneUIComponents (Sequoia theme + controls) ──► SwiftOneUI (pure Swift core)
+ │                                                          ▲
+ └──► SwiftOneUISDL (event loop, window, IME, surface) ─────┘
         │
-        └──► OneUIImpeller (DrawOp -> DisplayList, offscreen, fonts) ──► Impeller ──► CImpeller
+        └──► SwiftOneUIImpeller (DrawOp -> DisplayList, offscreen, fonts) ──► Impeller ──► CImpeller
 ```
 
 - **`CImpeller` + `Impeller`**: Strict Swift 6 RAII wrappers over `impeller.h`. Every handle's `Release` thread-safety must be checked individually; non-thread-safe handles (such as `ImpellerTypographyContext`) must never be released from an arbitrary thread's `deinit`. No `unsafeFlags` in `Package.swift`.
-- **`OneUI`** (zero window, GPU, or host-font dependencies):
+- **`SwiftOneUI`** (zero window, GPU, or host-font dependencies):
   - Declarative DSL: `View`, `@ViewBuilder`, `TupleView`, `ForEach`, `@State`, `@Binding`, `@Environment`, `EnvironmentValues`, Swift `Observation`.
   - `@State` semantics: holds a reference box; `ViewGraph` walks fields on mount and reconnects existing storage by structural identity; accessing before mount crashes loudly (`fatalError`).
   - `Observation` semantics: `withObservationTracking` is one-shot `willSet` and may fire on any thread; callbacks only mark nodes dirty and wake the main loop, never recomputing inline.
@@ -24,14 +24,14 @@ App ──► OneUIComponents (Sequoia theme + controls) ──► OneUI (pure S
   - `AccessibilityInfo` (`role`, `label`, `value`, `bounds`, `actions`) on every `Node` for future OS bridges and direct agent testing.
   - Immutable, comparable `DrawOp` values emitted by `Node`s.
   - Single unified text index/range conversion type bridging SDL's Unicode scalar offsets (`SDL_TextEditingEvent` counts scalars, not UTF-8 bytes), Swift `String.Index`/graphemes, and `ImpellerParagraph` units (including IME preedit inside grapheme clusters); no bare `Int` offsets across boundaries.
-- **`OneUIImpeller`**: Translates `DrawOp` to `ImpellerDisplayList`, implements `OffscreenSurface` + pixel readback, and owns font discovery/registration (independent of SDL so headless tests use it directly): Fontconfig on Linux, DirectWrite on Windows once it is brought up. Supports a strict test mode that loads only repo-bundled test fonts and fails on missing glyphs without host fallback. Verifies mmap vs heap copy and bounds registered face/glyph memory.
-- **`OneUISDL`**: Sole owner of the main-thread event loop.
+- **`SwiftOneUIImpeller`**: Translates `DrawOp` to `ImpellerDisplayList`, implements `OffscreenSurface` + pixel readback, and owns font discovery/registration (independent of SDL so headless tests use it directly): Fontconfig on Linux, DirectWrite on Windows once it is brought up. Supports a strict test mode that loads only repo-bundled test fonts and fails on missing glyphs without host fallback. Verifies mmap vs heap copy and bounds registered face/glyph memory.
+- **`SwiftOneUISDL`**: Sole owner of the main-thread event loop.
   - Integrates Swift Concurrency `MainActor` execution with `SDL_WaitEvent` so background `Task` hops to `@MainActor` wake SDL via `SDL_PushEvent` without polling. On Linux libdispatch writes an eventfd when the main queue has work; a dispatch source turns it into an SDL event and `CDispatchMainQueue` runs the queue (`MainQueue.swift`). Windows gets the same where its libdispatch behaves alike, and its own wiring where it differs.
   - When a window is occluded or minimized, avoids blocking `MainActor` on FIFO present or `nextDrawable`.
   - Takes the events first and runs the main queue after them, in every round of the loop: the other order lets `SDL_PollEvent` swallow a wake, and the loop then sleeps with work queued.
   - Lets go of the graphics context before the process exits, as Impeller's worker threads crash in `exit()` otherwise.
   - Vulkan on both systems: `SDL_Vulkan_CreateSurface` from the context's instance and `ImpellerVulkanSwapchainCreateNew`. `VulkanInterposer` (in `Impeller`) stands between Impeller and the loader, as `impeller.h` can set neither a swapchain's size nor further instance extensions. Its comment says what it does and which export of Impeller would end it.
-- **`OneUIComponents`**: Includes macOS Sequoia Light/Dark theme (no separate single-user theme module), continuous squircle corners (Swift path fallback if C interop lacks superellipse, with blur/shadow frame-time budget), multi-layer blur shadows, in-window backdrop blur, and controls (`Button`, `Toggle` Switch/Checkbox, `RadioGroup`, `Slider`, `ProgressView`, `TextField`, `SearchField`, `SegmentedControl`, fixed-row-height virtualized `List` that discards offscreen row `@State` to keep memory strictly O(visible rows)).
+- **`SwiftOneUIComponents`**: Includes macOS Sequoia Light/Dark theme (no separate single-user theme module), continuous squircle corners (Swift path fallback if C interop lacks superellipse, with blur/shadow frame-time budget), multi-layer blur shadows, in-window backdrop blur, and controls (`Button`, `Toggle` Switch/Checkbox, `RadioGroup`, `Slider`, `ProgressView`, `TextField`, `SearchField`, `SegmentedControl`, fixed-row-height virtualized `List` that discards offscreen row `@State` to keep memory strictly O(visible rows)).
 
 ### How C libraries are linked
 
@@ -78,6 +78,6 @@ Stage 0 passed, so no fallback is taken: neither Skia behind a thin C shim, nor 
 
 ## 3. Stages 1-3
 
-- **Stage 1 (Core engine & layout), next**: `OneUI` (`View`, `@ViewBuilder`, `ViewGraph`, `@State`/`@Binding`/`@Environment`, `Observation`, multi-surface root, `AccessibilityInfo`, two-pass layout with bounded proposal cache, `DrawOp`), `OneUIImpeller`, and the 3-tier test suite (fixed-size layout unit tests, `DrawOp` text snapshots, `lavapipe` offscreen PNG snapshots with repo-bundled test fonts; Windows' snapshots at its bring-up).
+- **Stage 1 (Core engine & layout), next**: `SwiftOneUI` (`View`, `@ViewBuilder`, `ViewGraph`, `@State`/`@Binding`/`@Environment`, `Observation`, multi-surface root, `AccessibilityInfo`, two-pass layout with bounded proposal cache, `DrawOp`), `SwiftOneUIImpeller`, and the 3-tier test suite (fixed-size layout unit tests, `DrawOp` text snapshots, `lavapipe` offscreen PNG snapshots with repo-bundled test fonts; Windows' snapshots at its bring-up).
 - **Stage 2 (Interaction, scrolling & Sequoia controls)**: hit-testing, pointer capture, focus ring, animation ticker, Sequoia Light/Dark theme measured against a macOS 15 Tart VM, `Button`, `Toggle`, `RadioGroup`, `Slider`, `ProgressView`, `ScrollView`, fixed-height virtualized `List` with memory-bound tests; our own Impeller patch for the typography (Option A).
 - **Stage 3 (Text input & Gallery app)**: full Sequoia `TextField` and `SearchField` (caret, selection, clipboard, undo/redo, IME), system file dialogs, and a cross-platform Gallery app exercising every component in Light and Dark mode.

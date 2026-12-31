@@ -1,5 +1,5 @@
-import OneUI
-import OneUIImpeller
+import SwiftOneUI
+import SwiftOneUIImpeller
 
 /// The fonts of the machine that the app's text is drawn with.
 @MainActor

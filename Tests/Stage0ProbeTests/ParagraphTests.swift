@@ -1,6 +1,6 @@
 import Impeller
-import OneUI
-import OneUIImpeller
+import SwiftOneUI
+import SwiftOneUIImpeller
 import TestSupport
 import Testing
 

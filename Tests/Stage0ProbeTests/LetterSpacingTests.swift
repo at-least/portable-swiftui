@@ -2,8 +2,8 @@ import Foundation
 import TestSupport
 import Testing
 
-/// P0-3's gap: this Impeller has no letter spacing, so neither has OneUI. The test fails with the first Impeller that
-/// has it, and then letter spacing is to be wrapped and this file deleted.
+/// P0-3's gap: this Impeller has no letter spacing, so neither has SwiftOneUI. The test fails with the first Impeller
+/// that has it, and then letter spacing is to be wrapped and this file deleted.
 struct LetterSpacingTests {
   @Test func impellerStillHasNoLetterSpacing() async throws {
     let folder = try await Command(

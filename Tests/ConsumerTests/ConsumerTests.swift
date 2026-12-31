@@ -43,13 +43,14 @@ struct ConsumerTests {
           .executableTarget(
             name: "Consumer",
             dependencies: [
-              .product(name: "Impeller", package: "swift-one-ui"), .product(name: "OneUI", package: "swift-one-ui"),
+              .product(name: "Impeller", package: "swift-one-ui"),
+              .product(name: "SwiftOneUI", package: "swift-one-ui"),
             ])
         ])
       """
     let program = """
       import Impeller
-      import OneUI
+      import SwiftOneUI
 
       let builder = try DisplayListBuilder()
       builder.draw(try Paint(Impeller.Color(red: 1, green: 0, blue: 0)))

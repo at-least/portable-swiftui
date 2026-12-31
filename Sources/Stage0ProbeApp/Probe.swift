@@ -1,8 +1,8 @@
 import Foundation
 import Impeller
-import OneUI
-import OneUIImpeller
-import OneUISDL
+import SwiftOneUI
+import SwiftOneUIImpeller
+import SwiftOneUISDL
 
 /// A measurement of the event loop, the window or the memory, each in a process of its own. It prints `name=value`
 /// lines, and the tests hold the budgets.
@@ -69,7 +69,8 @@ private func run(_ application: Application, _ body: @escaping @MainActor () asy
 
 @MainActor
 private func plainWindow(_ application: Application) throws -> Window {
-  let window = try application.makeWindow(title: "probe", size: OneUI.Size(width: 320, height: 200))
+  let window = try application.makeWindow(
+    title: "probe", size: SwiftOneUI.Size(width: 320, height: 200))
   window.onDraw = { [.fill(Color(red: 1, green: 1, blue: 1))] }
   return window
 }
@@ -240,8 +241,9 @@ private func measureResize() throws {
     try await waitForFirstFrame(window)
     // Wider step by step as an edge is dragged, then jumps.
     let sizes =
-      (1...30).map { OneUI.Size(width: 320 + 7 * Double($0), height: 200 + 3 * Double($0)) } + [
-        OneUI.Size(width: 260, height: 410), OneUI.Size(width: 640, height: 480),
+      (1...30).map { SwiftOneUI.Size(width: 320 + 7 * Double($0), height: 200 + 3 * Double($0)) }
+      + [
+        SwiftOneUI.Size(width: 260, height: 410), SwiftOneUI.Size(width: 640, height: 480),
       ]
     var wrong: [String] = []
     for size in sizes {
@@ -305,7 +307,8 @@ private func runInsideTask() throws {
 private func driveInputMethod() throws {
   let (fonts, families) = try systemFonts()
   let application = try Application(fonts: fonts)
-  let window = try application.makeWindow(title: "probe", size: OneUI.Size(width: 440, height: 220))
+  let window = try application.makeWindow(
+    title: "probe", size: SwiftOneUI.Size(width: 440, height: 220))
   let screen = ProbeScreen(
     application: application, window: window, fonts: fonts, families: families)
   try screen.open()
@@ -379,10 +382,10 @@ private func measureFontMemory() throws {
     context: context, size: PixelSize(width: 800, height: 800))
   let encoder = SceneEncoder(fonts: registry)
   let style = TextStyle(
-    families: [family], size: 20, color: OneUI.Color(red: 0, green: 0, blue: 0))
+    families: [family], size: 20, color: SwiftOneUI.Color(red: 0, green: 0, blue: 0))
   func draw(_ text: String) throws {
     let list = try encoder.displayList(
-      for: [.text(text, style, at: OneUI.Point(x: 0, y: 0), width: 800)], scale: 1)
+      for: [.text(text, style, at: SwiftOneUI.Point(x: 0, y: 0), width: 800)], scale: 1)
     let surface = try swapchain.nextSurface()
     try surface.draw(list)
     try surface.present()
@@ -409,7 +412,7 @@ private func measureOffscreenMemory() throws {
   func draw(_ count: Int) throws {
     for _ in 0..<count {
       _ = try renderer.image(
-        of: [.fill(Color(red: 1, green: 0, blue: 0))], size: OneUI.Size(width: 80, height: 80))
+        of: [.fill(Color(red: 1, green: 0, blue: 0))], size: SwiftOneUI.Size(width: 80, height: 80))
     }
   }
   try draw(200)

@@ -1,5 +1,5 @@
 import Impeller
-public import OneUI
+public import SwiftOneUI
 
 /// Draws frames with no window and reads them back.
 ///

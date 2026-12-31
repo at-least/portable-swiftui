@@ -34,8 +34,9 @@ public enum TextPositionError: Error, Equatable, Sendable, CustomStringConvertib
   }
 }
 
-/// A place between two Unicode scalars of one text, known in every unit that a neighbour of OneUI counts in. An offset of
-/// another module becomes a position where it comes in, together with its text, and only positions go on from there.
+/// A place between two Unicode scalars of one text, known in every unit that a neighbour of SwiftOneUI counts in. An
+/// offset of another module becomes a position where it comes in, together with its text, and only positions go on
+/// from there.
 ///
 /// It may be inside a grapheme cluster, as an input method's caret can be. A place where a user's caret may rest is given
 /// by `isCaretStop(in:)`.

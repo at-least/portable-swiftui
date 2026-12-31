@@ -1,6 +1,6 @@
-import OneUI
-import OneUIImpeller
-import OneUISDL
+import SwiftOneUI
+import SwiftOneUIImpeller
+import SwiftOneUISDL
 
 /// The window of the spike: a card with an editor of one line and what the window measures.
 @MainActor
