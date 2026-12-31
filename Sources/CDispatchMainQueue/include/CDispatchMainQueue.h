@@ -2,6 +2,9 @@
 #define C_DISPATCH_MAIN_QUEUE_H
 
 #if defined(__linux__)
+#include <sys/eventfd.h>
+#include <sys/timerfd.h>
+
 // libdispatch exports these two for CoreFoundation's run loop and declares them in no installed header. They let a loop
 // that is not dispatch's own serve the main queue, and with it Swift's main actor.
 

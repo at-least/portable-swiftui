@@ -23,14 +23,18 @@ let package = Package(
     .library(name: "Impeller", targets: ["Impeller"]),
     .library(name: "SwiftOneUI", targets: ["SwiftOneUI"]),
     .library(name: "SwiftOneUIImpeller", targets: ["SwiftOneUIImpeller"]),
-    .library(name: "SwiftOneUISDL", targets: ["SwiftOneUISDL"]),
+    .library(name: "SwiftOneUIPlatform", targets: ["SwiftOneUIPlatform"]),
     .executable(name: "Stage0ProbeApp", targets: ["Stage0ProbeApp"]),
   ],
   targets: [
     .systemLibrary(name: "CImpeller", pkgConfig: "impeller"),
     .systemLibrary(name: "CVulkan", pkgConfig: "vulkan"),
-    .systemLibrary(name: "CSDL3", pkgConfig: "sdl3"),
     .systemLibrary(name: "CFontconfig", pkgConfig: "fontconfig"),
+    .systemLibrary(name: "CWayland", pkgConfig: "wayland-client"),
+    .systemLibrary(name: "CXKBCommon", pkgConfig: "xkbcommon"),
+    .target(
+      name: "CWaylandProtocols",
+      dependencies: [.target(name: "CWayland", condition: linux)]),
     .target(name: "CDispatchMainQueue"),
     .target(
       name: "Impeller",
@@ -42,15 +46,18 @@ let package = Package(
       dependencies: ["SwiftOneUI", "Impeller", .target(name: "CFontconfig", condition: linux)],
       swiftSettings: library),
     .target(
-      name: "SwiftOneUISDL",
+      name: "SwiftOneUIPlatform",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIImpeller", "Impeller", "CSDL3",
+        "SwiftOneUI", "SwiftOneUIImpeller", "Impeller", "CVulkan",
+        .target(name: "CWayland", condition: linux),
+        .target(name: "CWaylandProtocols", condition: linux),
+        .target(name: "CXKBCommon", condition: linux),
         .target(name: "CDispatchMainQueue", condition: linux),
       ],
       swiftSettings: library),
     .executableTarget(
       name: "Stage0ProbeApp",
-      dependencies: ["SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUISDL", "Impeller"],
+      dependencies: ["SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUIPlatform", "Impeller"],
       swiftSettings: strict),
     .target(
       name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
@@ -60,7 +67,7 @@ let package = Package(
     .testTarget(
       name: "Stage0ProbeTests",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUISDL", "Impeller", "TestSupport",
+        "SwiftOneUI", "SwiftOneUIImpeller", "SwiftOneUIPlatform", "Impeller", "TestSupport",
         "Stage0ProbeApp",
       ],
       swiftSettings: strict),

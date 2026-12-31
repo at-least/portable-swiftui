@@ -33,10 +33,10 @@ public struct ProbeReport: Sendable, CustomStringConvertible {
 
 public enum ProbeApp: Sendable {
   public enum Display: Sendable {
-    /// SDL's driver without windows.
-    case dummy
-    /// An X11 server of the run's own with no screen behind it.
-    case virtual
+    /// No Wayland compositor (for pure Vulkan/font/memory probes that open no window).
+    case headless
+    /// A dedicated headless `weston` Wayland compositor on a per-test unique socket.
+    case wayland
   }
 
   /// Runs the probe in a process of its own, as it owns that process's main thread, and prints what it measured.
@@ -44,17 +44,102 @@ public enum ProbeApp: Sendable {
     // The build puts the program beside this module's resources.
     let app = Bundle.module.bundleURL.deletingLastPathComponent().appending(path: "Stage0ProbeApp")
       .path
-    let command: Command
+    let printed: String
     switch display {
-    case .dummy: command = Command(app, [probe], environment: ["SDL_VIDEODRIVER": "dummy"])
-    case .virtual:
-      let screen = "-screen 0 1280x800x24 -nolisten tcp"
-      command = Command(
-        "/usr/bin/xvfb-run", ["--auto-servernum", "--server-args", screen, app, probe],
-        environment: ["SDL_VIDEODRIVER": "x11"])
+    case .headless:
+      printed = try await Command(app, [probe]).output(within: .seconds(25))
+    case .wayland:
+      printed = try await runUnderHeadlessWeston(app: app, arguments: [probe])
     }
-    let report = ProbeReport(try await command.output(within: .seconds(20)))
+    let report = ProbeReport(printed)
     print("probe \(probe) on \(display):\n\(report)")
     return report
+  }
+
+  private static func runUnderHeadlessWeston(app: String, arguments: [String]) async throws
+    -> String
+  {
+    let files = FileManager.default
+    let shortID = String(UUID().uuidString.prefix(8))
+    let socketName = "wl"
+    let candidateDir = files.temporaryDirectory.appending(path: "w-\(shortID)")
+    // Unix domain socket paths (sun_path) are limited to 107 bytes + NUL.
+    let runtimeDir: URL
+    if candidateDir.appending(path: socketName).path.utf8.count < 100 {
+      runtimeDir = candidateDir
+    } else {
+      runtimeDir = URL(filePath: "/tmp/w-\(shortID)")
+    }
+    try files.createDirectory(
+      at: runtimeDir, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    defer {
+      try? files.removeItem(at: runtimeDir)
+    }
+
+    let socketPath = runtimeDir.appending(path: socketName).path
+    let westonLog = runtimeDir.appending(path: "weston.log")
+
+    let weston = Process()
+    weston.executableURL = URL(filePath: "/usr/bin/weston")
+    weston.arguments = [
+      "--backend=headless",
+      "--no-config",
+      "--socket=\(socketName)",
+      "--width=1280",
+      "--height=800",
+      "--idle-time=0",
+      "--log=\(westonLog.path)",
+    ]
+    weston.environment = ownEnvironment().merging([
+      "XDG_RUNTIME_DIR": runtimeDir.path
+    ]) { _, new in new }
+    weston.standardOutput = FileHandle.nullDevice
+    weston.standardError = FileHandle.nullDevice
+    weston.standardInput = FileHandle.nullDevice
+    try weston.run()
+
+    defer {
+      stopWeston(weston)
+    }
+
+    let socketReady = try await waitForSocket(atPath: socketPath, process: weston)
+    guard socketReady else {
+      let logText = (try? String(contentsOf: westonLog, encoding: .utf8)) ?? "<no weston log>"
+      throw CommandError(
+        description: "headless weston did not create socket \(socketPath); log:\n\(logText)")
+    }
+
+    let command = Command(
+      app, arguments,
+      environment: [
+        "XDG_RUNTIME_DIR": runtimeDir.path,
+        "WAYLAND_DISPLAY": socketName,
+      ])
+    return try await command.output(within: .seconds(25))
+  }
+
+  private static func stopWeston(_ weston: Process) {
+    if weston.isRunning {
+      weston.terminate()
+      let deadline = Date().addingTimeInterval(1.0)
+      while weston.isRunning && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.01)
+      }
+    }
+    if weston.isRunning {
+      kill(-weston.processIdentifier, SIGKILL)
+    }
+    weston.waitUntilExit()
+  }
+
+  private static func waitForSocket(atPath path: String, process: Process) async throws -> Bool {
+    let files = FileManager.default
+    for _ in 0..<500 {
+      if files.fileExists(atPath: path) { return true }
+      if !process.isRunning { return false }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return files.fileExists(atPath: path)
   }
 }

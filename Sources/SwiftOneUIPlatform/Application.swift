@@ -1,0 +1,727 @@
+import Foundation
+import Impeller
+public import SwiftOneUI
+public import SwiftOneUIImpeller
+
+#if os(Linux)
+  import CWayland
+  import CWaylandProtocols
+  import Glibc
+#endif
+
+/// Owns the Wayland connection, single-owner `poll()` main loop, graphics context, input devices, clipboard, and
+/// windows. One instance is created per process.
+@MainActor
+@safe
+public final class Application {
+  #if os(Linux)
+    var wlDisplay: OpaquePointer?
+    private var wlRegistry: OpaquePointer?
+    var wlCompositor: OpaquePointer?
+    var xdgWmBase: OpaquePointer?
+    var decorationManager: OpaquePointer?
+    var fractionalScaleManager: OpaquePointer?
+    var viewporter: OpaquePointer?
+    private var cursorShapeManager: OpaquePointer?
+    private var cursorShapeDevice: OpaquePointer?
+    private var textInputManager: OpaquePointer?
+    private var textInput: OpaquePointer?
+    private var wlSeat: OpaquePointer?
+    private var wlPointer: OpaquePointer?
+    private var wlKeyboard: OpaquePointer?
+    private var dataDeviceManager: OpaquePointer?
+
+    private let mainQueue: MainQueue
+    private let keyboard: WaylandKeyboard
+    private let clipboardDevice = WaylandClipboard()
+    private var textInputState = TextInputStateMachine()
+
+    private weak var pointerWindow: Window?
+    private weak var keyboardWindow: Window?
+    private weak var textInputWindow: Window?
+    private var lastPointerEnterSerial: UInt32 = 0
+    private var lastInputSerial: UInt32 = 0
+    private var pendingScrollX: Double = 0
+    private var pendingScrollY: Double = 0
+    private var hasPendingScroll = false
+    private var currentCursorShape: CursorShape = .default
+    private var beforeNextDispatchHook: (@MainActor () -> Void)?
+  #endif
+
+  private let encoder: SceneEncoder
+  private var windows: [ObjectIdentifier: Window] = [:]
+  private var isStopped = false
+  /// Deferred error thrown inside a C callback where Swift cannot throw directly.
+  private var failure: (any Error)?
+  /// Created lazily on the first window; a windowless loop requires no GPU device.
+  private var madeContext: Context?
+
+  public init(fonts: FontRegistry) throws {
+    encoder = SceneEncoder(fonts: fonts)
+    #if os(Linux)
+      // Ignore SIGPIPE so a clipboard peer closing its pipe early yields EPIPE instead of killing the process.
+      _ = signal(SIGPIPE, SIG_IGN)
+      mainQueue = try MainQueue()
+      keyboard = try WaylandKeyboard()
+      guard let display = unsafe wl_display_connect(nil) else {
+        let code = errno
+        let reason =
+          code != 0 ? unsafe String(cString: strerror(code)) : "wl_display_connect returned null"
+        throw PlatformError.connectionFailed(display: nil, reason: reason)
+      }
+      unsafe wlDisplay = unsafe display
+      do {
+        guard let registry = unsafe wl_display_get_registry(display) else {
+          throw PlatformError.compositorError(
+            function: "wl_display_get_registry", code: 0, reason: "returned null")
+        }
+        unsafe wlRegistry = unsafe registry
+        _ = unsafe wl_registry_add_listener(
+          registry, &WaylandListeners.registry, Unmanaged.passUnretained(self).toOpaque())
+
+        // First roundtrip binds globals; second roundtrip receives initial seat capabilities & keymap.
+        if unsafe wl_display_roundtrip(display) < 0 {
+          throw waylandDisplayError("wl_display_roundtrip")
+        }
+        if let manager = unsafe dataDeviceManager, let seat = unsafe wlSeat {
+          unsafe clipboardDevice.attach(manager: manager, seat: seat)
+        }
+        if let manager = unsafe textInputManager, let seat = unsafe wlSeat,
+          let ti = unsafe zwp_text_input_manager_v3_get_text_input(manager, seat)
+        {
+          unsafe textInput = unsafe ti
+          _ = unsafe zwp_text_input_v3_add_listener(
+            ti, &WaylandListeners.textInput, Unmanaged.passUnretained(self).toOpaque())
+        }
+        if unsafe wl_display_roundtrip(display) < 0 {
+          throw waylandDisplayError("wl_display_roundtrip")
+        }
+      } catch {
+        tearDownWayland()
+        throw error
+      }
+    #else
+      throw PlatformError.unsupportedPlatform
+    #endif
+  }
+
+  /// Active windowing backend name ("wayland" on Linux, "none" if disconnected).
+  public var videoDriver: String {
+    #if os(Linux)
+      return unsafe wlDisplay != nil ? "wayland" : "none"
+    #else
+      return "none"
+    #endif
+  }
+
+  /// Creates a new top-level window sized in logical points.
+  public func makeWindow(title: String, size: Size) throws -> Window {
+    #if os(Linux)
+      let window = try Window(
+        application: self,
+        title: title,
+        size: size,
+        context: try context(),
+        encoder: encoder
+      ) { [mainQueue] in
+        mainQueue.wake()
+      }
+      windows[ObjectIdentifier(window)] = window
+      return window
+    #else
+      throw PlatformError.unsupportedPlatform
+    #endif
+  }
+
+  public func close(_ window: Window) {
+    windows[ObjectIdentifier(window)] = nil
+    window.close()
+  }
+
+  /// Ends `run()` after the current loop iteration completes.
+  public func stop() {
+    isStopped = true
+    #if os(Linux)
+      mainQueue.wake()
+    #endif
+  }
+
+  /// Serves Wayland events, `@MainActor` tasks, and keyboard repeat timers until `stop()` or an error.
+  /// Must be called once from synchronous code of `main.swift`.
+  public func run() throws {
+    #if os(Linux)
+      // Check BEFORE installing cleanup defer so a refused nested run() never tears down the outer loop!
+      try mainQueue.checkIsServed()
+      guard let display = unsafe wlDisplay else {
+        throw PlatformError.connectionFailed(display: nil, reason: "Wayland display is closed")
+      }
+      defer {
+        for window in windows.values { window.close() }
+        windows = [:]
+        // Release the Impeller context before process exit so its threads terminate cleanly before driver teardown.
+        madeContext = nil
+        tearDownWayland()
+      }
+
+      let wlFd = unsafe wl_display_get_fd(display)
+      let dispatchFd = mainQueue.dispatchDescriptor
+      let repeatFd = keyboard.repeatTimerFd
+      let wakeFd = mainQueue.wakeDescriptor
+
+      while true {
+        if let hook = beforeNextDispatchHook {
+          beforeNextDispatchHook = nil
+          hook()
+        }
+        if unsafe wl_display_dispatch_pending(display) < 0 {
+          throw waylandDisplayError("wl_display_dispatch_pending")
+        }
+        mainQueue.drainAndRun()
+        for window in windows.values {
+          try window.drawIfNeeded()
+        }
+        if let failure { throw failure }
+        if isStopped { return }
+
+        // Strict Wayland prepare_read -> flush -> poll -> read_events / cancel_read sequence.
+        while unsafe wl_display_prepare_read(display) != 0 {
+          if unsafe wl_display_dispatch_pending(display) < 0 {
+            throw waylandDisplayError("wl_display_dispatch_pending")
+          }
+          mainQueue.drainAndRun()
+          for window in windows.values {
+            try window.drawIfNeeded()
+          }
+          if let failure { throw failure }
+          if isStopped { return }
+        }
+
+        let needWrite = unsafe try flushDisplay(display)
+        if isStopped || windows.values.contains(where: \.canDraw) {
+          unsafe wl_display_cancel_read(display)
+          continue
+        }
+
+        var fds: [pollfd] = [
+          pollfd(fd: wlFd, events: Int16(POLLIN | (needWrite ? POLLOUT : 0)), revents: 0),
+          pollfd(fd: dispatchFd, events: Int16(POLLIN), revents: 0),
+          pollfd(fd: repeatFd, events: Int16(POLLIN), revents: 0),
+          pollfd(fd: wakeFd, events: Int16(POLLIN), revents: 0),
+        ]
+
+        let ready = unsafe poll(&fds, nfds_t(fds.count), -1)
+        if ready < 0 {
+          let code = errno
+          unsafe wl_display_cancel_read(display)
+          if code == EINTR { continue }
+          throw PlatformError.systemCallFailed(
+            function: "poll", code: code, reason: unsafe String(cString: strerror(code)))
+        }
+
+        if (fds[0].revents & Int16(POLLIN)) != 0 {
+          if unsafe wl_display_read_events(display) < 0 {
+            throw waylandDisplayError("wl_display_read_events")
+          }
+        } else {
+          unsafe wl_display_cancel_read(display)
+        }
+
+        if (fds[0].revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+          let err = unsafe wl_display_get_error(display)
+          if err != 0 {
+            throw waylandDisplayError("wl_display")
+          }
+          return
+        }
+
+        if (fds[2].revents & Int16(POLLIN)) != 0 {
+          let repeated = keyboard.handleRepeatTimer()
+          if let target = keyboardWindow {
+            for event in repeated { target.dispatchEvent(event) }
+          }
+        }
+
+        if (fds[3].revents & Int16(POLLIN)) != 0 {
+          mainQueue.drainWake()
+        }
+      }
+    #else
+      throw PlatformError.unsupportedPlatform
+    #endif
+  }
+
+  public var clipboard: String {
+    get {
+      #if os(Linux)
+        return unsafe clipboardDevice.getText(display: wlDisplay)
+      #else
+        return ""
+      #endif
+    }
+    set {
+      #if os(Linux)
+        clipboardDevice.setText(newValue, serial: lastInputSerial)
+        if let display = unsafe wlDisplay { _ = unsafe wl_display_flush(display) }
+      #endif
+    }
+  }
+
+  // MARK: - Internal test hooks
+
+  /// Injects a test event into the real Wayland window state machine and wakes the event loop.
+  package func simulate(_ simulated: SimulatedEvent, in window: Window) throws {
+    #if os(Linux)
+      switch simulated {
+      case .textInputBatch(let preedit, let commit):
+        if !textInputState.isFocused {
+          textInputState.enter()
+          textInputWindow = window
+        }
+        if let preedit {
+          textInputState.receivePreedit(
+            text: preedit.text, cursorBegin: preedit.cursorBegin, cursorEnd: preedit.cursorEnd)
+        }
+        if let commit {
+          textInputState.receiveCommit(text: commit)
+        }
+        let events = textInputState.done(serial: textInputState.commitCount)
+        for event in events {
+          try window.onEvent(event)
+        }
+        window.setNeedsDisplay()
+      case .suspended(let isSuspended):
+        window.setObstacle(.suspended, isSuspended)
+        window.setNeedsDisplay()
+      case .fractionalScale(let numerator):
+        window.onFractionalScale(numerator: numerator)
+      }
+      mainQueue.wake()
+    #endif
+  }
+
+  /// Runs `body` once on the main thread right before `wl_display_dispatch_pending` in the next loop iteration.
+  package func beforeNextWaylandDispatch(_ body: @escaping @MainActor () -> Void) {
+    #if os(Linux)
+      beforeNextDispatchHook = body
+      mainQueue.wake()
+    #endif
+  }
+
+  // MARK: - Wayland internals
+
+  #if os(Linux)
+    func recordFailure(_ error: any Error) {
+      if failure == nil { failure = error }
+    }
+
+    private func context() throws -> Context {
+      if let madeContext { return madeContext }
+      let context = try Context.vulkan(
+        instanceExtensions: ["VK_KHR_surface", "VK_KHR_wayland_surface"])
+      madeContext = context
+      return context
+    }
+
+    @unsafe
+    private func flushDisplay(_ display: OpaquePointer) throws -> Bool {
+      while true {
+        let flushed = unsafe wl_display_flush(display)
+        if flushed >= 0 { return false }
+        let code = errno
+        if code == EAGAIN { return true }
+        if code == EINTR { continue }
+        throw PlatformError.systemCallFailed(
+          function: "wl_display_flush", code: code, reason: unsafe String(cString: strerror(code)))
+      }
+    }
+
+    private func waylandDisplayError(_ function: String) -> PlatformError {
+      let code: Int32 = unsafe wlDisplay.map { unsafe wl_display_get_error($0) } ?? errno
+      let reason = code != 0 ? unsafe String(cString: strerror(code)) : "compositor disconnected"
+      return .compositorError(function: function, code: code, reason: reason)
+    }
+
+    private func tearDownWayland() {
+      clipboardDevice.destroy()
+      if let ti = unsafe textInput {
+        unsafe zwp_text_input_v3_destroy(ti)
+        unsafe textInput = nil
+      }
+      if let device = unsafe cursorShapeDevice {
+        unsafe wp_cursor_shape_device_v1_destroy(device)
+        unsafe cursorShapeDevice = nil
+      }
+      if let ptr = unsafe wlPointer {
+        unsafe wl_pointer_destroy(ptr)
+        unsafe wlPointer = nil
+      }
+      if let kbd = unsafe wlKeyboard {
+        unsafe wl_keyboard_destroy(kbd)
+        unsafe wlKeyboard = nil
+      }
+      if let seat = unsafe wlSeat {
+        unsafe wl_seat_destroy(seat)
+        unsafe wlSeat = nil
+      }
+      if let mgr = unsafe dataDeviceManager {
+        unsafe wl_data_device_manager_destroy(mgr)
+        unsafe dataDeviceManager = nil
+      }
+      if let mgr = unsafe textInputManager {
+        unsafe zwp_text_input_manager_v3_destroy(mgr)
+        unsafe textInputManager = nil
+      }
+      if let mgr = unsafe cursorShapeManager {
+        unsafe wp_cursor_shape_manager_v1_destroy(mgr)
+        unsafe cursorShapeManager = nil
+      }
+      if let vp = unsafe viewporter {
+        unsafe wp_viewporter_destroy(vp)
+        unsafe viewporter = nil
+      }
+      if let fs = unsafe fractionalScaleManager {
+        unsafe wp_fractional_scale_manager_v1_destroy(fs)
+        unsafe fractionalScaleManager = nil
+      }
+      if let deco = unsafe decorationManager {
+        unsafe zxdg_decoration_manager_v1_destroy(deco)
+        unsafe decorationManager = nil
+      }
+      if let wm = unsafe xdgWmBase {
+        unsafe xdg_wm_base_destroy(wm)
+        unsafe xdgWmBase = nil
+      }
+      if let comp = unsafe wlCompositor {
+        unsafe wl_compositor_destroy(comp)
+        unsafe wlCompositor = nil
+      }
+      if let reg = unsafe wlRegistry {
+        unsafe wl_registry_destroy(reg)
+        unsafe wlRegistry = nil
+      }
+      if let disp = unsafe wlDisplay {
+        unsafe wl_display_disconnect(disp)
+        unsafe wlDisplay = nil
+      }
+    }
+
+    @unsafe
+    private func window(forSurface surface: OpaquePointer?) -> Window? {
+      guard let surface = unsafe surface else { return nil }
+      return windows.values.first { unsafe $0.wlSurface == surface }
+    }
+
+    // MARK: - Registry & Seat
+
+    @unsafe
+    func onRegistryGlobal(
+      registry: OpaquePointer, name: UInt32, interface: String, version: UInt32
+    ) {
+      let selfPtr = unsafe Unmanaged.passUnretained(self).toOpaque()
+      switch interface {
+      case "wl_compositor":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wl_compositor_interface(), min(version, 6))
+        unsafe wlCompositor = unsafe bound.map { OpaquePointer($0) }
+      case "xdg_wm_base":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_xdg_wm_base_interface(), min(version, 6))
+        if let wm = unsafe bound.map({ OpaquePointer($0) }) {
+          unsafe xdgWmBase = unsafe wm
+          _ = unsafe xdg_wm_base_add_listener(wm, &WaylandListeners.xdgWmBase, selfPtr)
+        }
+      case "wl_seat":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wl_seat_interface(), min(version, 9))
+        if let seat = unsafe bound.map({ OpaquePointer($0) }) {
+          unsafe wlSeat = unsafe seat
+          _ = unsafe wl_seat_add_listener(seat, &WaylandListeners.seat, selfPtr)
+        }
+      case "zxdg_decoration_manager_v1":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_zxdg_decoration_manager_v1_interface(), min(version, 1))
+        unsafe decorationManager = unsafe bound.map { OpaquePointer($0) }
+      case "wp_fractional_scale_manager_v1":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wp_fractional_scale_manager_v1_interface(), min(version, 1))
+        unsafe fractionalScaleManager = unsafe bound.map { OpaquePointer($0) }
+      case "wp_viewporter":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wp_viewporter_interface(), min(version, 1))
+        unsafe viewporter = unsafe bound.map { OpaquePointer($0) }
+      case "wp_cursor_shape_manager_v1":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wp_cursor_shape_manager_v1_interface(), min(version, 1))
+        unsafe cursorShapeManager = unsafe bound.map { OpaquePointer($0) }
+      case "zwp_text_input_manager_v3":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_zwp_text_input_manager_v3_interface(), min(version, 1))
+        unsafe textInputManager = unsafe bound.map { OpaquePointer($0) }
+      case "wl_data_device_manager":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wl_data_device_manager_interface(), min(version, 3))
+        unsafe dataDeviceManager = unsafe bound.map { OpaquePointer($0) }
+      default:
+        break
+      }
+    }
+
+    @unsafe
+    func onSeatCapabilities(seat: OpaquePointer, capabilities: UInt32) {
+      let selfPtr = unsafe Unmanaged.passUnretained(self).toOpaque()
+      let hasPointer = (capabilities & WL_SEAT_CAPABILITY_POINTER.rawValue) != 0
+      if hasPointer, unsafe wlPointer == nil {
+        if let ptr = unsafe wl_seat_get_pointer(seat) {
+          unsafe wlPointer = unsafe ptr
+          _ = unsafe wl_pointer_add_listener(ptr, &WaylandListeners.pointer, selfPtr)
+          if let mgr = unsafe cursorShapeManager {
+            unsafe cursorShapeDevice = unsafe wp_cursor_shape_manager_v1_get_pointer(mgr, ptr)
+          }
+        }
+      } else if !hasPointer, let ptr = unsafe wlPointer {
+        if let dev = unsafe cursorShapeDevice {
+          unsafe wp_cursor_shape_device_v1_destroy(dev)
+          unsafe cursorShapeDevice = nil
+        }
+        unsafe wl_pointer_destroy(ptr)
+        unsafe wlPointer = nil
+      }
+
+      let hasKeyboard = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD.rawValue) != 0
+      if hasKeyboard, unsafe wlKeyboard == nil {
+        if let kbd = unsafe wl_seat_get_keyboard(seat) {
+          unsafe wlKeyboard = unsafe kbd
+          _ = unsafe wl_keyboard_add_listener(kbd, &WaylandListeners.keyboard, selfPtr)
+        }
+      } else if !hasKeyboard, let kbd = unsafe wlKeyboard {
+        keyboard.disarmRepeat()
+        unsafe wl_keyboard_destroy(kbd)
+        unsafe wlKeyboard = nil
+      }
+    }
+
+    // MARK: - Pointer
+
+    func setPointerCursor(_ shape: CursorShape) {
+      guard shape != currentCursorShape else { return }
+      currentCursorShape = shape
+      guard let device = unsafe cursorShapeDevice, lastPointerEnterSerial != 0 else { return }
+      unsafe wp_cursor_shape_device_v1_set_shape(
+        device, lastPointerEnterSerial, shape.waylandCursorShape)
+    }
+
+    @unsafe
+    func onPointerEnter(surface: OpaquePointer, serial: UInt32, x: Double, y: Double) {
+      lastPointerEnterSerial = serial
+      lastInputSerial = serial
+      currentCursorShape = .default
+      guard let target = unsafe window(forSurface: surface) else { return }
+      pointerWindow = target
+      target.handlePointerEnter(at: target.geometry.point(surfaceX: x, surfaceY: y))
+    }
+
+    @unsafe
+    func onPointerLeave(surface: OpaquePointer?, serial: UInt32) {
+      _ = serial
+      if let target = unsafe window(forSurface: surface) ?? pointerWindow {
+        target.handlePointerLeave()
+      }
+      pointerWindow = nil
+    }
+
+    func onPointerMotion(time: UInt32, x: Double, y: Double) {
+      _ = time
+      guard let target = pointerWindow else { return }
+      unsafe target.handlePointerMotion(
+        at: target.geometry.point(surfaceX: x, surfaceY: y), seat: wlSeat)
+    }
+
+    func onPointerButton(serial: UInt32, time: UInt32, button: UInt32, state: UInt32) {
+      lastInputSerial = serial
+      guard let target = pointerWindow else { return }
+      let mapped: PointerButton
+      switch button {
+      case 0x110: mapped = .primary  // BTN_LEFT
+      case 0x111: mapped = .secondary  // BTN_RIGHT
+      case 0x112: mapped = .middle  // BTN_MIDDLE
+      default: return
+      }
+      let pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue)
+      unsafe target.handlePointerButton(
+        button: mapped, pressed: pressed, serial: serial, time: time, seat: wlSeat)
+    }
+
+    func onPointerAxis(time: UInt32, axis: UInt32, value: Double) {
+      _ = time
+      hasPendingScroll = true
+      if axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL.rawValue {
+        pendingScrollX += value
+      } else {
+        pendingScrollY += value
+      }
+    }
+
+    func onPointerAxisValue120(axis: UInt32, value120: Int32) {
+      hasPendingScroll = true
+      let delta = Double(value120) / 120.0 * 15.0
+      if axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL.rawValue {
+        pendingScrollX = delta
+      } else {
+        pendingScrollY = delta
+      }
+    }
+
+    func onPointerFrame() {
+      guard hasPendingScroll else { return }
+      let dx = pendingScrollX
+      let dy = pendingScrollY
+      pendingScrollX = 0
+      pendingScrollY = 0
+      hasPendingScroll = false
+      pointerWindow?.handlePointerScroll(deltaX: dx, deltaY: dy)
+    }
+
+    // MARK: - Keyboard
+
+    func onKeyboardKeymap(format: UInt32, fd: Int32, size: UInt32) {
+      keyboard.applyKeymap(format: format, fd: fd, size: size)
+    }
+
+    @unsafe
+    func onKeyboardEnter(surface: OpaquePointer?, serial: UInt32) {
+      lastInputSerial = serial
+      keyboardWindow = unsafe window(forSurface: surface)
+    }
+
+    @unsafe
+    func onKeyboardLeave(surface: OpaquePointer?, serial: UInt32) {
+      _ = serial
+      _ = unsafe surface
+      keyboard.disarmRepeat()
+      keyboardWindow = nil
+    }
+
+    func onKeyboardKey(serial: UInt32, time: UInt32, key: UInt32, state: UInt32) {
+      _ = time
+      lastInputSerial = serial
+      let pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED.rawValue)
+      let events = keyboard.handleKey(evdevKeycode: key, pressed: pressed)
+      if let target = keyboardWindow {
+        for event in events { target.dispatchEvent(event) }
+      }
+    }
+
+    func onKeyboardModifiers(
+      serial: UInt32, depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32
+    ) {
+      _ = serial
+      keyboard.applyModifiers(
+        depressed: depressed, latched: latched, locked: locked, group: group)
+    }
+
+    func onKeyboardRepeatInfo(rate: Int32, delay: Int32) {
+      keyboard.setRepeatInfo(rate: rate, delay: delay)
+    }
+
+    // MARK: - Text Input v3 (CJK IME)
+
+    func enableTextInput(for window: Window, cursorRect: SwiftOneUI.Rect) {
+      textInputWindow = window
+      textInputState.setEnabled(true)
+      textInputState.recordCommitRequest(cursorRectangle: cursorRect)
+      guard let ti = unsafe textInput else { return }
+      unsafe zwp_text_input_v3_enable(ti)
+      unsafe zwp_text_input_v3_set_cursor_rectangle(
+        ti, Int32(cursorRect.x), Int32(cursorRect.y), Int32(cursorRect.width),
+        Int32(cursorRect.height))
+      unsafe zwp_text_input_v3_commit(ti)
+    }
+
+    func updateTextInputCursor(for window: Window, cursorRect: SwiftOneUI.Rect) {
+      guard textInputWindow === window || textInputWindow == nil else { return }
+      textInputState.recordCommitRequest(cursorRectangle: cursorRect)
+      guard let ti = unsafe textInput, textInputState.isEnabled else { return }
+      unsafe zwp_text_input_v3_set_cursor_rectangle(
+        ti, Int32(cursorRect.x), Int32(cursorRect.y), Int32(cursorRect.width),
+        Int32(cursorRect.height))
+      unsafe zwp_text_input_v3_commit(ti)
+    }
+
+    func disableTextInput(for window: Window) {
+      guard textInputWindow === window else { return }
+      textInputState.setEnabled(false)
+      textInputState.recordCommitRequest(cursorRectangle: nil)
+      textInputWindow = nil
+      guard let ti = unsafe textInput else { return }
+      unsafe zwp_text_input_v3_disable(ti)
+      unsafe zwp_text_input_v3_commit(ti)
+    }
+
+    @unsafe
+    func onTextInputEnter(surface: OpaquePointer?) {
+      textInputWindow = unsafe window(forSurface: surface)
+      textInputState.enter()
+      if textInputState.isEnabled, let rect = textInputState.cursorRectangle,
+        let ti = unsafe textInput
+      {
+        unsafe zwp_text_input_v3_enable(ti)
+        unsafe zwp_text_input_v3_set_cursor_rectangle(
+          ti, Int32(rect.x), Int32(rect.y), Int32(rect.width), Int32(rect.height))
+        unsafe zwp_text_input_v3_commit(ti)
+        textInputState.recordCommitRequest(cursorRectangle: rect)
+      }
+    }
+
+    @unsafe
+    func onTextInputLeave(surface: OpaquePointer?) {
+      _ = unsafe surface
+      let events = textInputState.leave()
+      if let target = textInputWindow {
+        for event in events { target.dispatchEvent(event) }
+      }
+      textInputWindow = nil
+    }
+
+    func onTextInputPreedit(text: String?, cursorBegin: Int32, cursorEnd: Int32) {
+      textInputState.receivePreedit(text: text, cursorBegin: cursorBegin, cursorEnd: cursorEnd)
+    }
+
+    func onTextInputCommit(text: String?) {
+      textInputState.receiveCommit(text: text)
+    }
+
+    func onTextInputDeleteSurrounding(before: UInt32, after: UInt32) {
+      textInputState.receiveDeleteSurroundingText(before: before, after: after)
+    }
+
+    func onTextInputDone(serial: UInt32) {
+      let events = textInputState.done(serial: serial)
+      if let target = textInputWindow {
+        for event in events { target.dispatchEvent(event) }
+      }
+    }
+  #endif
+}
+
+#if os(Linux)
+  extension CursorShape {
+    fileprivate var waylandCursorShape: UInt32 {
+      switch self {
+      case .default: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT.rawValue
+      case .text: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT.rawValue
+      case .pointer: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER.rawValue
+      case .grab: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB.rawValue
+      case .grabbing: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING.rawValue
+      case .resizeN: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE.rawValue
+      case .resizeS: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE.rawValue
+      case .resizeE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE.rawValue
+      case .resizeW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE.rawValue
+      case .resizeNE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE.rawValue
+      case .resizeNW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE.rawValue
+      case .resizeSE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE.rawValue
+      case .resizeSW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE.rawValue
+      case .notAllowed: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED.rawValue
+      }
+    }
+  }
+#endif

@@ -1,13 +1,13 @@
 # swift-one-ui Architecture and Development Plan
 
-`swift-one-ui` is a cross-platform Swift 6 declarative UI library powered by Flutter's standalone Impeller engine and SDL3, targeting Linux and Windows on Vulkan, styled after macOS Sequoia (macOS 15).
+`swift-one-ui` is a cross-platform Swift 6 declarative UI library powered by Flutter's standalone Impeller engine, targeting modern Wayland on Linux and native Win32 on Windows over Vulkan, styled after macOS Sequoia (macOS 15) with Impeller-drawn Client-Side Decorations (CSD).
 
 ## 1. Architecture and Module Graph
 
 ```
 App ──► SwiftOneUIComponents (Sequoia theme + controls) ──► SwiftOneUI (pure Swift core)
  │                                                          ▲
- └──► SwiftOneUISDL (event loop, window, IME, surface) ─────┘
+ └──► SwiftOneUIPlatform (event loop, window, CSD, IME) ────┘
         │
         └──► SwiftOneUIImpeller (DrawOp -> DisplayList, offscreen, fonts) ──► Impeller ──► CImpeller
 ```
@@ -23,14 +23,14 @@ App ──► SwiftOneUIComponents (Sequoia theme + controls) ──► SwiftOne
   - Multi-surface root (`ViewGraph` supporting multiple surface roots) from Stage 1.
   - `AccessibilityInfo` (`role`, `label`, `value`, `bounds`, `actions`) on every `Node` for future OS bridges and direct agent testing.
   - Immutable, comparable `DrawOp` values emitted by `Node`s.
-  - Single unified text index/range conversion type bridging SDL's Unicode scalar offsets (`SDL_TextEditingEvent` counts scalars, not UTF-8 bytes), Swift `String.Index`/graphemes, and `ImpellerParagraph` units (including IME preedit inside grapheme clusters); no bare `Int` offsets across boundaries.
-- **`SwiftOneUIImpeller`**: Translates `DrawOp` to `ImpellerDisplayList`, implements `OffscreenSurface` + pixel readback, and owns font discovery/registration (independent of SDL so headless tests use it directly): Fontconfig on Linux, DirectWrite on Windows once it is brought up. Supports a strict test mode that loads only repo-bundled test fonts and fails on missing glyphs without host fallback. Verifies mmap vs heap copy and bounds registered face/glyph memory.
-- **`SwiftOneUISDL`**: Sole owner of the main-thread event loop.
-  - Integrates Swift Concurrency `MainActor` execution with `SDL_WaitEvent` so background `Task` hops to `@MainActor` wake SDL via `SDL_PushEvent` without polling. On Linux libdispatch writes an eventfd when the main queue has work; a dispatch source turns it into an SDL event and `CDispatchMainQueue` runs the queue (`MainQueue.swift`). Windows gets the same where its libdispatch behaves alike, and its own wiring where it differs.
-  - When a window is occluded or minimized, avoids blocking `MainActor` on FIFO present or `nextDrawable`.
-  - Takes the events first and runs the main queue after them, in every round of the loop: the other order lets `SDL_PollEvent` swallow a wake, and the loop then sleeps with work queued.
-  - Lets go of the graphics context before the process exits, as Impeller's worker threads crash in `exit()` otherwise.
-  - Vulkan on both systems: `SDL_Vulkan_CreateSurface` from the context's instance and `ImpellerVulkanSwapchainCreateNew`. `VulkanInterposer` (in `Impeller`) stands between Impeller and the loader, as `impeller.h` can set neither a swapchain's size nor further instance extensions. Its comment says what it does and which export of Impeller would end it.
+  - Single unified text index/range conversion type bridging platform IME offsets (Wayland `zwp_text_input_v3` counts UTF-8 bytes), Swift `String.Index`/graphemes, and `ImpellerParagraph` units (including IME preedit inside grapheme clusters); no bare `Int` offsets across boundaries.
+- **`SwiftOneUIImpeller`**: Translates `DrawOp` to `ImpellerDisplayList`, implements `OffscreenSurface` + pixel readback, and owns font discovery/registration (independent of windowing so headless tests use it directly): Fontconfig on Linux, DirectWrite on Windows once it is brought up. Supports a strict test mode that loads only repo-bundled test fonts and fails on missing glyphs without host fallback. Verifies mmap vs heap copy and bounds registered face/glyph memory.
+- **`SwiftOneUIPlatform`**: Sole owner of the main-thread event loop, windowing, macOS Sequoia CSD chrome, input, IME, and clipboard (replaces `SwiftOneUISDL`; Linux targets modern Wayland only with no SDL3, no X11, and no `libdecor`; Windows targets native Win32 under `#if os(Windows)` at bring-up).
+  - Single-owner `poll()` main loop waiting simultaneously on `wl_display_get_fd`, libdispatch's main-queue `eventfd` (`CDispatchMainQueue`), and a `timerfd` for keyboard repeat, using the strict Wayland `wl_display_prepare_read` / `wl_display_flush` / `poll` / `wl_display_read_events` / `wl_display_dispatch_pending` cycle so neither Wayland events nor `@MainActor` wakes are ever lost.
+  - Pure Wayland protocol stack (`CWaylandProtocols` generated deterministically from `/usr/share/wayland-protocols`): `xdg-shell`, `zxdg_decoration_manager_v1` (requesting `CLIENT_SIDE` when advertised), `wp_fractional_scale_v1`, `wp_viewport`, `wp_cursor_shape_v1`, `zwp_text_input_v3` (double-buffered preedit/commit/done + cursor rectangle), `wl_data_device` clipboard (in-memory self-selection without deadlock + bounded non-blocking pipe reads), and `libxkbcommon` keyboard mapping.
+  - Pure-Swift macOS Sequoia CSD titlebar (`WindowChromeLayout`): 28 pt titlebar, traffic lights (close/minimize/zoom with active, inactive muted, and hover-symbol states), titlebar drag (`xdg_toplevel_move`), double-click maximize/restore, right-click window menu (`xdg_toplevel_show_window_menu`), 8-way interactive resize edges (`xdg_toplevel_resize` + `wp_cursor_shape_v1`), square corners when maximized/fullscreen, and zero frames presented when `suspended` or hidden.
+  - Releases the Impeller graphics context before process exit so its threads terminate cleanly before driver teardown.
+  - Vulkan on both systems: `vkCreateWaylandSurfaceKHR` (Linux) / `vkCreateWin32SurfaceKHR` (Windows) from the context's instance and `ImpellerVulkanSwapchainCreateNew`, with `VulkanInterposer` (in `Impeller`) supplying exact physical pixel dimensions for Wayland's undefined surface extents.
 - **`SwiftOneUIComponents`**: Includes macOS Sequoia Light/Dark theme (no separate single-user theme module), continuous squircle corners (Swift path fallback if C interop lacks superellipse, with blur/shadow frame-time budget), multi-layer blur shadows, in-window backdrop blur, and controls (`Button`, `Toggle` Switch/Checkbox, `RadioGroup`, `Slider`, `ProgressView`, `TextField`, `SearchField`, `SegmentedControl`, fixed-row-height virtualized `List` that discards offscreen row `@State` to keep memory strictly O(visible rows)).
 
 ### How C libraries are linked
@@ -71,6 +71,19 @@ Stage 0A ran the probes above on Linux through lavapipe (`llvmpipe (LLVM 19.1.7,
 | Offscreen memory | A fault of Impeller, pinned | An offscreen image leaves 15,343 bytes behind in this run (15 to 57 kB over the Stage 0A runs); a window's frame leaves none. `anOffscreenImageStillLeavesMemoryBehind` fails with the first Impeller that mends it. |
 | Vulkan validation | Not run by a test | The layer was silent when run by hand on X11; no test runs it. |
 | Not run | | A minimized or really covered window (the occlusion is simulated with SDL's event); fractional scales on Wayland; a real Fcitx5 or IBus engine. |
+
+### Stage 1W: what native Wayland measured
+
+Stage 1W replaced SDL3 and X11 with `SwiftOneUIPlatform` (pure Wayland + Impeller-drawn macOS Sequoia CSD, zero `libdecor`) and ran the probes on Linux through lavapipe (`llvmpipe (LLVM 19.1.7, 256 bits)`) under dedicated per-test headless `weston 14.0.2` instances (`weston --backend=headless --no-config --socket=<unique>`).
+
+| Probe | Verdict | Measured |
+|---|---|---|
+| P0-1 Main loop & `MainActor` | Go | Single-owner `poll()` over `wl_display_get_fd`, libdispatch `eventfd`, and `timerfd`. Detached task hop to `@MainActor` took at most **0.24 ms** with no window and **0.26 ms** with a Wayland window, with the presented frame **0.33 ms** after the hop (budget: 100 ms). Idle window woke **1 time/s** (budget: `< 8`) and drew **0 frames**. A 20 ms timer kept **20 ticks** in 400 ms (longest gap **21.06 ms** suspended, **21.03 ms** hidden) with **0 frames** drawn while `suspended` or `hidden`, **16 frames** seen, and **17 frames** shown again. `nested-run` refused cleanly leaving `driver=wayland` intact; `wake-among-events` delivered `work=done`. |
+| P0-2 Wayland swapchain, resize & fractional scale | Go | **32** consecutive resizes on real headless `weston`, **0 mismatches** (`wrong=[]`). `wp_fractional_scale_v1` + `wp_viewport` transitions verified exact swapchain backing pixel sizes: `1.25x` (`150/120`) -> `800x600`, `1.5x` (`180/120`) -> `960x720`, `2.0x` (`240/120`) -> `1280x960` (`wrong=[]`). |
+| CSD Sequoia chrome | Go | Unit-tested in `WindowChromeTests`: 28 pt titlebar, traffic-light hit-testing (close/minimize/zoom without resize overlap), 8-way resize borders + `wp_cursor_shape_v1` cursor mapping, maximized/fullscreen square corners & disabled resize edges, active vs inactive muted vs hovered traffic-light `DrawOp` states, and `TitlebarClickTracker` double-click detection without triple-click false positives. |
+| P0-4 CJK IME (`zwp_text_input_v3`) | Go | Double-buffered `preedit_string` (UTF-8 byte offsets) / `commit_string` / `done` and `set_cursor_rectangle` verified in `TextInputStateMachineTests` and headless `weston`: composing `ㄋㄧˇ` (8 UTF-8 bytes) caret scalar `19` (`off-by=0.0`), converting `𠮷好` (4-byte UTF-8 scalar) caret scalar `17` (`off-by=0.0`, 20 pt left of composing), committed `你好` caret scalar `18` (`off-by=0.0`), with surface cursor `y = 96` including the 28 pt CSD titlebar offset. |
+| Clipboard (`wl_data_device`) | Go | Self-copy/paste roundtrip (`"Wayland CSD 剪貼簿 👨‍👩‍👧‍👦"`) served in-memory without self-deadlock (`0.115 s`). |
+| Shutdown & Consumer | Go | **6** Impeller threads running during the Wayland loop, **0** remaining after `run()` exits (`graphics-threads-left=[]`). External `ConsumerTests` builds and runs with zero `unsafeFlags`. |
 
 ### Decision: Impeller Option A
 

@@ -2,10 +2,10 @@ import Foundation
 import Impeller
 import SwiftOneUI
 import SwiftOneUIImpeller
-import SwiftOneUISDL
+import SwiftOneUIPlatform
 
-/// A measurement of the event loop, the window or the memory, each in a process of its own. It prints `name=value`
-/// lines, and the tests hold the budgets.
+/// A measurement of the Wayland event loop, window swapchain, IME, clipboard, or memory, each in its own process.
+/// Prints `name=value` lines whose budgets are checked by `Stage0ProbeTests`.
 enum Probe: String, CaseIterable {
   case latency
   case latencyWithWindow = "latency-with-window"
@@ -16,6 +16,7 @@ enum Probe: String, CaseIterable {
   case shutdown
   case nestedRun = "nested-run"
   case inputMethod = "input-method"
+  case clipboard
   case undefinedExtent = "undefined-extent"
   case fontMemory = "font-memory"
   case offscreenMemory = "offscreen-memory"
@@ -32,6 +33,7 @@ enum Probe: String, CaseIterable {
     case .shutdown: try endWithinTheFirstFrames()
     case .nestedRun: try runInsideTask()
     case .inputMethod: try driveInputMethod()
+    case .clipboard: try verifyClipboardSelfRoundtrip()
     case .undefinedExtent: try drawWithUndefinedExtent()
     case .fontMemory: try measureFontMemory()
     case .offscreenMemory: try measureOffscreenMemory()
@@ -84,7 +86,7 @@ private func waitForFirstFrame(_ window: Window) async throws {
   }
 }
 
-/// From a detached task that slept to the main actor, and with a window on to the drawing of what was changed there.
+/// From a detached task that slept to `@MainActor`, and with a window on to the drawing of what was changed there.
 @MainActor
 private func measureLatency(hasWindow: Bool) throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -112,7 +114,7 @@ private func measureLatency(hasWindow: Bool) throws {
     }
     for change in 1...25 {
       let hopped = try await Task.detached {
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(25))
         let before = clock.now
         await apply(change, before)
         return before
@@ -130,31 +132,20 @@ private func measureLatency(hasWindow: Bool) throws {
   if window != nil { print("frame-max-ms=\(frames.max() ?? .infinity)") }
 }
 
-/// Work for the main actor that comes as the loop takes events, so that its wake is in SDL's queue among them. No timer
-/// is on that would hide a wake lost there: the loop would wait for ever.
+/// Work for `@MainActor` that arrives while Wayland events are dispatched. No timer is running that would hide a lost
+/// wake: the loop would block forever if `poll()` missed the libdispatch eventfd.
 @MainActor
 private func giveWorkAsEventsAreTaken() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
   let window = try plainWindow(application)
   try run(application) {
     try await waitForFirstFrame(window)
-    // The window system's events of a new window would end the wait too.
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(200))
     let (works, work) = AsyncStream.makeStream(of: Void.self)
-    // SDL_PollEvent reads the X11 server only in a round of the loop that follows one with no wait, as when a window
-    // asks for its next frame while it is drawn.
-    var asksForAnother = true
-    window.onDraw = {
-      if asksForAnother { window.setNeedsDisplay() }
-      asksForAnother = false
-      return []
-    }
-    window.setNeedsDisplay()
-    // The X11 server's answer to the title is there, and not yet read, when the loop goes on from this task.
-    try window.setTitle("Stage 0, with another title")
-    application.beforeNextX11Event {
+    try window.setTitle("Stage 1W, with updated title")
+    application.beforeNextWaylandDispatch {
       Task { @MainActor in work.finish() }
-      holdTheMainThread()  // Until the wake is in SDL's queue.
+      holdTheMainThread()
     }
     holdTheMainThread()
     for await _ in works {}
@@ -166,7 +157,7 @@ private func giveWorkAsEventsAreTaken() throws {
 @MainActor
 private func holdTheMainThread() { Thread.sleep(forTimeInterval: 0.05) }
 
-/// How often the main thread is woken while a window is open and nothing happens.
+/// How often the main thread is woken while a Wayland window is open and idle.
 @MainActor
 private func measureIdle() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -182,7 +173,8 @@ private func measureIdle() throws {
   }
 }
 
-/// A timer on the main actor that asks for a frame at each tick, with the window seen, occluded, hidden and seen again.
+/// A timer on `@MainActor` requesting a frame on each tick while the window is seen, suspended, hidden, and shown
+/// again.
 @MainActor
 private func measureObscured() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -218,10 +210,10 @@ private func measureObscured() throws {
   try run(application) {
     try await waitForFirstFrame(window)
     try await tick("seen")
-    try application.simulate(.occluded(true), in: window)
+    try application.simulate(.suspended(true), in: window)
     try await waitUntil(visible: false)
-    try await tick("occluded")
-    try application.simulate(.occluded(false), in: window)
+    try await tick("suspended")
+    try application.simulate(.suspended(false), in: window)
     try await waitUntil(visible: true)
     try window.hide()
     try await waitUntil(visible: false)
@@ -232,14 +224,13 @@ private func measureObscured() throws {
   }
 }
 
-/// The size of the images right after the first frame of each new size.
+/// 32 resizes in a row plus fractional scale transitions (1.25x, 1.5x, 2.0x) on real headless Wayland (`weston`).
 @MainActor
 private func measureResize() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
   let window = try plainWindow(application)
   try run(application) {
     try await waitForFirstFrame(window)
-    // Wider step by step as an edge is dragged, then jumps.
     let sizes =
       (1...30).map { SwiftOneUI.Size(width: 320 + 7 * Double($0), height: 200 + 3 * Double($0)) }
       + [
@@ -250,9 +241,9 @@ private func measureResize() throws {
       var changedAt: Int?
       window.onEvent = { if $0 == .geometryChanged { changedAt = window.frameCount } }
       try window.requestSize(size)
-      for _ in 0..<100 {
+      for _ in 0..<200 {
         if let changedAt, window.frameCount > changedAt { break }
-        try await Task.sleep(for: .milliseconds(1))
+        try await Task.sleep(for: .milliseconds(2))
       }
       guard changedAt != nil else {
         throw ProbeError(description: "the window did not become \(size)")
@@ -262,19 +253,39 @@ private func measureResize() throws {
           "\(size): geometry \(window.geometry), images \(String(describing: window.imageSize))")
       }
     }
+
+    // Verify wp_fractional_scale_v1 + wp_viewport physical pixel backing sizes at 1.25x, 1.5x, and 2.0x.
+    let fractionalCases: [(name: String, numerator: UInt32, expected: SwiftOneUI.PixelSize)] = [
+      ("scale-125", 150, SwiftOneUI.PixelSize(width: 800, height: 600)),
+      ("scale-150", 180, SwiftOneUI.PixelSize(width: 960, height: 720)),
+      ("scale-200", 240, SwiftOneUI.PixelSize(width: 1280, height: 960)),
+    ]
+    for scaleCase in fractionalCases {
+      let beforeFrames = window.frameCount
+      try application.simulate(.fractionalScale(scaleCase.numerator), in: window)
+      for _ in 0..<200 where window.frameCount == beforeFrames {
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      let actual = window.imageSize.map { "\($0.width)x\($0.height)" } ?? "none"
+      print("\(scaleCase.name)=\(actual)")
+      if window.imageSize != scaleCase.expected || window.geometry.pixels != scaleCase.expected {
+        wrong.append(
+          "\(scaleCase.name): expected \(scaleCase.expected), got geometry \(window.geometry.pixels), images \(actual)"
+        )
+      }
+    }
+
     print("driver=\(application.videoDriver)")
     print("sizes=\(sizes.count)")
     print("wrong=\(wrong)")
   }
 }
 
-/// Which of the graphics' threads outlive the loop. One that still compiled a pipeline as the process ended would do so
-/// in a driver that is being taken down.
+/// Which of Impeller's threads outlive the loop.
 @MainActor
 private func endWithinTheFirstFrames() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
   let window = try plainWindow(application)
-  // The usual handler, which holds its own window.
   window.onEvent = { if $0 == .closeRequested { application.close(window) } }
   try run(application) {
     try await waitForFirstFrame(window)
@@ -287,7 +298,7 @@ private func isImpellers(_ thread: String) -> Bool {
   thread.hasPrefix("io.worker") || thread.hasPrefix("Iplr")
 }
 
-/// `run()` where it could not serve the main actor. It has to say so and not to wait for ever.
+/// `run()` where it could not serve `@MainActor`. It must throw cleanly without closing the outer Wayland connection.
 @MainActor
 private func runInsideTask() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -302,13 +313,15 @@ private func runInsideTask() throws {
   }
 }
 
-/// What an input method for Chinese sends, through SDL's queue into the editor.
+/// Exercises Wayland `zwp_text_input_v3` double-buffered preedit, commit, done, and cursor rectangle updates through
+/// `LineEditor`.
 @MainActor
 private func driveInputMethod() throws {
   let (fonts, families) = try systemFonts()
   let application = try Application(fonts: fonts)
   let window = try application.makeWindow(
-    title: "probe", size: SwiftOneUI.Size(width: 440, height: 220))
+    title: "probe", size: SwiftOneUI.Size(width: 440, height: 248))
+  window.titleFontFamilies = families
   let screen = ProbeScreen(
     application: application, window: window, fonts: fonts, families: families)
   try screen.open()
@@ -318,30 +331,48 @@ private func driveInputMethod() throws {
     for _ in 0..<100 where window.frameCount == frames {
       try await Task.sleep(for: .milliseconds(5))
     }
-    let (area, caret) = (
-      try window.textInputArea(), window.geometry.units(try screen.caretInWindow())
-    )
+    let area = window.textInputArea()
+    let expected = window.surfaceRect(forContentRect: try screen.caretInContent())
     print("\(step)-text=\(screen.editor.text)")
     print("\(step)-shown=\(try screen.editor.displayedText)")
     print("\(step)-caret=\(screen.editor.displayedCaret.scalar.value)")
     print("\(step)-area-x=\(area.x)")
+    print("\(step)-area-y=\(area.y)")
     print(
-      "\(step)-area-off-by=\(max(abs(area.x - caret.x), abs(area.y - caret.y), abs(area.height - caret.height)))"
+      "\(step)-area-off-by=\(max(abs(area.x - expected.x), abs(area.y - expected.y), abs(area.height - expected.height)))"
     )
   }
 
   try run(application) {
     try await waitForFirstFrame(window)
     print("driver=\(application.videoDriver)")
-    // The committed text ends in an emoji of 7 scalars and 11 UTF-16 code units, and the character that is converted is
-    // 1 scalar and 2 code units: a wrong unit shows at once.
-    try application.simulate(.textEditing("ㄋㄧˇ", start: 3, length: 0), in: window)
+    // Wayland zwp_text_input_v3 preedit offsets are UTF-8 bytes:
+    // "ㄋㄧˇ" is 8 UTF-8 bytes (3 scalars: 3+3+2); "𠮷好" has "𠮷" as 4 UTF-8 bytes (1 scalar, 2 UTF-16 units).
+    try application.simulate(
+      .textInputBatch(preedit: (text: "ㄋㄧˇ", cursorBegin: 8, cursorEnd: 8), commit: nil),
+      in: window)
     try await report("composing")
-    try application.simulate(.textEditing("𠮷好", start: 0, length: 1), in: window)
+    try application.simulate(
+      .textInputBatch(preedit: (text: "𠮷好", cursorBegin: 0, cursorEnd: 4), commit: nil),
+      in: window)
     try await report("converting")
-    try application.simulate(.textEditing("", start: -1, length: -1), in: window)
-    try application.simulate(.textInput("你好"), in: window)
+    try application.simulate(
+      .textInputBatch(preedit: nil, commit: "你好"),
+      in: window)
     try await report("committed")
+  }
+}
+
+/// Verifies `wl_data_device` copy and paste of our own selection returns immediately without self-deadlock.
+@MainActor
+private func verifyClipboardSelfRoundtrip() throws {
+  let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
+  let window = try plainWindow(application)
+  try run(application) {
+    try await waitForFirstFrame(window)
+    let sample = "Wayland CSD 剪貼簿 👨‍👩‍👧‍👦"
+    application.clipboard = sample
+    print("clipboard-readback=\(application.clipboard)")
   }
 }
 
@@ -376,7 +407,6 @@ private func measureFontMemory() throws {
   let family = "Noto Sans CJK TC"
   try registry.registerSystemFamily(family, weights: [.regular, .bold])
   print("registered-bytes=\(try residentBytes())")
-  // Only now, as the graphics driver's own threads go on taking memory for a while after its first frame.
   let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
   let swapchain = try VulkanSwapchain.headless(
     context: context, size: PixelSize(width: 800, height: 800))

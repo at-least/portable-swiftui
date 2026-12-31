@@ -1,0 +1,215 @@
+#if os(Linux)
+  import CDispatchMainQueue
+  import CXKBCommon
+  import Glibc
+  import SwiftOneUI
+
+  /// Handles `wl_keyboard` keymap translation via `libxkbcommon` and key repeat via a Linux `timerfd`.
+  @MainActor
+  @safe
+  final class WaylandKeyboard {
+    private var context: OpaquePointer?
+    private var keymap: OpaquePointer?
+    private var state: OpaquePointer?
+
+    /// Non-blocking `CLOCK_MONOTONIC` timerfd monitored directly in the main `poll()` loop.
+    let repeatTimerFd: Int32
+    private var repeatRatePerSecond: Int32 = 25
+    private var repeatDelayMilliseconds: Int32 = 400
+    private var repeatingKeycode: UInt32?
+
+    private(set) var modifiers: KeyModifiers = []
+
+    init() throws {
+      let fd = timerfd_create(CLOCK_MONOTONIC, Int32(TFD_NONBLOCK | TFD_CLOEXEC))
+      guard fd >= 0 else {
+        let code = errno
+        throw PlatformError.systemCallFailed(
+          function: "timerfd_create", code: code, reason: unsafe String(cString: strerror(code)))
+      }
+      repeatTimerFd = fd
+      unsafe context = unsafe xkb_context_new(XKB_CONTEXT_NO_FLAGS)
+      guard unsafe context != nil else {
+        _ = close(fd)
+        throw PlatformError.systemCallFailed(
+          function: "xkb_context_new", code: 0, reason: "could not create xkbcommon context")
+      }
+    }
+
+    isolated deinit {
+      disarmRepeat()
+      _ = close(repeatTimerFd)
+      if let state = unsafe state { unsafe xkb_state_unref(state) }
+      if let keymap = unsafe keymap { unsafe xkb_keymap_unref(keymap) }
+      if let context = unsafe context { unsafe xkb_context_unref(context) }
+    }
+
+    func setRepeatInfo(rate: Int32, delay: Int32) {
+      repeatRatePerSecond = max(0, rate)
+      repeatDelayMilliseconds = max(0, delay)
+      if repeatRatePerSecond == 0 {
+        disarmRepeat()
+      }
+    }
+
+    func applyKeymap(format: UInt32, fd: Int32, size: UInt32) {
+      defer { _ = close(fd) }
+      guard format == 1, size > 0, let context = unsafe context else { return }
+      let mapped = unsafe mmap(nil, Int(size), PROT_READ, MAP_PRIVATE, fd, 0)
+      guard unsafe mapped != MAP_FAILED, let mapped = unsafe mapped else {
+        printNote("mmap failed while loading Wayland keymap")
+        return
+      }
+      defer { _ = unsafe munmap(mapped, Int(size)) }
+      let chars = unsafe mapped.assumingMemoryBound(to: CChar.self)
+      guard
+        let newKeymap = unsafe xkb_keymap_new_from_string(
+          context, chars, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS),
+        let newState = unsafe xkb_state_new(newKeymap)
+      else {
+        printNote("xkbcommon could not compile compositor keymap")
+        return
+      }
+      if let oldState = unsafe state { unsafe xkb_state_unref(oldState) }
+      if let oldKeymap = unsafe keymap { unsafe xkb_keymap_unref(oldKeymap) }
+      unsafe keymap = unsafe newKeymap
+      unsafe state = unsafe newState
+    }
+
+    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {
+      guard let state = unsafe state else { return }
+      _ = unsafe xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group)
+      var updated: KeyModifiers = []
+      if unsafe xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE)
+        > 0
+      {
+        updated.insert(.shift)
+      }
+      if unsafe xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0
+      {
+        updated.insert(.control)
+      }
+      if unsafe xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0
+      {
+        updated.insert(.option)
+      }
+      if unsafe xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0
+      {
+        updated.insert(.command)
+      }
+      modifiers = updated
+    }
+
+    func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] {
+      let xkbKeycode = evdevKeycode &+ 8
+      if !pressed {
+        if repeatingKeycode == xkbKeycode { disarmRepeat() }
+        if let key = translateKey(xkbKeycode: xkbKeycode) {
+          return [.keyUp(key, modifiers)]
+        }
+        return []
+      }
+
+      if shouldRepeat(xkbKeycode: xkbKeycode) {
+        armRepeat(xkbKeycode: xkbKeycode)
+      } else {
+        disarmRepeat()
+      }
+      return eventsForPress(xkbKeycode: xkbKeycode)
+    }
+
+    func handleRepeatTimer() -> [WindowEvent] {
+      var expirations: UInt64 = 0
+      let bytes = unsafe read(repeatTimerFd, &expirations, MemoryLayout<UInt64>.size)
+      guard bytes == MemoryLayout<UInt64>.size, expirations > 0, let keycode = repeatingKeycode
+      else {
+        return []
+      }
+      // Emit one repeat per wake to prevent unbounded backlog on a paused frame.
+      return eventsForPress(xkbKeycode: keycode)
+    }
+
+    func disarmRepeat() {
+      repeatingKeycode = nil
+      var spec = itimerspec(
+        it_interval: timespec(tv_sec: 0, tv_nsec: 0),
+        it_value: timespec(tv_sec: 0, tv_nsec: 0))
+      _ = unsafe timerfd_settime(repeatTimerFd, 0, &spec, nil)
+    }
+
+    private func shouldRepeat(xkbKeycode: UInt32) -> Bool {
+      guard repeatRatePerSecond > 0, let keymap = unsafe keymap else { return false }
+      return unsafe xkb_keymap_key_repeats(keymap, xkbKeycode) != 0
+    }
+
+    private func armRepeat(xkbKeycode: UInt32) {
+      repeatingKeycode = xkbKeycode
+      let delayNs = Int64(repeatDelayMilliseconds) * 1_000_000
+      let intervalNs = Int64(1_000_000_000) / Int64(max(1, repeatRatePerSecond))
+      var spec = itimerspec(
+        it_interval: timespec(
+          tv_sec: Int(intervalNs / 1_000_000_000), tv_nsec: Int(intervalNs % 1_000_000_000)),
+        it_value: timespec(
+          tv_sec: Int(delayNs / 1_000_000_000), tv_nsec: Int(delayNs % 1_000_000_000)))
+      _ = unsafe timerfd_settime(repeatTimerFd, 0, &spec, nil)
+    }
+
+    private func eventsForPress(xkbKeycode: UInt32) -> [WindowEvent] {
+      var events: [WindowEvent] = []
+      if let key = translateKey(xkbKeycode: xkbKeycode) {
+        events.append(.keyDown(key, modifiers))
+      }
+      if !modifiers.contains(.control), !modifiers.contains(.command),
+        let text = translateUTF8(xkbKeycode: xkbKeycode)
+      {
+        events.append(.textCommitted(text))
+      }
+      return events
+    }
+
+    private func translateKey(xkbKeycode: UInt32) -> Key? {
+      guard let state = unsafe state else { return nil }
+      let sym = unsafe xkb_state_key_get_one_sym(state, xkbKeycode)
+      switch Int32(bitPattern: sym) {
+      case XKB_KEY_Left: return .left
+      case XKB_KEY_Right: return .right
+      case XKB_KEY_Up: return .up
+      case XKB_KEY_Down: return .down
+      case XKB_KEY_Home: return .home
+      case XKB_KEY_End: return .end
+      case XKB_KEY_Page_Up: return .pageUp
+      case XKB_KEY_Page_Down: return .pageDown
+      case XKB_KEY_BackSpace: return .backspace
+      case XKB_KEY_Delete: return .delete
+      case XKB_KEY_Return, XKB_KEY_KP_Enter: return .enter
+      case XKB_KEY_Escape: return .escape
+      case XKB_KEY_Tab, XKB_KEY_ISO_Left_Tab: return .tab
+      case XKB_KEY_a, XKB_KEY_A: return .a
+      case XKB_KEY_c, XKB_KEY_C: return .c
+      case XKB_KEY_v, XKB_KEY_V: return .v
+      case XKB_KEY_x, XKB_KEY_X: return .x
+      case XKB_KEY_z, XKB_KEY_Z: return .z
+      default: return nil
+      }
+    }
+
+    private func translateUTF8(xkbKeycode: UInt32) -> String? {
+      guard let state = unsafe state else { return nil }
+      let needed = unsafe xkb_state_key_get_utf8(state, xkbKeycode, nil, 0)
+      guard needed > 0 else { return nil }
+      var buffer = [CChar](repeating: 0, count: Int(needed) + 1)
+      let written = buffer.withUnsafeMutableBufferPointer { ptr in
+        unsafe xkb_state_key_get_utf8(state, xkbKeycode, ptr.baseAddress, ptr.count)
+      }
+      guard written > 0 else { return nil }
+      let text = String(
+        decoding: buffer.prefix(Int(written)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+      // Filter ASCII control characters (Enter, Backspace, Escape, Tab are delivered as Key events).
+      guard !text.isEmpty, text.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F })
+      else {
+        return nil
+      }
+      return text
+    }
+  }
+#endif
