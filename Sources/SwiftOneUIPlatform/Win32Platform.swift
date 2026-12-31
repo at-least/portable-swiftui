@@ -86,7 +86,7 @@
       unsafe windowClass.lpfnWndProc = win32WindowProc
       unsafe windowClass.hInstance = unsafe hinstance
       unsafe windowClass.hCursor = unsafe LoadCursorW(nil, win32MakeIntResource(32512))
-      unsafe windowClass.lpszClassName = unsafe namePtr.baseAddress
+      unsafe windowClass.lpszClassName = namePtr.baseAddress
       return unsafe RegisterClassExW(&windowClass)
     }
     guard atom != 0 else {

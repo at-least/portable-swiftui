@@ -42,7 +42,7 @@
         return
       }
       utf16.withUnsafeBytes { source in
-        if let base = unsafe source.baseAddress {
+        if let base = source.baseAddress {
           unsafe locked.copyMemory(from: base, byteCount: byteCount)
         }
       }

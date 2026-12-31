@@ -1559,8 +1559,8 @@ private struct GVariantCursor {
           withWin32FilterSpecs(filters) { specsPtr, specCount in
             pathsBuffer.withUnsafeMutableBufferPointer { pathsPtr in
               errorBuffer.withUnsafeMutableBufferPointer { errPtr in
-                guard let pathsBase = unsafe pathsPtr.baseAddress,
-                  let errBase = unsafe errPtr.baseAddress
+                guard let pathsBase = pathsPtr.baseAddress,
+                  let errBase = errPtr.baseAddress
                 else { return Int32(-1) }
                 return unsafe swiftoneui_win32_open_file_dialog(
                   titlePtr,
@@ -1587,7 +1587,7 @@ private struct GVariantCursor {
         return .cancelled
       default:
         let message = errorBuffer.withUnsafeBufferPointer { ptr in
-          guard let base = unsafe ptr.baseAddress else { return "" }
+          guard let base = ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
         throw FileDialogError.executionFailed(status: status, stderr: message)
@@ -1605,8 +1605,8 @@ private struct GVariantCursor {
             withWin32FilterSpecs(filters) { specsPtr, specCount in
               pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
                 errorBuffer.withUnsafeMutableBufferPointer { errPtr in
-                  guard let pathBase = unsafe pathPtr.baseAddress,
-                    let errBase = unsafe errPtr.baseAddress
+                  guard let pathBase = pathPtr.baseAddress,
+                    let errBase = errPtr.baseAddress
                   else { return Int32(-1) }
                   return unsafe swiftoneui_win32_save_file_dialog(
                     titlePtr,
@@ -1628,7 +1628,7 @@ private struct GVariantCursor {
       switch status {
       case 0:
         let path = pathBuffer.withUnsafeBufferPointer { ptr in
-          guard let base = unsafe ptr.baseAddress else { return "" }
+          guard let base = ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
         return .selected([path])
@@ -1636,7 +1636,7 @@ private struct GVariantCursor {
         return .cancelled
       default:
         let message = errorBuffer.withUnsafeBufferPointer { ptr in
-          guard let base = unsafe ptr.baseAddress else { return "" }
+          guard let base = ptr.baseAddress else { return "" }
           return unsafe String(cString: base)
         }
         throw FileDialogError.executionFailed(status: status, stderr: message)
@@ -1733,7 +1733,7 @@ private struct GVariantCursor {
       let utf8 = text.utf8CString
       let pointer = unsafe UnsafeMutablePointer<CChar>.allocate(capacity: utf8.count)
       utf8.withUnsafeBufferPointer { source in
-        if let base = unsafe source.baseAddress {
+        if let base = source.baseAddress {
           unsafe pointer.initialize(from: base, count: utf8.count)
         }
       }

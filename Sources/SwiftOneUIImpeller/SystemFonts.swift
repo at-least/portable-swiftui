@@ -76,8 +76,8 @@ enum SystemFonts {
       let status = family.withCString { familyPtr in
         pathBuffer.withUnsafeMutableBufferPointer { pathPtr in
           foundBuffer.withUnsafeMutableBufferPointer { foundPtr in
-            guard let pathBase = unsafe pathPtr.baseAddress,
-              let foundBase = unsafe foundPtr.baseAddress
+            guard let pathBase = pathPtr.baseAddress,
+              let foundBase = foundPtr.baseAddress
             else { return Int32(1) }
             return unsafe swiftoneui_dwrite_find_font(
               familyPtr,
@@ -92,14 +92,14 @@ enum SystemFonts {
       }
       if status != 0 {
         let found = foundBuffer.withUnsafeBufferPointer { ptr -> String? in
-          guard let base = unsafe ptr.baseAddress else { return nil }
+          guard let base = ptr.baseAddress else { return nil }
           let text = unsafe String(cString: base)
           return text.isEmpty ? nil : text
         }
         throw .notOnThisSystem(family: family, weight: weight, found: found)
       }
       let path = pathBuffer.withUnsafeBufferPointer { ptr in
-        guard let base = unsafe ptr.baseAddress else { return "" }
+        guard let base = ptr.baseAddress else { return "" }
         return unsafe String(cString: base)
       }
       return Face(path: path, index: Int(faceIndex))
