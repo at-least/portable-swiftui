@@ -8,7 +8,8 @@ private final class WeakHostBox {
 
 /// Hosts a single `ViewGraph` surface inside a platform `Window`, wiring `@Observable` wakes,
 /// two-pass layout, `DrawOp` rendering, focus/environment updates, pointer events, keyboard
-/// navigation and activation, animation driving, scroll events, and window close teardown.
+/// navigation and editing shortcuts, IME text input and candidate-caret sync, clipboard routing,
+/// animation driving, scroll events, and window close teardown.
 @MainActor
 public final class ViewWindowHost {
   public let graph: ViewGraph
@@ -21,6 +22,8 @@ public final class ViewWindowHost {
   private let clockOrigin = ContinuousClock.now
   private var animationTask: Task<Void, Never>?
   private var isClosed = false
+  private var isTextInputStarted = false
+  private var lastReportedCaret: Rect?
 
   init<Content: View>(
     application: Application,
@@ -40,6 +43,7 @@ public final class ViewWindowHost {
       Task { @MainActor in
         guard hostBox.host?.isClosed != true else { return }
         window?.setNeedsDisplay()
+        hostBox.host?.syncTextInput()
         hostBox.host?.driveAnimationsIfNeeded()
       }
     }
@@ -57,6 +61,7 @@ public final class ViewWindowHost {
         surface: self.surfaceID,
         in: self.window.chromeLayout.contentRect.size)
       try self.textMeasurer.takeError()
+      self.syncTextInput()
       return ops
     }
 
@@ -75,6 +80,7 @@ public final class ViewWindowHost {
       isClosed = true
       animationTask?.cancel()
       animationTask = nil
+      stopTextInputIfStarted()
       graph.removeSurface(surfaceID)
       application.close(window)
       if stopOnClose {
@@ -84,11 +90,23 @@ public final class ViewWindowHost {
     }
 
     if Self.dispatchEvent(
-      event, to: graph, surfaceID: surfaceID, timestamp: monotonicSeconds())
+      event,
+      to: graph,
+      surfaceID: surfaceID,
+      timestamp: monotonicSeconds(),
+      readClipboard: { [weak self] in self?.application.clipboard ?? "" },
+      writeClipboard: { [weak self] text in self?.application.clipboard = text })
     {
       window.setNeedsDisplay()
     }
+    syncTextInput()
     driveAnimationsIfNeeded()
+  }
+
+  /// Synchronizes the platform IME session and candidate-window caret rectangle with `graph`.
+  public func syncTextInput() {
+    guard !isClosed else { return }
+    applyTextInputSync(caret: graph.activeTextInputCaretRect(for: surfaceID))
   }
 
   /// Starts a single `@MainActor` animation tick task (~60 Hz) while `surfaceID` has active tracks.
@@ -110,13 +128,17 @@ public final class ViewWindowHost {
   }
 
   /// Dispatches a non-closing `WindowEvent` to `graph` on `surfaceID` using monotonic `timestamp`
-  /// seconds. Returns `true` when actions were produced or graph state changed and a redraw is needed.
+  /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) interact with
+  /// `readClipboard` / `writeClipboard`. Returns `true` when actions were produced or graph state
+  /// changed and a redraw is needed.
   @discardableResult
   static func dispatchEvent(
     _ event: WindowEvent,
     to graph: ViewGraph,
     surfaceID: SurfaceID,
-    timestamp: Double
+    timestamp: Double,
+    readClipboard: () -> String = { "" },
+    writeClipboard: (String) -> Void = { _ in }
   ) -> Bool {
     switch event {
     case .focusChanged(let focused):
@@ -149,14 +171,73 @@ public final class ViewWindowHost {
       return !actions.isEmpty
 
     case .keyDown(let key, let modifiers):
-      guard let mapped = primitiveKey(for: key) else { return false }
-      return graph.sendKey(surface: surfaceID, mapped, shift: modifiers.contains(.shift))
+      let isClipboardShortcut =
+        (modifiers.contains(.control) || modifiers.contains(.command))
+        && !modifiers.contains(.option)
+        && !modifiers.contains(.shift)
+      if isClipboardShortcut {
+        switch key {
+        case .c:
+          if let text = graph.performClipboardCopy(surface: surfaceID) {
+            writeClipboard(text)
+            return true
+          }
+        case .x:
+          if let text = graph.performClipboardCut(surface: surfaceID) {
+            writeClipboard(text)
+            return true
+          }
+        case .v:
+          let text = readClipboard()
+          if !text.isEmpty, graph.performClipboardPaste(surface: surfaceID, text: text) {
+            return true
+          }
+        default:
+          break
+        }
+      }
+      return graph.sendKey(
+        surface: surfaceID,
+        primitiveKey(for: key),
+        modifiers: primitiveModifiers(for: modifiers))
+
+    case .textCommitted(let text):
+      return graph.sendTextCommitted(surface: surfaceID, text)
+
+    case .textComposing(let text, let selection):
+      return graph.sendTextComposing(surface: surfaceID, text, selection: selection)
 
     case .scroll(let deltaX, let deltaY, at: let point):
       return graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point)
 
-    case .keyUp, .textCommitted, .textComposing, .chromeChanged, .closeRequested:
+    case .keyUp, .chromeChanged, .closeRequested:
       return false
+    }
+  }
+
+  /// Updates IME session state for `nextCaret`, invoking `start`, `updateCaret`, or `stop` only on
+  /// state transitions.
+  static func syncTextInput(
+    caret nextCaret: Rect?,
+    isStarted: inout Bool,
+    lastReportedCaret: inout Rect?,
+    start: (Rect) throws -> Void,
+    updateCaret: (Rect) throws -> Void,
+    stop: () throws -> Void
+  ) rethrows {
+    if let nextCaret {
+      if !isStarted {
+        try start(nextCaret)
+        isStarted = true
+        lastReportedCaret = nextCaret
+      } else if lastReportedCaret != nextCaret {
+        try updateCaret(nextCaret)
+        lastReportedCaret = nextCaret
+      }
+    } else if isStarted {
+      try stop()
+      isStarted = false
+      lastReportedCaret = nil
     }
   }
 
@@ -186,6 +267,28 @@ public final class ViewWindowHost {
     return ticks
   }
 
+  private func stopTextInputIfStarted() {
+    applyTextInputSync(caret: nil)
+  }
+
+  private func applyTextInputSync(caret nextCaret: Rect?) {
+    do {
+      try Self.syncTextInput(
+        caret: nextCaret,
+        isStarted: &isTextInputStarted,
+        lastReportedCaret: &lastReportedCaret,
+        start: { try window.startTextInput(caret: $0) },
+        updateCaret: { try window.setTextInputCaret($0) },
+        stop: { try window.stopTextInput() })
+    } catch {
+      #if os(Linux)
+        application.recordFailure(error)
+      #else
+        printNote("text input session sync failed: \(error)")
+      #endif
+    }
+  }
+
   private func monotonicSeconds() -> Double {
     let elapsed = ContinuousClock.now - clockOrigin
     let components = elapsed.components
@@ -200,7 +303,7 @@ public final class ViewWindowHost {
     }
   }
 
-  private static func primitiveKey(for key: Key) -> PrimitiveKey? {
+  private static func primitiveKey(for key: Key) -> PrimitiveKey {
     switch key {
     case .tab: .tab
     case .space: .space
@@ -212,8 +315,25 @@ public final class ViewWindowHost {
     case .down: .down
     case .home: .home
     case .end: .end
-    case .pageUp, .pageDown, .backspace, .delete, .a, .c, .v, .x, .z: nil
+    case .pageUp: .pageUp
+    case .pageDown: .pageDown
+    case .backspace: .backspace
+    case .delete: .delete
+    case .a: .a
+    case .c: .c
+    case .v: .v
+    case .x: .x
+    case .z: .z
     }
+  }
+
+  private static func primitiveModifiers(for modifiers: KeyModifiers) -> PrimitiveKeyModifiers {
+    var result: PrimitiveKeyModifiers = []
+    if modifiers.contains(.shift) { result.insert(.shift) }
+    if modifiers.contains(.control) { result.insert(.control) }
+    if modifiers.contains(.option) { result.insert(.option) }
+    if modifiers.contains(.command) { result.insert(.command) }
+    return result
   }
 }
 
