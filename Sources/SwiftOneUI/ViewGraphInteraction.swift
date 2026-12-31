@@ -17,8 +17,25 @@ extension ViewGraph {
     let previousHovered = entry.pointerDispatcher.hoveredTarget
     let previousCaptured = entry.pointerDispatcher.capturedTarget
     let previousInside = entry.pointerDispatcher.isPointerInsideCapturedTarget
+    let previousFocused = entry.focusManager.focusedID
+    let wasUncaptured = previousCaptured == nil
 
     let actions = entry.pointerDispatcher.dispatch(event, in: tree)
+    if wasUncaptured, case .down(.primary, let position, _) = event {
+      if let hitID = tree.hitTest(position) {
+        if let hitNode = primitiveNodesByID[hitID],
+          let spec = hitNode.primitiveSpec,
+          spec.isFocusable,
+          spec.acceptsTextInput
+        {
+          _ = entry.focusManager.focus(hitID)
+        }
+      } else if !hitsDisabledControl(
+        at: position, in: root, ancestorClip: nil, ancestorDisabled: false)
+      {
+        _ = entry.focusManager.clearFocus()
+      }
+    }
     deliverPointerActions(
       actions,
       primitiveNodes: primitiveNodesByID,
@@ -28,6 +45,7 @@ extension ViewGraph {
       previousHovered != entry.pointerDispatcher.hoveredTarget
       || previousCaptured != entry.pointerDispatcher.capturedTarget
       || previousInside != entry.pointerDispatcher.isPointerInsideCapturedTarget
+      || previousFocused != entry.focusManager.focusedID
     if stateChanged {
       entry.needsLayout = true
       wakeHost()
@@ -39,23 +57,7 @@ extension ViewGraph {
   /// surface's `FocusManager` ring; other keys route to the focused `CustomPrimitiveView.handleKey`.
   @discardableResult
   public func sendKey(surface id: SurfaceID, _ key: PrimitiveKey, shift: Bool = false) -> Bool {
-    guard let entry = surfaces[id], let root = entry.rootNode else { return false }
-    if key == .tab {
-      let direction: FocusDirection = shift ? .backward : .forward
-      guard entry.focusManager.moveFocus(direction) != nil else { return false }
-      entry.needsLayout = true
-      wakeHost()
-      return true
-    }
-    guard let focused = entry.focusManager.focusedID else { return false }
-    guard let node = findNode(withPrimitiveID: focused, in: root),
-      node.isMounted,
-      node.lastEnvironment.isEnabled,
-      let spec = node.primitiveSpec
-    else {
-      return false
-    }
-    return spec.handleKey(key, shift)
+    sendKey(surface: id, key, modifiers: shift ? [.shift] : [])
   }
 
   /// Programmatically moves focus on `surfaceID` to `targetID` if it is focusable and enabled.
@@ -280,7 +282,7 @@ extension ViewGraph {
     }
   }
 
-  private func findNode(withPrimitiveID targetID: InteractionID, in node: Node) -> Node? {
+  internal func findNode(withPrimitiveID targetID: InteractionID, in node: Node) -> Node? {
     if node.primitiveSpec != nil && primitiveInteractionID(for: node) == targetID {
       return node
     }
@@ -290,6 +292,54 @@ extension ViewGraph {
       }
     }
     return nil
+  }
+
+  private func hitsDisabledControl(
+    at position: Point,
+    in node: Node,
+    ancestorClip: Rect?,
+    ancestorDisabled: Bool
+  ) -> Bool {
+    let effectiveClip: Rect?
+    switch node.paintSpec {
+    case .clipRect, .clipShape, .scrollClip:
+      if let ancestorClip {
+        guard let merged = intersectClipRects(ancestorClip, node.frame) else { return false }
+        effectiveClip = merged
+      } else {
+        effectiveClip = node.frame
+      }
+    default:
+      effectiveClip = ancestorClip
+    }
+    if let effectiveClip, !effectiveClip.contains(position) {
+      return false
+    }
+    let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
+    if isDisabled && (node.primitiveSpec != nil || node.tapAction != nil)
+      && node.frame.contains(position)
+    {
+      return true
+    }
+    for child in node.children
+    where hitsDisabledControl(
+      at: position,
+      in: child,
+      ancestorClip: effectiveClip,
+      ancestorDisabled: isDisabled)
+    {
+      return true
+    }
+    return false
+  }
+
+  private func intersectClipRects(_ a: Rect, _ b: Rect) -> Rect? {
+    let minX = max(a.x, b.x)
+    let minY = max(a.y, b.y)
+    let maxX = min(a.maxX, b.maxX)
+    let maxY = min(a.maxY, b.maxY)
+    guard maxX > minX && maxY > minY else { return nil }
+    return Rect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
   }
 
   private func countMountedNodes(from node: Node) -> Int {
