@@ -20,10 +20,17 @@ func mainThreadWaits() throws -> Int {
   return count
 }
 
-/// The names of this process's threads.
+/// The names of this process's threads, skipping any thread that exits between listing and reading.
 func threadNames() throws -> [String] {
-  try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted().map { thread in
-    let name = try String(contentsOfFile: "/proc/self/task/\(thread)/comm", encoding: .utf8)
-    return name.trimmingCharacters(in: .newlines)
+  try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted().compactMap {
+    thread in
+    do {
+      let name = try String(contentsOfFile: "/proc/self/task/\(thread)/comm", encoding: .utf8)
+      return name.trimmingCharacters(in: .newlines)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return nil
+    } catch let error as POSIXError where error.code == .ENOENT {
+      return nil
+    }
   }
 }
