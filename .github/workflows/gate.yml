@@ -12,7 +12,7 @@ jobs:
       systems: '["Linux"]'
 
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -42,15 +42,11 @@ jobs:
           $pcDir = "$env:GITHUB_WORKSPACE\.pkgconfig"
           New-Item -ItemType Directory -Force -Path $pcDir | Out-Null
           $pc = @"
-          prefix=C:/VulkanSDK/1.4.370.0
-          includedir=`${prefix}/Include
-          libdir=`${prefix}/Lib
-
           Name: Vulkan
           Description: Vulkan Loader
           Version: 1.4.370
-          Cflags: -I`${includedir}
-          Libs: -L`${libdir} -lvulkan-1
+          Cflags: -IC:/VulkanSDK/1.4.370.0/Include
+          Libs: -LC:/VulkanSDK/1.4.370.0/Lib -lvulkan-1
           "@
           [System.IO.File]::WriteAllText("$pcDir\vulkan.pc", $pc.Replace("`r`n", "`n"))
 

@@ -113,7 +113,7 @@ std::wstring utf8ToWide(const char *utf8) {
     return std::wstring();
   }
   std::wstring result(static_cast<size_t>(len), L'\0');
-  int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, result.data(), len);
+  int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, &result[0], len);
   if (written <= 0) {
     return std::wstring();
   }
@@ -132,7 +132,7 @@ std::string wideToUtf8(const wchar_t *wide) {
     return std::string();
   }
   std::string result(static_cast<size_t>(len), '\0');
-  int written = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, result.data(), len, nullptr, nullptr);
+  int written = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, &result[0], len, nullptr, nullptr);
   if (written <= 0) {
     return std::string();
   }
@@ -148,7 +148,7 @@ bool readLocalizedString(IDWriteLocalizedStrings *strings, UINT32 index, std::ws
     return false;
   }
   std::wstring buffer(static_cast<size_t>(length) + 1, L'\0');
-  if (FAILED(strings->GetString(index, buffer.data(), length + 1))) {
+  if (FAILED(strings->GetString(index, &buffer[0], length + 1))) {
     return false;
   }
   buffer.resize(length);
@@ -405,7 +405,7 @@ extern "C" int swiftoneui_dwrite_find_font(
       continue;
     }
     std::wstring pathBuf(static_cast<size_t>(pathLen) + 1, L'\0');
-    if (FAILED(localLoader->GetFilePathFromKey(refKey, refKeySize, pathBuf.data(), pathLen + 1))) {
+    if (FAILED(localLoader->GetFilePathFromKey(refKey, refKeySize, &pathBuf[0], pathLen + 1))) {
       continue;
     }
     std::string utf8Path = wideToUtf8(pathBuf.c_str());
