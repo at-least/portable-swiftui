@@ -131,6 +131,14 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     ).drawOps
   }
 
+  /// The width the graph's own measurer gives a toggle's title at the regular size.
+  private func measuredWidth(of title: String) -> Double {
+    let style = TextStyle(
+      families: SequoiaTheme.light.typography.families, size: metrics.fontSize, weight: .regular,
+      color: .black)
+    return FixedWidthTextMeasurer().measure(title, style: style, proposedWidth: nil).width
+  }
+
   /// The switch's track: its gradient fill and its hairline.
   private func track(_ ops: [DrawOp]) throws -> (fill: Shape, border: Border) {
     let fill = try #require(fills(ops).first { $0.rect.width == metrics.switchWidth })
@@ -255,21 +263,23 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     let switchNode = try #require(findNode(label: "Auto Sync", in: tree))
     let checkboxNode = try #require(findNode(label: "Beta Channel", in: tree))
 
-    // A switch is as wide as its track, the 9 pt gap and its title: the title starts the node and
-    // the track ends it.
+    // A switch is as wide as its track, the 9 pt gap and its title as the graph's measurer measures
+    // it: the title starts the node at its whole width, and the track ends the node.
     let switchTitle = try #require(text(ops, "Auto Sync"))
     let switchTrack = try #require(fills(ops).first { $0.rect.width == metrics.switchWidth })
     #expect(switchNode.info.bounds.x == switchTitle.x)
+    #expect(abs(switchTitle.width - measuredWidth(of: "Auto Sync")) < 1e-9)
     #expect(switchTrack.rect.x == switchTitle.x + switchTitle.width + 9)
     #expect(switchTrack.rect.maxX == switchNode.info.bounds.maxX)
     #expect(switchNode.info.bounds.width == metrics.switchWidth + 9 + switchTitle.width)
     #expect(switchNode.info.bounds.height == metrics.height)
 
-    // A checkbox is as wide as its box, the 6 pt gap and its title: the box starts the node and the
-    // title follows it.
+    // A checkbox is as wide as its box, the 6 pt gap and its title as the graph's measurer measures
+    // it: the box starts the node and the title, at its whole width, follows it.
     let checkboxTitle = try #require(text(ops, "Beta Channel"))
     let checkboxBox = try #require(fills(ops).first { $0.rect.width == metrics.checkboxSize })
     #expect(checkboxBox.rect.x == checkboxNode.info.bounds.x)
+    #expect(abs(checkboxTitle.width - measuredWidth(of: "Beta Channel")) < 1e-9)
     #expect(checkboxTitle.x == checkboxBox.rect.maxX + 6)
     #expect(
       checkboxNode.info.bounds.width - (metrics.checkboxSize + 6 + checkboxTitle.width) < 1e-9)
