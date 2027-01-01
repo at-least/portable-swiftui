@@ -276,12 +276,46 @@ struct EncoderAndSnapshotTests {
     try SnapshotBaselines.verifyPlatform(image, named: "sequoia-composite-card")
   }
 
-  @Test func `SnapshotBaselines resolves current platform directory`() {
+  /// Text is rasterized by the system's own font engine, so each system keeps its own copy of the same six text
+  /// baselines. One that a system lacks fails there alone, on that system's run only, so both sets are held to the
+  /// same names here, on both systems.
+  @Test func `per-system text baselines cover the same set on Linux and Windows`() throws {
     #expect(Machine.platformName == (Machine.isLinux ? "linux" : "windows"))
     #expect(SnapshotBaselines.platformDirectory.lastPathComponent == Machine.platformName)
     #expect(
       SnapshotBaselines.platformDirectory.deletingLastPathComponent()
         == SnapshotBaselines.sharedDirectory)
+
+    let textBaselineNames = [
+      "sequoia-composite-card",
+      "stage1-declarative-card",
+      "stage2-sequoia-dark",
+      "stage2-sequoia-light",
+      "stage3-gallery-dark",
+      "stage3-gallery-light",
+    ]
+    let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    for system in ["linux", "windows"] {
+      let directory = SnapshotBaselines.sharedDirectory.appending(
+        path: system, directoryHint: .isDirectory)
+      let present = try FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: nil
+      )
+      .filter { $0.pathExtension == "png" }
+      .map { $0.deletingPathExtension().lastPathComponent }
+      .sorted()
+      #expect(
+        present == textBaselineNames,
+        "Snapshots/\(system)/ holds the six text baselines, and only them")
+      for name in present {
+        let url = directory.appending(path: "\(name).png")
+        let bytes = try Data(contentsOf: url)
+        #expect(!bytes.isEmpty, "\(url.path) is not empty")
+        #expect(
+          Array(bytes.prefix(pngSignature.count)) == pngSignature,
+          "\(url.path) begins with the PNG signature")
+      }
+    }
   }
 
   @Test
