@@ -130,16 +130,20 @@ import Testing
     #expect(custom.pressedColor(for: .light).opacity == 0.8)
     #expect(custom.pressedColor(for: .dark).opacity == 0.9)
 
+    // A Dark prominent button casts the shadow measured of macOS 15.7.7, black at 0.42, which is darker than the
+    // theme's shadowColor, as a Light one's 0.24 is lighter than its (SequoiaButtonVisualTests holds both).
     let buttonOps = SequoiaButtonRenderer().render(
       title: "OK", style: .borderedProminent, frame: Rect(x: 0, y: 0, width: 64, height: 22),
       theme: dark, textMeasurer: FixedWidthTextMeasurer()
     ).drawOps
-    let shadowMatchesTheme = buttonOps.contains {
+    let darkProminentShadow = Color(red: 0, green: 0, blue: 0, opacity: 0.42)
+    #expect(darkProminentShadow.opacity > dark.colors.shadowColor.opacity)
+    let shadowMatchesDarkProminent = buttonOps.contains {
       if case .blurShadow(_, _, let continuous, _, _, _, let color) = $0 {
-        return continuous && color == dark.colors.shadowColor
+        return continuous && color == darkProminentShadow
       }
       return false
     }
-    #expect(shadowMatchesTheme)
+    #expect(shadowMatchesDarkProminent)
   }
 }

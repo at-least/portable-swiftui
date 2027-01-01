@@ -90,12 +90,9 @@ struct ControlViewsTests {
     )
     let ops = graph.render(surface: surface, in: Size(width: 200, height: 60))
     #expect(textFamilies(in: ops) == [["BundledSans"]])
-    let expectedDarkFill = SequoiaTheme(
-      colorScheme: .dark,
-      accentColor: .purple,
-      typography: SequoiaTypography(families: ["BundledSans"]),
-      radii: SequoiaRadii(window: 12, panel: 9, focusRingOutset: 2, focusRingLineWidth: 3)
-    ).colors.controlFill
+    // A bordered button's fill tells the dark scheme was resolved: the dark bezel's opaque gray, where the light
+    // one is white (SequoiaButtonVisualTests holds the colors).
+    let expectedDarkFill = Color(red: 95 / 255.0, green: 95 / 255.0, blue: 95 / 255.0)
     #expect(
       ops.contains { op in
         if case .fillSquircle(_, _, let color) = op { return color == expectedDarkFill }
@@ -374,17 +371,25 @@ struct ControlViewsTests {
     let ops = graph.render(surface: surface, in: Size(width: 280, height: 160))
     let tree = try #require(graph.accessibilityTree(for: surface))
 
-    // The button is the chrome behind its label: a destructive prominent fill under the label's own views, at least
-    // the control's height and the control's padding on either side of the label.
+    // The button is the chrome behind its label: the accent gradient any prominent button is filled with, on the
+    // bezel half a point inside the button's bounds, under the label's own views, at least the control's height and
+    // the control's padding on either side of the label.
     let button = try #require(findNode(role: .button, in: tree))
     let remove = try #require(findAccessibilityNode(label: "Remove", in: tree))
     #expect(button.info.bounds.height >= metrics.height)
     #expect(button.info.bounds.width >= remove.info.bounds.width + metrics.horizontalPadding * 2)
     #expect(remove.info.bounds.x == button.info.bounds.x + metrics.horizontalPadding)
     #expect(button.info.actions == [.press, .focus])
+    let bezel = SequoiaButtonRenderer.bezelRect(for: button.info.bounds)
     let buttonFill = ops.contains { op in
-      guard case .fillSquircle(let rect, _, let color) = op else { return false }
-      return rect == button.info.bounds && color == theme.colors.destructive
+      guard case .fillLinearGradient(let rect, _, _, let start, let end, let stops) = op else {
+        return false
+      }
+      return rect == bezel && start.y == bezel.y && end.y == bezel.maxY
+        && stops.map(\.color) == [
+          Color(red: 40 / 255.0, green: 125 / 255.0, blue: 1),
+          Color(red: 1 / 255.0, green: 100 / 255.0, blue: 1),
+        ]
     }
     #expect(buttonFill)
     #expect(
