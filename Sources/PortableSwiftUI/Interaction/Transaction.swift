@@ -19,6 +19,9 @@ public struct Transaction: Hashable, Sendable {
   /// view is being reconciled under, or an empty one.
   @MainActor public private(set) static var current = Transaction()
 
+  /// The animation a value changed under the transaction moves with, or `nil` where it is at its target at once.
+  var effectiveAnimation: Animation? { disablesAnimations ? nil : animation }
+
   /// Whether the transaction says anything that one made with nothing does not.
   var isEmpty: Bool { animation == nil && !disablesAnimations }
 

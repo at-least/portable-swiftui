@@ -565,7 +565,9 @@ extension ViewGraph {
   }
 
   private func emitDrawOps(from node: Node, in entry: SurfaceEntry, into ops: inout [DrawOp]) {
-    let children = node.children
+    // The nodes that are leaving are behind the ones in their place. A background or an overlay has none, as the types of
+    // both its children are part of its own.
+    let children = node.exitingNodes.map(\.node) + node.children
     switch node.paintSpec {
     case .passthrough:
       for child in children {
@@ -576,11 +578,14 @@ extension ViewGraph {
       ops.append(contentsOf: emit(node.frame))
 
     case .primitive:
-      if let primitive = node.primitiveSpec {
+      if node.isFrozen {
+        ops.append(contentsOf: node.drawnOps)
+      } else if let primitive = node.primitiveSpec {
         let interaction = interactionState(for: node, in: entry)
         var effectiveEnvironment = node.lastEnvironment
         effectiveEnvironment.appearsActive = interaction.appearsActive
-        ops.append(contentsOf: primitive.draw(node.frame, effectiveEnvironment, interaction))
+        node.drawnOps = primitive.draw(node.frame, effectiveEnvironment, interaction)
+        ops.append(contentsOf: node.drawnOps)
       }
 
     case .backgroundContainer:
@@ -638,6 +643,27 @@ extension ViewGraph {
         emitDrawOps(from: child, in: entry, into: &ops)
       }
       ops.append(.restore)
+
+    case .transition:
+      guard let look = transitionLook(of: node, in: entry),
+        look.transform.scaleX != 0, look.transform.scaleY != 0
+      else { return }
+      if let opacity = look.opacity {
+        let bounds = movedBounds(of: node, in: entry)?.union(node.frame) ?? node.frame
+        ops.append(.saveLayer(bounds: bounds, opacity: opacity))
+      }
+      if look.transform != .identity {
+        ops.append(.save)
+        ops.append(.translate(x: look.transform.translationX, y: look.transform.translationY))
+        if look.transform.scaleX != 1 || look.transform.scaleY != 1 {
+          ops.append(.scale(x: look.transform.scaleX, y: look.transform.scaleY))
+        }
+      }
+      for child in children {
+        emitDrawOps(from: child, in: entry, into: &ops)
+      }
+      if look.transform != .identity { ops.append(.restore) }
+      if look.opacity != nil { ops.append(.restore) }
 
     case .clipRect, .scrollClip:
       ops.append(.save)

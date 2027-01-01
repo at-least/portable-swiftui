@@ -164,7 +164,10 @@ extension ViewGraph {
   /// no longer its own: `handleTextInputEnded()` discards the composition it was showing.
   internal func notifyTextInputFocusEnded(for previousID: InteractionID?, in entry: SurfaceEntry) {
     guard let previousID, let root = entry.rootNode,
-      let node = findNode(withPrimitiveID: previousID, in: root),
+      let node = findNode(withPrimitiveID: previousID, in: root)
+        ?? exitingPrimitives(in: entry).first(where: {
+          primitiveInteractionID(for: $0) == previousID
+        }),
       let spec = node.primitiveSpec,
       spec.acceptsTextInput
     else {

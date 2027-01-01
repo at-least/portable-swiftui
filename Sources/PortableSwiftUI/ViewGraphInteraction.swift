@@ -167,12 +167,15 @@ extension ViewGraph {
   ///
   /// The times of the ticks are the only clock there is. The animation that `withAnimation`, `.animation(_:value:)` or
   /// `.transaction(_:)` gives an opacity, an offset or a scale starts in the `update()` that finds its new target, at the
-  /// time of the last tick while the surface is animating, and at the time of the next one where it was at rest.
+  /// time of the last tick while the surface is animating, and at the time of the next one where it was at rest. So do the
+  /// one of an `animatableData` and of a transition. A view whose removal ends with this tick is unmounted by it.
   @discardableResult
   public func tickAnimations(surface id: SurfaceID, at timestamp: Double) -> Bool {
     guard let entry = surfaces[id] else { return false }
     let updates = entry.animationTicker.tick(at: timestamp)
     let movedModifiers = entry.tickModifiers(at: timestamp)
+    updateAnimatingNodes(in: entry)
+    unmountExitedNodes(in: entry)
     guard !updates.isEmpty || movedModifiers else { return false }
     for (trackID, value) in updates {
       entry.setAnimationValue(value, for: trackID)
@@ -188,7 +191,7 @@ extension ViewGraph {
   }
 
   /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent, the content every sheet
-  /// and popover presents included.
+  /// and popover presents and the views whose removal a transition still draws included.
   public func mountedNodeCount(for surfaceID: SurfaceID) -> Int {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return 0 }
     return countMountedNodes(from: root)
@@ -232,6 +235,10 @@ extension ViewGraph {
     let hitTree = HitTestTree(roots: [target])
     let reconcileActions = entry.pointerDispatcher.reconcile(with: hitTree)
     if !reconcileActions.isEmpty {
+      // An exiting control is told that the pointer has left it, as it may come back with its state.
+      for node in exitingPrimitives(in: entry) {
+        primitiveNodesByID[primitiveInteractionID(for: node)] = node
+      }
       deliverPointerActions(reconcileActions, primitiveNodes: primitiveNodesByID, tapActions: [:])
     }
 
@@ -376,8 +383,20 @@ extension ViewGraph {
     return false
   }
 
+  /// The controls at and under the exiting nodes of `entry`.
+  internal func exitingPrimitives(in entry: SurfaceEntry) -> [Node] {
+    var found: [Node] = []
+    var rest = entry.parentsOfExitingNodes.values.flatMap { $0.exitingNodes.map(\.node) }
+    while let node = rest.popLast() {
+      if node.primitiveSpec != nil { found.append(node) }
+      rest.append(contentsOf: node.children)
+    }
+    return found
+  }
+
   private func countMountedNodes(from node: Node) -> Int {
     let presented = node.presentedChild.map { countMountedNodes(from: $0) } ?? 0
-    return node.children.reduce(1 + presented) { $0 + countMountedNodes(from: $1) }
+    let exiting = node.exitingNodes.reduce(0) { $0 + countMountedNodes(from: $1.node) }
+    return node.children.reduce(1 + presented + exiting) { $0 + countMountedNodes(from: $1) }
   }
 }
