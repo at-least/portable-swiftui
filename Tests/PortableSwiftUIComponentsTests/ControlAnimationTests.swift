@@ -71,7 +71,10 @@ private func toggleDrawOps(
 @Suite struct ControlAnimationTests {
   private let surfaceSize = Size(width: 240, height: 40)
 
-  @Test func `a Toggle mounts at rest with its thumb at the end isOn names, as a switch and as a checkbox`() throws
+  @Test
+  func
+    `a Toggle mounts at rest with its thumb at the end isOn names, as a switch and as a checkbox`()
+    throws
   {
     for style in [SequoiaToggleStyle.switch, .checkbox] {
       for isOn in [false, true] {
@@ -89,7 +92,8 @@ private func toggleDrawOps(
         let frame = node.info.bounds
         func drawn(thumbProgress: Double?) -> [DrawOp] {
           toggleDrawOps(
-            label: "Auto Save", isOn: isOn, style: style, thumbProgress: thumbProgress, frame: frame)
+            label: "Auto Save", isOn: isOn, style: style, thumbProgress: thumbProgress, frame: frame
+          )
         }
         #expect(ops == drawn(thumbProgress: isOn ? 1 : 0))
         #expect(ops == drawn(thumbProgress: nil))
@@ -98,7 +102,9 @@ private func toggleDrawOps(
     }
   }
 
-  @Test func `a Toggle of a label of other views mounts its indicator at rest with its thumb at the end isOn names`()
+  @Test
+  func
+    `a Toggle of a label of other views mounts its indicator at rest with its thumb at the end isOn names`()
     throws
   {
     for style in [SequoiaToggleStyle.switch, .checkbox] {
@@ -128,7 +134,9 @@ private func toggleDrawOps(
     }
   }
 
-  @Test func `ProgressView's initializers lay out one bar and tell its label and value to assistive technology`()
+  @Test
+  func
+    `ProgressView's initializers lay out one bar and tell its label and value to assistive technology`()
     throws
   {
     let metrics = SequoiaTheme.light.metrics(for: .regular)
@@ -139,14 +147,22 @@ private func toggleDrawOps(
       ("ProgressView(value: 0.4)", ProgressView(value: 0.4), "", "40%"),
       ("ProgressView(value: nil)", ProgressView(value: nil), "", "indeterminate"),
       ("ProgressView(value: 25, total: 50)", ProgressView(value: 25, total: 50), "", "50%"),
-      ("ProgressView(value: 0.4) { Text(\"Loading…\") }",
-        ProgressView(value: 0.4) { Text("Loading…") }, "Loading…", "40%"),
-      ("ProgressView(value: nil) { Text(\"Loading…\") }",
-        ProgressView(value: nil) { Text("Loading…") }, "Loading…", "indeterminate"),
-      ("ProgressView(\"Upload\", value: 25, total: 50, style: .linear)",
-        ProgressView("Upload", value: 25, total: 50, style: .linear), "Upload", "50%"),
-      ("ProgressView(\"Syncing\", value: nil, style: .linear)",
-        ProgressView("Syncing", value: nil, style: .linear), "Syncing", "indeterminate"),
+      (
+        "ProgressView(value: 0.4) { Text(\"Loading…\") }",
+        ProgressView(value: 0.4) { Text("Loading…") }, "Loading…", "40%"
+      ),
+      (
+        "ProgressView(value: nil) { Text(\"Loading…\") }",
+        ProgressView(value: nil) { Text("Loading…") }, "Loading…", "indeterminate"
+      ),
+      (
+        "ProgressView(\"Upload\", value: 25, total: 50, style: .linear)",
+        ProgressView("Upload", value: 25, total: 50, style: .linear), "Upload", "50%"
+      ),
+      (
+        "ProgressView(\"Syncing\", value: nil, style: .linear)",
+        ProgressView("Syncing", value: nil, style: .linear), "Syncing", "indeterminate"
+      ),
     ]
     for testCase in cases {
       let graph = ViewGraph()
@@ -168,7 +184,10 @@ private func toggleDrawOps(
     }
   }
 
-  @Test func `an indeterminate ProgressView's sweep waits out of its track at phase 0, crosses its middle at 0.5 and wraps back`() throws
+  @Test
+  func
+    `an indeterminate ProgressView's sweep waits out of its track at phase 0, crosses its middle at 0.5 and wraps back`()
+    throws
   {
     let graph = ViewGraph()
     let surface = graph.addSurface(ProgressView("Syncing").frame(width: 200, height: 12))
@@ -200,8 +219,11 @@ private func toggleDrawOps(
     let middle = try indicator(of: frame(at: 0.5))
     let threeQuarters = try indicator(of: frame(at: 0.75))
     // Rightwards across the track, the same width all the way, and over its middle at the half.
-    #expect(waiting.x < quarter.x && quarter.x < middle.x && middle.x < threeQuarters.x)
-    #expect(waiting.width == quarter.width && quarter.width == middle.width)
+    #expect(waiting.x < quarter.x)
+    #expect(quarter.x < middle.x)
+    #expect(middle.x < threeQuarters.x)
+    #expect(waiting.width == quarter.width)
+    #expect(quarter.width == middle.width)
     #expect(middle.width == threeQuarters.width)
     #expect(midX(middle) == midX(trackRect))
     // Phase 1 is phase 0 again, and a phase past 1 or below 0 is its wrap into 0..<1.
@@ -216,7 +238,9 @@ private func toggleDrawOps(
     #expect(frame(at: -0.25) == frame(at: 0.75))
   }
 
-  @Test func `an indeterminate ProgressView's track carries its sweep from 0 to 1, and the surface rests once it settles`()
+  @Test
+  func
+    `an indeterminate ProgressView's track carries its sweep from 0 to 1, and the surface rests once it settles`()
     throws
   {
     let graph = ViewGraph()
