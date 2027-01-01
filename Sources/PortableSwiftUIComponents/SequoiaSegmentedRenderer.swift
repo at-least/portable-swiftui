@@ -20,6 +20,57 @@ public struct RenderedSegmentedControl: Hashable, Sendable {
   }
 }
 
+/// The recessed track's and the selected pill's colors, as macOS 15.7.7 draws them, in sRGB: each
+/// gray is its byte over 255, and each gradient runs from the top of its shape to its bottom.
+private struct SegmentedColors: Sendable {
+  var trackFill: [GradientStop]
+  var trackBorder: [GradientStop]
+  var pillFill: Color
+  var pillFillPressed: Color
+  var pillFillInactive: Color
+  var pillFillDisabled: Color
+  var pillBorder: [GradientStop]
+  var pillBorderDisabled: [GradientStop]
+  var pillShadow: Color
+
+  static let light = SegmentedColors(
+    trackFill: grayStops((0xE2, 0), (0xE8, 0.15), (0xE8, 1)),
+    trackBorder: grayStops((0xDC, 0), (0xDF, 1)),
+    pillFill: gray(0xFF),
+    pillFillPressed: gray(0xEA),
+    pillFillInactive: Color(red: 1, green: 1, blue: 1, opacity: 0.70),
+    pillFillDisabled: gray(0xF6),
+    pillBorder: grayStops((0xD5, 0), (0xAD, 1)),
+    pillBorderDisabled: grayStops((0xE2, 0), (0xD0, 1)),
+    pillShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.12))
+
+  static let dark = SegmentedColors(
+    trackFill: grayStops((0x38, 0), (0x3C, 0.15), (0x3C, 1)),
+    trackBorder: grayStops((0x4C, 0), (0x55, 1)),
+    pillFill: gray(0x67),
+    pillFillPressed: gray(0x74),
+    pillFillInactive: gray(0x4A),
+    pillFillDisabled: gray(0x4C),
+    pillBorder: grayStops((0x83, 0), (0x55, 1)),
+    pillBorderDisabled: grayStops((0x5B, 0), (0x44, 1)),
+    pillShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.35))
+
+  static func of(_ colorScheme: ColorScheme) -> SegmentedColors {
+    colorScheme == .light ? light : dark
+  }
+}
+
+/// The gradient that puts the gray of each byte at its location.
+private func grayStops(_ byteAndLocation: (byte: UInt8, location: Double)...) -> [GradientStop] {
+  byteAndLocation.map { GradientStop(color: gray($0.byte), location: $0.location) }
+}
+
+/// The sRGB gray of `byte`: each of its components is `byte / 255.0`.
+private func gray(_ byte: UInt8) -> Color {
+  let component = Double(byte) / 255.0
+  return Color(red: component, green: component, blue: component)
+}
+
 /// Pure-Swift renderer and hit-tester for macOS 15 Sequoia N-segment controls.
 public struct SequoiaSegmentedRenderer: Sendable {
   public init() {}
@@ -61,17 +112,22 @@ public struct SequoiaSegmentedRenderer: Sendable {
   ) -> RenderedSegmentedControl {
     let metrics = theme.metrics(for: size)
     let outerRadius = theme.radii.control(for: size)
+    let colors = SegmentedColors.of(theme.colorScheme)
     let validSelected: Int? =
       if let selectedIndex, segments.indices.contains(selectedIndex) { selectedIndex } else { nil }
     let rects = segmentRects(count: segments.count, in: frame)
 
+    // The recessed track: its fill, then the hairline inside its edge.
     var ops: [DrawOp] = [
-      .fillSquircle(frame, cornerRadius: outerRadius, theme.colors.segmentedBackground),
-      .strokeSquircle(
+      .fillLinearGradient(
         frame,
         cornerRadius: outerRadius,
-        lineWidth: 0.5,
-        state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder),
+        continuous: true,
+        start: Point(x: frame.x, y: frame.y),
+        end: Point(x: frame.x, y: frame.maxY),
+        stops: colors.trackFill),
+      .innerBorder(
+        frame, cornerRadius: outerRadius, continuous: true, width: 0.5, stops: colors.trackBorder),
     ]
 
     // Dividers between adjacent unselected segments (Sequoia hides dividers touching the selected pill).
@@ -90,7 +146,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
       }
     }
 
-    let pillInset = 1.5
+    let pillInset = 1.0
     let innerRadius = max(1, outerRadius - pillInset)
 
     // Subtle hover/press highlight on an unselected segment.
@@ -111,7 +167,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
       }
     }
 
-    // Selected segment elevated pill.
+    // Selected segment elevated pill: its shadow, its fill, then its hairline.
     if let selected = validSelected {
       let seg = rects[selected]
       let pillRect = Rect(
@@ -126,27 +182,28 @@ public struct SequoiaSegmentedRenderer: Sendable {
             cornerRadius: innerRadius,
             continuous: true,
             offset: Point(x: 0, y: 0.5),
-            blurSigma: 1.5,
+            blurSigma: 1.0,
             spread: 0,
-            theme.colors.shadowColor))
+            colors.pillShadow))
       }
       let pillFill: Color
       if state.isDisabled {
-        pillFill = theme.colors.controlFillDisabled
+        pillFill = colors.pillFillDisabled
       } else if !state.appearsActive {
-        pillFill = scaleAlpha(theme.colors.segmentedSelectedFill, by: 0.7)
+        pillFill = colors.pillFillInactive
       } else if pressedIndex == selected {
-        pillFill = theme.colors.controlFillPressed
+        pillFill = colors.pillFillPressed
       } else {
-        pillFill = theme.colors.segmentedSelectedFill
+        pillFill = colors.pillFill
       }
       ops.append(.fillSquircle(pillRect, cornerRadius: innerRadius, pillFill))
       ops.append(
-        .strokeSquircle(
+        .innerBorder(
           pillRect,
           cornerRadius: innerRadius,
-          lineWidth: 0.5,
-          state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder))
+          continuous: true,
+          width: 0.5,
+          stops: state.isDisabled ? colors.pillBorderDisabled : colors.pillBorder))
     }
 
     if state.showsFocusRing {

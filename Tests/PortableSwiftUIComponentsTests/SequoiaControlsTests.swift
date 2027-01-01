@@ -473,7 +473,8 @@ import Testing
     }.count
     #expect(dividerCount == 1)
 
-    // Container, hover pill, selected pill, and focus ring use squircles + continuous blurShadow.
+    // The hover pill, the selected pill and the focus ring are squircles, the selected pill casts a continuous
+    // blurShadow, and the track and the selected pill carry inner borders: the focus ring alone is stroked.
     #expect(
       !rendered.drawOps.contains {
         if case .shadow = $0 { return true }
@@ -488,12 +489,17 @@ import Testing
       rendered.drawOps.filter {
         if case .fillSquircle = $0 { return true }
         return false
-      }.count == 3)
+      }.count == 2)
     #expect(
       rendered.drawOps.filter {
         if case .strokeSquircle = $0 { return true }
         return false
-      }.count == 3)
+      }.count == 1)
+    #expect(
+      rendered.drawOps.filter {
+        if case .innerBorder = $0 { return true }
+        return false
+      }.count == 2)
 
     #expect(rendered.accessibility.role == .group)
     #expect(rendered.accessibility.value == "Grid")
