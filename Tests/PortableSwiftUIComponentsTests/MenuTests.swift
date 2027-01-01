@@ -497,10 +497,16 @@ struct MenuTests {
       #expect(
         delete == Rect(x: popover.x, y: popover.y + 49, width: popover.width, height: 22), scheme)
 
-      // The button is drawn pressed while its menu is open.
+      // The button is drawn pressed while its menu is open: its bezel, half a point inside its bounds, in the
+      // pressed fill of its appearance (SequoiaButtonVisualTests holds the colors).
+      let pressedFill =
+        theme.colorScheme == .light
+        ? theme.colors.controlFillPressed
+        : Color(red: 120 / 255.0, green: 120 / 255.0, blue: 120 / 255.0)
       let material = SequoiaMaterialSurface().style(for: .popover, theme: theme)
       #expect(
-        squircleFills(of: theme.colors.controlFillPressed, in: ops) == [trigger], scheme)
+        squircleFills(of: pressedFill, in: ops) == [SequoiaButtonRenderer.bezelRect(for: trigger)],
+        scheme)
       // The material of the popover role at the panel's corner radius: one shadow, the blur and the hairline.
       var shadows = 0
       for op in ops {

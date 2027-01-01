@@ -1,9 +1,9 @@
 public import PortableSwiftUI
 
 /// The looks of a macOS 15 Sequoia button: a bordered one on the control fill, a prominent one filled with the accent
-/// color, and a plain one with no fill until it is hovered or pressed. What a destructive button looks like is its
-/// `ButtonRole`, not a style: a prominent one is filled with the destructive color, and a bordered or plain one
-/// writes its title in it.
+/// blue gradient, and a plain one with no fill until it is hovered or pressed. What a destructive button looks like
+/// is its `ButtonRole`, not a style: a prominent one is filled with the accent blue like any prominent one, and a
+/// bordered or plain one writes its title in the destructive color.
 public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
   case bordered
   case borderedProminent
@@ -11,12 +11,38 @@ public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
 }
 
 /// Pure-Swift renderer for macOS 15 Sequoia push buttons, emitting `[DrawOp]` and `AccessibilityInfo`.
+///
+/// The bezel, the fill with its inner border and its shadow, is painted half a point inside the top and the bottom of
+/// a frame at least 20 pt tall, centered in it, and the focus ring goes around the bezel; the frame stays the
+/// accessibility bounds and the title's capitals are centered in the bezel. The colors are the sRGB ones measured of
+/// macOS 15.7.7, Light and Dark. In a window that is not active a prominent button is painted as a bordered one.
 public struct SequoiaButtonRenderer: Sendable {
   public init() {}
 
-  /// Draws the button titled `title` in `frame`, the title's capital letters centered in it by what `textMeasurer`
-  /// measures of them. A `role` of `.destructive` recolors the fill of a prominent button and the title of a bordered or
-  /// plain one, as `SequoiaButtonStyle` says; `.cancel` and `nil` look the same.
+  /// How far the bezel lies inside the top and the bottom of a frame tall enough for it.
+  public static let bezelInset: Double = 0.5
+
+  /// The shortest frame whose bezel is inset; a shorter one is its own bezel.
+  public static let bezelInsetMinimumHeight: Double = 20
+
+  /// The width of the inner border of every bezel that has one.
+  public static let borderWidth: Double = 0.5
+
+  /// The rect of the bezel: `frame`, inset by `bezelInset` at the top and the bottom where it is at least
+  /// `bezelInsetMinimumHeight` tall, and `frame` itself where it is shorter.
+  public static func bezelRect(for frame: Rect) -> Rect {
+    guard frame.height >= bezelInsetMinimumHeight else { return frame }
+    return Rect(
+      x: frame.x,
+      y: frame.y + bezelInset,
+      width: frame.width,
+      height: frame.height - bezelInset * 2)
+  }
+
+  /// Draws the button titled `title` in `frame`, the title's capital letters centered in the bezel by what
+  /// `textMeasurer` measures of them. A `role` of `.destructive` recolors the title of a bordered or plain button,
+  /// as `SequoiaButtonStyle` says; a prominent one looks the same whatever its role, and `.cancel` and `nil` look the
+  /// same.
   @MainActor
   public func render(
     title: String,
@@ -30,42 +56,53 @@ public struct SequoiaButtonRenderer: Sendable {
   ) -> RenderedControl {
     let metrics = theme.metrics(for: size)
     let cornerRadius = theme.radii.control(for: size)
+    let bezelRect = Self.bezelRect(for: frame)
+    let look = Self.look(for: style, role: role, state: state, theme: theme)
+    let bezel = look.bezel
     var ops: [DrawOp] = []
 
-    let fillColor = resolveFillColor(style: style, role: role, state: state, theme: theme)
-    let borderColor = resolveBorderColor(style: style, role: role, state: state, theme: theme)
-    let textColor = resolveTextColor(style: style, role: role, state: state, theme: theme)
-
-    if let fillColor {
-      if style != .plain && !state.isDisabled && !state.isPressed {
-        // An accent prominent button casts the deeper shadow of the two; a bordered button and a destructive prominent
-        // one the shallower.
-        let castsProminentShadow = style == .borderedProminent && role != .destructive
-        ops.append(
-          .blurShadow(
-            frame,
-            cornerRadius: cornerRadius,
-            continuous: true,
-            offset: Point(x: 0, y: castsProminentShadow ? 1.0 : 0.5),
-            blurSigma: castsProminentShadow ? 2.5 : 1.5,
-            spread: 0,
-            theme.colors.shadowColor))
-      }
-      ops.append(.fillSquircle(frame, cornerRadius: cornerRadius, fillColor))
+    if let shadow = bezel.shadow {
+      ops.append(
+        .blurShadow(
+          bezelRect,
+          cornerRadius: cornerRadius,
+          continuous: true,
+          offset: shadow.offset,
+          blurSigma: shadow.blurSigma,
+          spread: 0,
+          shadow.color))
     }
 
-    if let borderColor {
+    switch bezel.fill {
+    case .solid(let color):
+      ops.append(.fillSquircle(bezelRect, cornerRadius: cornerRadius, color))
+    case .gradient(let stops):
       ops.append(
-        .strokeSquircle(frame, cornerRadius: cornerRadius, lineWidth: 1, borderColor))
+        .fillLinearGradient(
+          bezelRect,
+          cornerRadius: cornerRadius,
+          continuous: true,
+          start: Point(x: bezelRect.x, y: bezelRect.y),
+          end: Point(x: bezelRect.x, y: bezelRect.maxY),
+          stops: stops))
+    case nil:
+      break
+    }
+
+    if let border = bezel.border {
+      ops.append(
+        .innerBorder(
+          bezelRect, cornerRadius: cornerRadius, continuous: true, width: Self.borderWidth,
+          stops: border))
     }
 
     if state.showsFocusRing {
       let outset = theme.radii.focusRingOutset
       let ringRect = Rect(
-        x: frame.x - outset,
-        y: frame.y - outset,
-        width: frame.width + outset * 2,
-        height: frame.height + outset * 2)
+        x: bezelRect.x - outset,
+        y: bezelRect.y - outset,
+        width: bezelRect.width + outset * 2,
+        height: bezelRect.height + outset * 2)
       ops.append(
         .strokeSquircle(
           ringRect,
@@ -79,11 +116,12 @@ public struct SequoiaButtonRenderer: Sendable {
         families: theme.typography.families,
         size: metrics.fontSize,
         weight: titleWeight(for: style, role: role),
-        color: textColor)
+        color: look.textColor)
       let textX = frame.x + metrics.horizontalPadding
       let textWidth = max(0, frame.width - metrics.horizontalPadding * 2)
       let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
-      let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+      let textY =
+        bezelRect.y + (bezelRect.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
     }
 
@@ -98,116 +136,204 @@ public struct SequoiaButtonRenderer: Sendable {
     return RenderedControl(drawOps: ops, accessibility: accessibility)
   }
 
-  /// The weight of the title: semibold on an accent prominent button, medium on a destructive prominent one, and
+  /// The weight of the title: semibold on a prominent button of either role, as its width is measured too, and
   /// regular on a bordered or plain one.
   public func titleWeight(for style: SequoiaButtonStyle, role: ButtonRole? = nil) -> FontWeight {
-    switch style {
-    case .borderedProminent:
-      role == .destructive ? .medium : .semibold
-    case .bordered, .plain:
-      .regular
+    style == .borderedProminent ? .semibold : .regular
+  }
+
+  // MARK: - What a button is painted with
+
+  /// What a button paints: its bezel, and the color of its title.
+  private struct Look {
+    var bezel: Bezel
+    var textColor: Color
+  }
+
+  /// What a bezel is painted with, in the order it is painted: the shadow, the fill and the inner border.
+  private struct Bezel {
+    var shadow: Shadow? = nil
+    var fill: Fill? = nil
+    var border: [GradientStop]? = nil
+  }
+
+  /// The shadow a bezel casts.
+  private struct Shadow {
+    var offset: Point
+    var blurSigma: Double
+    var color: Color
+
+    /// The shadow a bezel casts half a point below itself.
+    init(blurSigma: Double, color: Color) {
+      self.offset = Point(x: 0, y: 0.5)
+      self.blurSigma = blurSigma
+      self.color = color
     }
   }
 
-  private func resolveFillColor(
-    style: SequoiaButtonStyle,
+  private enum Fill {
+    case solid(Color)
+    /// A gradient from the top of the bezel to its bottom.
+    case gradient([GradientStop])
+  }
+
+  /// The colors of one appearance, measured of macOS 15.7.7 in sRGB; the Light hover and pressed fills of a bordered
+  /// button are the theme's own shades.
+  private struct Palette {
+    var borderedFill: Color
+    var borderedFillHover: Color
+    var borderedFillPressed: Color
+    var borderedFillDisabled: Color
+    var borderedBorder: [GradientStop]
+    var borderedBorderDisabled: [GradientStop]
+    var borderedShadow: Color
+    var prominentStops: [GradientStop]
+    var prominentBorder: [GradientStop]
+    var prominentShadow: Color
+
+    static func of(_ theme: SequoiaTheme) -> Palette {
+      switch theme.colorScheme {
+      case .light:
+        Palette(
+          borderedFill: srgb(0xFF_FF_FF),
+          borderedFillHover: theme.colors.controlFillHover,
+          borderedFillPressed: theme.colors.controlFillPressed,
+          borderedFillDisabled: srgb(0xF6_F6_F6),
+          borderedBorder: vertical(srgb(0xDC_DC_DC), srgb(0xBB_BB_BB)),
+          borderedBorderDisabled: vertical(srgb(0xE0_E0_E0), srgb(0xD0_D0_D0)),
+          borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.10),
+          prominentStops: vertical(srgb(0x28_7D_FF), srgb(0x01_64_FF)),
+          prominentBorder: vertical(
+            Color(red: 1, green: 1, blue: 1, opacity: 0.18),
+            Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
+          prominentShadow: Color(red: 0, green: 0.306, blue: 0.769, opacity: 0.24))
+      case .dark:
+        Palette(
+          borderedFill: srgb(0x5F_5F_5F),
+          borderedFillHover: srgb(0x6B_6B_6B),
+          borderedFillPressed: srgb(0x78_78_78),
+          borderedFillDisabled: srgb(0x4C_4C_4C),
+          borderedBorder: vertical(srgb(0x7F_7F_7F), srgb(0x55_55_55)),
+          borderedBorderDisabled: vertical(srgb(0x5B_5B_5B), srgb(0x44_44_44)),
+          borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.38),
+          prominentStops: vertical(srgb(0x17_68_E5), srgb(0x14_5C_CC)),
+          prominentBorder: vertical(srgb(0x5D_96_EE), srgb(0x10_49_A6)),
+          prominentShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.42))
+      }
+    }
+  }
+
+  /// How far a hovered prominent gradient is blended toward white, and a pressed one toward black. Not measured: a
+  /// slight lightening and darkening, as macOS 15.7.7 shows.
+  private static let prominentHoverLightening = 0.10
+  private static let prominentPressDarkening = 0.12
+
+  private static func look(
+    for style: SequoiaButtonStyle,
     role: ButtonRole?,
     state: ControlState,
     theme: SequoiaTheme
-  ) -> Color? {
+  ) -> Look {
+    let palette = Palette.of(theme)
+    let bezel: Bezel
+    let textColor: Color
     switch style {
-    case .borderedProminent where role == .destructive:
-      if state.isDisabled {
-        return scaleAlpha(theme.colors.destructive, by: 0.35)
-      }
-      if !state.appearsActive {
-        return theme.colors.controlFill
-      }
-      if state.isPressed {
-        return theme.colors.destructivePressed
-      }
-      if state.isHovered {
-        return blendColors(theme.colors.destructive, theme.colors.labelOnAccent, t: 0.08)
-      }
-      return theme.colors.destructive
-
+    case .borderedProminent where state.appearsActive:
+      bezel = prominent(state: state, palette: palette)
+      textColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelOnAccent
     case .borderedProminent:
-      if state.isDisabled {
-        return theme.colors.controlFillDisabled
-      }
-      if !state.appearsActive {
-        return theme.colors.controlFill
-      }
-      if state.isPressed {
-        return theme.colors.accentPressed
-      }
-      if state.isHovered {
-        return blendColors(theme.colors.accent, theme.colors.labelOnAccent, t: 0.08)
-      }
-      return theme.colors.accent
-
+      // In a window that is not active a prominent button is painted as a bordered one, its title in the primary
+      // color whatever its role.
+      bezel = bordered(state: state, palette: palette)
+      textColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary
     case .bordered:
-      if state.isDisabled {
-        return theme.colors.controlFillDisabled
-      }
-      if state.isPressed {
-        return theme.colors.controlFillPressed
-      }
-      if state.isHovered {
-        return theme.colors.controlFillHover
-      }
-      return theme.colors.controlFill
-
+      bezel = bordered(state: state, palette: palette)
+      textColor = titleColor(role: role, state: state, theme: theme)
     case .plain:
-      if state.isDisabled {
-        return nil
+      var plain = Bezel()
+      if !state.isDisabled {
+        if state.isPressed {
+          plain.fill = .solid(theme.colors.controlFillPressed)
+        } else if state.isHovered {
+          plain.fill = .solid(theme.colors.segmentedBackground)
+        }
       }
-      if state.isPressed {
-        return theme.colors.controlFillPressed
-      }
-      if state.isHovered {
-        return theme.colors.segmentedBackground
-      }
-      return nil
+      bezel = plain
+      textColor = titleColor(role: role, state: state, theme: theme)
     }
+    return Look(bezel: bezel, textColor: textColor)
   }
 
-  private func resolveBorderColor(
-    style: SequoiaButtonStyle,
-    role: ButtonRole?,
-    state: ControlState,
-    theme: SequoiaTheme
-  ) -> Color? {
-    switch style {
-    case .borderedProminent where role == .destructive:
-      if state.isDisabled { return theme.colors.controlBorderDisabled }
-      if !state.appearsActive { return theme.colors.controlBorder }
-      return nil
-    case .borderedProminent:
-      if state.isDisabled { return theme.colors.controlBorderDisabled }
-      if !state.appearsActive { return theme.colors.controlBorder }
-      return scaleAlpha(theme.colors.labelOnAccent, by: 0.22)
-    case .bordered:
-      return state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder
-    case .plain:
-      return nil
-    }
-  }
-
-  private func resolveTextColor(
-    style: SequoiaButtonStyle,
-    role: ButtonRole?,
-    state: ControlState,
-    theme: SequoiaTheme
-  ) -> Color {
+  /// A bordered button's bezel: filled and hairlined in its state's colors, casting its shadow where it is neither
+  /// pressed nor disabled.
+  private static func bordered(state: ControlState, palette: Palette) -> Bezel {
+    var bezel = Bezel()
     if state.isDisabled {
-      return theme.colors.labelDisabled
+      bezel.fill = .solid(palette.borderedFillDisabled)
+      bezel.border = palette.borderedBorderDisabled
+      return bezel
     }
-    switch style {
-    case .borderedProminent:
-      return state.appearsActive ? theme.colors.labelOnAccent : theme.colors.labelPrimary
-    case .bordered, .plain:
-      return role == .destructive ? theme.colors.destructive : theme.colors.labelPrimary
+    if state.isPressed {
+      bezel.fill = .solid(palette.borderedFillPressed)
+    } else {
+      bezel.fill = .solid(state.isHovered ? palette.borderedFillHover : palette.borderedFill)
+      bezel.shadow = Shadow(blurSigma: 1.0, color: palette.borderedShadow)
     }
+    bezel.border = palette.borderedBorder
+    return bezel
+  }
+
+  /// A prominent button's bezel in an active window: the accent gradient under its hairline, casting its shadow
+  /// where it is not pressed; disabled, it is the disabled bordered bezel.
+  private static func prominent(state: ControlState, palette: Palette) -> Bezel {
+    var bezel = Bezel()
+    if state.isDisabled {
+      bezel.fill = .solid(palette.borderedFillDisabled)
+      bezel.border = palette.borderedBorderDisabled
+      return bezel
+    }
+    if state.isPressed {
+      bezel.fill = .gradient(
+        palette.prominentStops.map { blended($0, toward: .black, by: prominentPressDarkening) })
+    } else {
+      if state.isHovered {
+        bezel.fill = .gradient(
+          palette.prominentStops.map { blended($0, toward: .white, by: prominentHoverLightening) })
+      } else {
+        bezel.fill = .gradient(palette.prominentStops)
+      }
+      bezel.shadow = Shadow(blurSigma: 1.5, color: palette.prominentShadow)
+    }
+    bezel.border = palette.prominentBorder
+    return bezel
+  }
+
+  /// The title color of a bordered or plain button: the label's disabled color when it is disabled, the destructive
+  /// color for a destructive one, and the primary label color otherwise.
+  private static func titleColor(role: ButtonRole?, state: ControlState, theme: SequoiaTheme)
+    -> Color
+  {
+    if state.isDisabled { return theme.colors.labelDisabled }
+    return role == .destructive ? theme.colors.destructive : theme.colors.labelPrimary
+  }
+
+  private static func blended(_ stop: GradientStop, toward color: Color, by t: Double)
+    -> GradientStop
+  {
+    GradientStop(color: blendColors(stop.color, color, t: t), location: stop.location)
+  }
+
+  /// The gradient from `top` at 0 to `bottom` at 1.
+  private static func vertical(_ top: Color, _ bottom: Color) -> [GradientStop] {
+    [GradientStop(color: top, location: 0), GradientStop(color: bottom, location: 1)]
+  }
+
+  /// The sRGB color that `#RRGGBB` names, each byte over 255.
+  private static func srgb(_ rgb: UInt32, opacity: Double = 1) -> Color {
+    Color(
+      red: Double((rgb >> 16) & 0xFF) / 255.0,
+      green: Double((rgb >> 8) & 0xFF) / 255.0,
+      blue: Double(rgb & 0xFF) / 255.0,
+      opacity: opacity)
   }
 }
