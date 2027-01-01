@@ -61,7 +61,8 @@ public struct SequoiaTextFieldRenderer: Sendable {
     textMeasurer: any TextMeasurer
   ) -> RenderedTextField {
     let metrics = theme.metrics(for: size)
-    let cornerRadius = resolveCornerRadius(style: style, size: size, frame: frame, theme: theme)
+    // Every style but a plain one draws the control's rounded rectangle, a search field no less than a bordered one.
+    let cornerRadius = theme.radii.control(for: size)
     let showsClear = style == .search && showsClearButton && !text.isEmpty && !state.isDisabled
     let clearButtonRect: Rect? = showsClear ? makeClearButtonRect(in: frame) : nil
 
@@ -322,20 +323,6 @@ public struct SequoiaTextFieldRenderer: Sendable {
     return TextPosition(endOf: text)
   }
 
-  private func resolveCornerRadius(
-    style: SequoiaTextFieldStyle,
-    size: ControlSize,
-    frame: Rect,
-    theme: SequoiaTheme
-  ) -> Double {
-    switch style {
-    case .roundedBorder, .plain:
-      theme.radii.control(for: size)
-    case .search:
-      frame.height * 0.5
-    }
-  }
-
   private func drawContainer(
     style: SequoiaTextFieldStyle,
     cornerRadius: Double,
@@ -344,29 +331,12 @@ public struct SequoiaTextFieldRenderer: Sendable {
     theme: SequoiaTheme,
     into ops: inout [DrawOp]
   ) {
-    switch style {
-    case .roundedBorder:
-      let fillColor =
-        state.isDisabled ? theme.colors.controlFillDisabled : theme.colors.controlBackground
-      let borderColor =
-        state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder
-      ops.append(.fillSquircle(frame, cornerRadius: cornerRadius, fillColor))
-      ops.append(.strokeSquircle(frame, cornerRadius: cornerRadius, lineWidth: 1, borderColor))
-
-    case .search:
-      let fillColor =
-        state.isDisabled
-        ? scaleAlpha(theme.colors.segmentedBackground, by: 0.5)
-        : theme.colors.segmentedBackground
-      let borderColor =
-        state.isDisabled
-        ? theme.colors.controlBorderDisabled
-        : scaleAlpha(theme.colors.controlBorder, by: 0.7)
-      ops.append(.fillSquircle(frame, cornerRadius: cornerRadius, fillColor))
-      ops.append(.strokeSquircle(frame, cornerRadius: cornerRadius, lineWidth: 0.5, borderColor))
-
-    case .plain:
-      break
+    // A plain field draws neither a fill nor a border.
+    if style != .plain {
+      ops.append(
+        contentsOf: Self.containerOps(
+          frame: frame, cornerRadius: cornerRadius, scheme: theme.colorScheme,
+          isDisabled: state.isDisabled))
     }
 
     if state.showsFocusRing {
@@ -382,6 +352,57 @@ public struct SequoiaTextFieldRenderer: Sendable {
           cornerRadius: cornerRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,
           theme.colors.focusRing))
+    }
+  }
+
+  /// The fill and then the hairline inner border of a `.roundedBorder` or a `.search` field's container: opaque sRGB
+  /// colors named by their bytes, as measured on macOS 15. The enabled Dark field alone is filled with a vertical
+  /// gradient from its top to its bottom; each of the others takes one color.
+  private static func containerOps(
+    frame: Rect,
+    cornerRadius: Double,
+    scheme: ColorScheme,
+    isDisabled: Bool
+  ) -> [DrawOp] {
+    let fill: (Color) -> DrawOp = { .fillSquircle(frame, cornerRadius: cornerRadius, $0) }
+    let innerBorder: ([GradientStop]) -> DrawOp = { stops in
+      .innerBorder(frame, cornerRadius: cornerRadius, continuous: true, width: 0.5, stops: stops)
+    }
+    let verticalGradient: ([GradientStop]) -> DrawOp = { stops in
+      .fillLinearGradient(
+        frame,
+        cornerRadius: cornerRadius,
+        continuous: true,
+        start: Point(x: frame.x + frame.width / 2, y: frame.y),
+        end: Point(x: frame.x + frame.width / 2, y: frame.maxY),
+        stops: stops)
+    }
+
+    switch (scheme, isDisabled) {
+    case (.light, false):
+      return [
+        fill(srgb(0xFF, 0xFF, 0xFF)),
+        innerBorder([srgbStop(0xE1, 0xE1, 0xE1, at: 0), srgbStop(0xBA, 0xBA, 0xBA, at: 1)]),
+      ]
+    case (.light, true):
+      return [
+        fill(srgb(0xF6, 0xF6, 0xF6)),
+        innerBorder([srgbStop(0xE5, 0xE5, 0xE5, at: 0), srgbStop(0xD2, 0xD2, 0xD2, at: 1)]),
+      ]
+    case (.dark, false):
+      return [
+        verticalGradient([
+          srgbStop(0x30, 0x30, 0x30, at: 0),
+          srgbStop(0x33, 0x33, 0x33, at: 0.15),
+          srgbStop(0x34, 0x34, 0x34, at: 1),
+        ]),
+        innerBorder([srgbStop(0x45, 0x45, 0x45, at: 0), srgbStop(0x60, 0x60, 0x60, at: 1)]),
+      ]
+    case (.dark, true):
+      return [
+        fill(srgb(0x2E, 0x2E, 0x2E)),
+        innerBorder([srgbStop(0x3D, 0x3D, 0x3D, at: 0), srgbStop(0x4C, 0x4C, 0x4C, at: 1)]),
+      ]
     }
   }
 
@@ -483,7 +504,7 @@ public struct SequoiaTextFieldRenderer: Sendable {
     if state.isDisabled {
       return theme.colors.labelDisabled
     }
-    return showPlaceholder ? theme.colors.labelSecondary : theme.colors.labelPrimary
+    return showPlaceholder ? theme.colors.labelTertiary : theme.colors.labelPrimary
   }
 
   private func resolveSelectionColor(state: ControlState, theme: SequoiaTheme) -> Color {
@@ -568,4 +589,16 @@ public struct SequoiaTextFieldRenderer: Sendable {
       return position.utf8.value >= text.utf8.count ? text.endIndex : text.startIndex
     }
   }
+}
+
+/// An opaque sRGB color from its red, green and blue bytes, each `0...255`, as a measurement names them.
+private func srgb(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Color {
+  Color(red: Double(red) / 255.0, green: Double(green) / 255.0, blue: Double(blue) / 255.0)
+}
+
+/// A gradient stop of an opaque sRGB color, named by its bytes, at `location`.
+private func srgbStop(
+  _ red: UInt8, _ green: UInt8, _ blue: UInt8, at location: Double
+) -> GradientStop {
+  GradientStop(color: srgb(red, green, blue), location: location)
 }
