@@ -149,39 +149,90 @@ public struct FontFile: Sendable {
     UInt32(try uint16(at: offset)) << 16 | UInt32(try uint16(at: offset + 2))
   }
 
-  /// Where the table of `tag` begins in the chosen face, or `nil` where the face has no such table.
+  /// Where the table of `tag` begins in the chosen face, or `nil` where the face has no such table. A table that the
+  /// directory puts outside the file makes the font unusable, as `tableRange(_:)` says.
+  public func tableOffset(_ tag: UInt32) throws(ImpellerError) -> Int? {
+    try tableRange(tag)?.offset
+  }
+
+  /// Where the table of `tag` lies in the chosen face and how many bytes it holds, or `nil` where the face has no such
+  /// table.
   ///
   /// The face's table directory lies at its offset: 4 bytes of the version, `numTables`, 6 bytes of search data, then
-  /// `numTables` entries of 16 bytes, each the tag, a checksum, the offset and the length.
-  public func tableOffset(_ tag: UInt32) throws(ImpellerError) -> Int? {
+  /// `numTables` entries of 16 bytes, each the tag, a checksum, the offset and the length. A table that the directory
+  /// puts outside the file, by where it lies or by its length, makes the font unusable: nothing that lies past the
+  /// table is read for its own.
+  public func tableRange(_ tag: UInt32) throws(ImpellerError) -> (offset: Int, length: Int)? {
     let face = try faceOffset()
     let tables = Int(try uint16(at: face + 4))
     for table in 0..<tables {
       let entry = face + 12 + 16 * table
-      if try uint32(at: entry) == tag { return Int(try uint32(at: entry + 8)) }
+      guard try uint32(at: entry) == tag else { continue }
+      let (offset, length) = (Int(try uint32(at: entry + 8)), Int(try uint32(at: entry + 12)))
+      guard offset >= 0, length >= 0, offset <= byteCount, length <= byteCount - offset else {
+        throw .unusableFont(
+          path: path,
+          reason:
+            "its \(Self.name(of: tag)) table lies at byte \(offset) and holds \(length) bytes, and it has \(byteCount)"
+        )
+      }
+      return (offset, length)
     }
     return nil
   }
 
   /// The weight the face names itself, `OS/2` `usWeightClass` (400 regular, 700 bold); `nil` where it has no `OS/2`
-  /// table.
+  /// table. An `OS/2` table that ends before the weight makes the font unusable.
   public func weightClass() throws(ImpellerError) -> UInt16? {
-    guard let os2 = try tableOffset(0x4F53_2F32) else { return nil }  // "OS/2"
-    return try uint16(at: os2 + 4)
+    guard let os2 = try tableRange(0x4F53_2F32) else { return nil }  // "OS/2"
+    guard os2.length >= 6 else {
+      throw .unusableFont(
+        path: path,
+        reason: "its OS/2 table holds \(os2.length) bytes, fewer than the 6 that name its weight")
+    }
+    return try uint16(at: os2.offset + 4)
   }
 
   /// The height of a capital letter as a fraction of the font size: `OS/2` `sCapHeight` over `head` `unitsPerEm`.
   ///
   /// `nil` where the face has no `head` table or its `unitsPerEm` is 0, and where it has no `OS/2` table of version 2
-  /// or later whose `sCapHeight` is positive: nothing in it says how high a capital letter is.
+  /// or later whose `sCapHeight` is positive: nothing in it says how high a capital letter is. A `head` table that
+  /// ends before the `unitsPerEm`, or an `OS/2` table of version 2 or later that ends before the `sCapHeight`, makes
+  /// the font unusable.
   public func capHeightRatio() throws(ImpellerError) -> Double? {
-    guard let head = try tableOffset(0x6865_6164) else { return nil }  // "head"
-    let unitsPerEm = try uint16(at: head + 18)
-    guard unitsPerEm > 0, let os2 = try tableOffset(0x4F53_2F32) else { return nil }  // "OS/2"
-    guard try uint16(at: os2) >= 2 else { return nil }
-    let capHeight = Int16(bitPattern: try uint16(at: os2 + 88))
+    guard let head = try tableRange(0x6865_6164) else { return nil }  // "head"
+    guard head.length >= 20 else {
+      throw .unusableFont(
+        path: path,
+        reason:
+          "its head table holds \(head.length) bytes, fewer than the 20 that name its units per em")
+    }
+    let unitsPerEm = try uint16(at: head.offset + 18)
+    guard unitsPerEm > 0, let os2 = try tableRange(0x4F53_2F32) else { return nil }  // "OS/2"
+    guard os2.length >= 2 else {
+      throw .unusableFont(
+        path: path,
+        reason: "its OS/2 table holds \(os2.length) bytes, fewer than the 2 that name its version")
+    }
+    guard try uint16(at: os2.offset) >= 2 else { return nil }
+    guard os2.length >= 90 else {
+      throw .unusableFont(
+        path: path,
+        reason:
+          "its OS/2 table holds \(os2.length) bytes, fewer than the 90 that name its cap height")
+    }
+    let capHeight = Int16(bitPattern: try uint16(at: os2.offset + 88))
     guard capHeight > 0 else { return nil }
     return Double(capHeight) / Double(unitsPerEm)
+  }
+
+  /// The four bytes of a table's tag as the word they spell, for a reason given to a person.
+  private static func name(of tag: UInt32) -> String {
+    String(
+      decoding: [
+        UInt8(truncatingIfNeeded: tag >> 24), UInt8(truncatingIfNeeded: tag >> 16),
+        UInt8(truncatingIfNeeded: tag >> 8), UInt8(truncatingIfNeeded: tag),
+      ], as: UTF8.self)
   }
 
   private func requireBytes(_ count: Int, at offset: Int) throws(ImpellerError) {

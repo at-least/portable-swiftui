@@ -35,6 +35,13 @@ private struct TransformStack {
   var scaleX: Double { current.scaleX }
   var scaleY: Double { current.scaleY }
 
+  /// Whether an edge of the current space can be put on a device pixel: the space is turned by no rotation and has a
+  /// scale that collapses no axis, and the display scale is a number of pixels.
+  func canSnap(scale: Double) -> Bool {
+    !isRotated && scale.isFinite && scale > 0 && scaleX.isFinite && scaleY.isFinite
+      && abs(scaleX) > 1e-9 && abs(scaleY) > 1e-9
+  }
+
   mutating func save() { saved.append(current) }
 
   mutating func restore() {
@@ -78,11 +85,12 @@ private enum PixelSnapping {
 
 /// Turns a frame's commands into what Impeller draws.
 ///
-/// A `fillSquircle`, `fillLinearGradient` or `innerBorder` rect whose space is turned by no rotation has each of its
-/// four edges put on the nearest whole device pixel, wherever a `translate` or `scale` has moved it, and an
-/// `innerBorder` is a whole number of device pixels wide, at least one: so a hairline of half a point is one pixel
-/// wide at 1x and 2x, and the edge of a fill and the border drawn over it are the same pixel. The other commands are
-/// drawn at their points.
+/// A `fillSquircle`, `fillLinearGradient` or `innerBorder` rect whose space is turned by no rotation and that no
+/// `scale` has collapsed along an axis has each of its four edges put on the nearest whole device pixel, wherever a
+/// `translate` or `scale` has moved it, and there an `innerBorder` is a whole number of device pixels wide, at least
+/// one: so a hairline of half a point is one pixel wide at 1x and 2x, and the edge of a fill and the border drawn over
+/// it are the same pixel. An `innerBorder` of no width, of a negative one or of one that is not a finite number draws
+/// nothing. Everything else is drawn at its points: the other commands, and these three in a space turned or collapsed.
 @MainActor
 public final class SceneEncoder {
   private let fonts: FontRegistry
@@ -112,10 +120,7 @@ public final class SceneEncoder {
   )
     -> PortableSwiftUI.Rect
   {
-    guard
-      !space.isRotated, scale.isFinite, scale > 0, space.scaleX.isFinite, space.scaleY.isFinite,
-      abs(space.scaleX) > 1e-9, abs(space.scaleY) > 1e-9
-    else { return rect }
+    guard space.canSnap(scale: scale) else { return rect }
     let left = PixelSnapping.snapEdge(space.windowX(rect.x), scale: scale)
     let top = PixelSnapping.snapEdge(space.windowY(rect.y), scale: scale)
     let right = PixelSnapping.snapEdge(space.windowX(rect.maxX), scale: scale)
@@ -143,13 +148,17 @@ public final class SceneEncoder {
       space.scale(x: x, y: y)
       builder.scale(x: Float(x), y: Float(y))
     case .rotate(let degrees):
-      space.rotate()
+      // A turn by no degrees or by whole full circles turns nothing: the space keeps its device pixels.
+      if degrees.truncatingRemainder(dividingBy: 360) != 0 { space.rotate() }
       builder.rotate(degrees: Float(degrees))
     case .clip(let rect):
       builder.clip(to: Impeller.Rect(rect))
     case .clipRoundedRect(let rect, let cornerRadius, let continuous):
       try clipRounded(rect, cornerRadius: cornerRadius, continuous: continuous, into: builder)
     case .saveLayer(let bounds, let opacity):
+      // A layer keeps the space as a `save` does, so the `restore` that ends it takes back the space it was opened
+      // in, and the `save` around it keeps its own.
+      space.save()
       let alpha = Float(min(max(0, opacity), 1))
       let paint = try Paint(Impeller.Color(red: 1, green: 1, blue: 1, alpha: alpha))
       builder.saveLayer(bounds: Impeller.Rect(bounds), paint: paint, backdrop: nil)
@@ -201,10 +210,15 @@ public final class SceneEncoder {
       guard stops.count >= 2 else {
         throw SceneEncoderError.invalidGradientStops(count: stops.count)
       }
+      guard width.isFinite, width > 0 else { return }
       let rect = Self.snapped(rect, in: space, scale: scale)
-      // The width in whole device pixels, at least one, by the scale of the space's shorter side.
-      let width = PixelSnapping.snapWidth(
-        width, scale: min(abs(space.scaleX), abs(space.scaleY)) * scale)
+      // The width in whole device pixels, at least one, by the scale of the space's shorter side, where the rect's
+      // edges are on device pixels; else the width in points, as nothing is to be divided by a scale that collapses
+      // the space.
+      let width =
+        space.canSnap(scale: scale)
+        ? PixelSnapping.snapWidth(width, scale: min(abs(space.scaleX), abs(space.scaleY)) * scale)
+        : width
       let inner = PortableSwiftUI.Rect(
         x: rect.x + width, y: rect.y + width,
         width: max(0, rect.width - width * 2), height: max(0, rect.height - width * 2))
