@@ -44,6 +44,28 @@ public struct RenderedRadioGroup: Hashable, Sendable {
 public struct SequoiaRadioRenderer: Sendable {
   public init() {}
 
+  /// The gap between the button and its label.
+  public static let labelGap: Double = 6
+
+  /// How wide the button and its label are: the button alone where `label` is empty.
+  @MainActor
+  public func width(
+    of label: String,
+    size: ControlSize = .regular,
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
+  ) -> Double {
+    let metrics = theme.metrics(for: size)
+    guard !label.isEmpty else { return metrics.checkboxSize }
+    let textStyle = TextStyle(
+      families: theme.typography.families,
+      size: metrics.fontSize,
+      weight: .regular,
+      color: theme.colors.labelPrimary)
+    return metrics.checkboxSize + Self.labelGap
+      + textMeasurer.measure(label, style: textStyle, proposedWidth: nil).width
+  }
+
   @MainActor
   public func render(
     label: String,
@@ -132,8 +154,7 @@ public struct SequoiaRadioRenderer: Sendable {
     }
 
     if !label.isEmpty {
-      let labelGap = 6.0
-      let textX = circleRect.maxX + labelGap
+      let textX = circleRect.maxX + Self.labelGap
       let textWidth = max(0, frame.maxX - textX)
       if textWidth > 0 {
         let textStyle = TextStyle(
@@ -241,26 +262,32 @@ private struct RadioPalette: Hashable, Sendable {
   }
 }
 
-/// Pure-Swift layout, hit-tester, and renderer for vertical or horizontal macOS 15 Sequoia radio groups, each option
+/// Pure-Swift layout and renderer for vertical or horizontal macOS 15 Sequoia radio groups, each option
 /// drawn by `SequoiaRadioRenderer` with the `textMeasurer` given to `render`.
 public struct SequoiaRadioGroupRenderer: Sendable {
   public init() {}
 
-  /// Divides `frame` into `count` equal option rectangles arranged along `axis` with `spacing` between items.
+  /// The rect of each of `options` in `frame`, `spacing` apart along `axis`. Of a vertical group each is as wide as
+  /// `frame` and they share its height equally. Of a horizontal one each is as tall as `frame` and as wide as its own
+  /// button and label, from the left edge of `frame` on, so an option follows the end of the label before it.
+  @MainActor
   public func optionRects(
-    count: Int,
+    of options: [SequoiaRadioOption],
     axis: SequoiaRadioAxis = .vertical,
     spacing: Double = 6,
-    in frame: Rect
+    size: ControlSize = .regular,
+    in frame: Rect,
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> [Rect] {
-    guard count > 0 else { return [] }
+    guard !options.isEmpty else { return [] }
     let gap = max(0, spacing)
-    let totalGap = gap * Double(max(0, count - 1))
 
     switch axis {
     case .vertical:
-      let itemHeight = max(0, (frame.height - totalGap) / Double(count))
-      return (0..<count).map { index in
+      let totalGap = gap * Double(options.count - 1)
+      let itemHeight = max(0, (frame.height - totalGap) / Double(options.count))
+      return options.indices.map { index in
         Rect(
           x: frame.x,
           y: frame.y + Double(index) * (itemHeight + gap),
@@ -268,30 +295,14 @@ public struct SequoiaRadioGroupRenderer: Sendable {
           height: itemHeight)
       }
     case .horizontal:
-      let itemWidth = max(0, (frame.width - totalGap) / Double(count))
-      return (0..<count).map { index in
-        Rect(
-          x: frame.x + Double(index) * (itemWidth + gap),
-          y: frame.y,
-          width: itemWidth,
-          height: frame.height)
+      var x = frame.x
+      return options.map { option in
+        let width = SequoiaRadioRenderer().width(
+          of: option.label, size: size, theme: theme, textMeasurer: textMeasurer)
+        defer { x += width + gap }
+        return Rect(x: x, y: frame.y, width: width, height: frame.height)
       }
     }
-  }
-
-  /// Returns the zero-based option index containing `point`, or `nil` when outside every option rect.
-  public func optionIndex(
-    at point: Point,
-    count: Int,
-    axis: SequoiaRadioAxis = .vertical,
-    spacing: Double = 6,
-    in frame: Rect
-  ) -> Int? {
-    let rects = optionRects(count: count, axis: axis, spacing: spacing, in: frame)
-    for (index, rect) in rects.enumerated() where rect.contains(point) {
-      return index
-    }
-    return nil
   }
 
   @MainActor
@@ -310,7 +321,9 @@ public struct SequoiaRadioGroupRenderer: Sendable {
     theme: SequoiaTheme = .light,
     textMeasurer: any TextMeasurer
   ) -> RenderedRadioGroup {
-    let rects = optionRects(count: options.count, axis: axis, spacing: spacing, in: frame)
+    let rects = optionRects(
+      of: options, axis: axis, spacing: spacing, size: size, in: frame, theme: theme,
+      textMeasurer: textMeasurer)
     let itemRenderer = SequoiaRadioRenderer()
 
     var ops: [DrawOp] = []

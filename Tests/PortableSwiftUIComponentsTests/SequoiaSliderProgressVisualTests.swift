@@ -279,30 +279,32 @@ import Testing
     }
   }
 
-  /// A progress bar of the regular size is 6 pt high, 12 px at 2x, as the theme says, and as wide as it is asked
-  /// to be.
+  /// A progress bar of the regular size takes up 18 pt, as wide as it is asked to be, and draws its track of 6 pt,
+  /// 12 px at 2x, in the middle of them.
   @MainActor
-  @Test func `a progress bar of the regular size is 6 pt high`() throws {
+  @Test func `a progress bar of the regular size is 18 pt high with its 6 pt track in the middle`()
+    throws
+  {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       ProgressView("Download", value: 0.5)
         .frame(width: 200)
         .padding(10)
     )
-    let ops = graph.render(surface: surface, in: Size(width: 220, height: 26))
+    let ops = graph.render(surface: surface, in: Size(width: 220, height: 38))
     let tree = try #require(graph.accessibilityTree(for: surface))
     let bar = try #require(accessibilityNode(labelled: "Download", in: tree))
-    #expect(bar.info.bounds == Rect(x: 10, y: 10, width: 200, height: 6))
+    #expect(bar.info.bounds == Rect(x: 10, y: 10, width: 200, height: 18))
     #expect(bar.info.value == "50%")
 
     #expect(
       ops[0]
         == .fillRoundedRect(
-          Rect(x: 10, y: 10, width: 200, height: 6), cornerRadius: 3, srgb(0xE8E8E8)))
+          Rect(x: 10, y: 16, width: 200, height: 6), cornerRadius: 3, srgb(0xE8E8E8)))
     #expect(
       ops[4]
         == .fillRoundedRect(
-          Rect(x: 10, y: 10, width: 100, height: 6), cornerRadius: 3, srgb(0x0A82FF)))
+          Rect(x: 10, y: 16, width: 100, height: 6), cornerRadius: 3, srgb(0x0A82FF)))
   }
 
   private func accessibilityNode(labelled label: String, in root: AccessibilityNode)

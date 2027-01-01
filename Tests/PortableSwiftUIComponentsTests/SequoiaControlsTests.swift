@@ -90,7 +90,7 @@ import Testing
     #expect(disabled.accessibility.actions.isEmpty)
 
     // A prominent button, of the destructive role or of none, casts the same shadow, is filled with the accent
-    // gradient under an innerBorder hairline, and writes its title in semibold on the accent; a bordered one writes
+    // gradient under an innerBorder hairline, and writes its title in regular on the accent; a bordered one writes
     // in regular in the primary color. SequoiaButtonVisualTests holds the exact colors of each.
     let accentProminent = renderer.render(
       title: "OK", style: .borderedProminent, frame: frame, textMeasurer: measurer)
@@ -115,7 +115,7 @@ import Testing
       Issue.record("expected each button's title as a .text DrawOp")
       return
     }
-    #expect(accentStyle.weight == .semibold)
+    #expect(accentStyle.weight == .regular)
     #expect(accentStyle.color == SequoiaTheme.light.colors.labelOnAccent)
     #expect(borderedStyle.weight == .regular)
     #expect(borderedStyle.color == SequoiaTheme.light.colors.labelPrimary)

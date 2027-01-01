@@ -322,7 +322,7 @@ struct PixelSnappingTests {
   @Test func aWindowAndAnOffscreenFrameOfOneSizeDrawToAsManyPixels() throws {
     let sizes = [
       Size(width: 320.5, height: 199.7), Size(width: 327, height: 203),
-      Size(width: 640, height: 520),
+      Size(width: 640, height: 512),
       Size(width: 1.4, height: 0.6),
     ]
     let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())

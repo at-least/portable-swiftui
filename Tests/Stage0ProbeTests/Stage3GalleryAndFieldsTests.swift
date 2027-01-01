@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized)
 struct Stage3GalleryAndFieldsTests {
   /// The gallery as its program draws it on a 2x display: the bundled Inter first, the repo's Noto subsets for what
-  /// it lacks, in 1280x1040 pixels for 640x520 points.
+  /// it lacks, in 1280x1024 pixels for 640x512 points.
   private func renderAndVerify(colorScheme: ColorScheme, snapshotName: String) throws {
     let fonts = try TestFonts.registryWithInter()
     let measurer = ImpellerTextMeasurer(fonts: fonts)
@@ -21,14 +21,14 @@ struct Stage3GalleryAndFieldsTests {
       GalleryRootView(initialColorScheme: colorScheme),
       environment: environment)
 
-    let size = Size(width: 640, height: 520)
+    let size = Size(width: 640, height: 512)
     let ops = graph.render(surface: surface, in: size)
     try measurer.takeError()
 
     let renderer = try OffscreenRenderer(fonts: fonts)
     let image = try renderer.image(of: ops, size: size, scale: 2)
     try #require(image.width == 1280)
-    try #require(image.height == 1040)
+    try #require(image.height == 1024)
     try SnapshotBaselines.verifyPlatform(image, named: snapshotName)
   }
 
@@ -40,28 +40,83 @@ struct Stage3GalleryAndFieldsTests {
     try renderAndVerify(colorScheme: .dark, snapshotName: "stage3-gallery-dark")
   }
 
-  /// The Gallery's card is 600x472 pt in the middle of the 640x520 pt window, 20 pt and 24 pt from its edges, and
-  /// its content starts 20 pt below the card's top edge: the 600x472 pt frame is the padded content's, inside the
-  /// `MaterialPanel`, so the material is as tall as the card, and not only as tall as what it holds, placed in the
-  /// middle of the card.
-  @Test func `the gallery's card fills its 600x472 pt with its content from its top edge`() throws {
-    let fonts = try TestFonts.registryWithInter()
-    let measurer = ImpellerTextMeasurer(fonts: fonts)
+  /// The gallery's accessibility tree, laid out as its program lays it out.
+  private func galleryTree() throws -> AccessibilityNode {
+    let measurer = ImpellerTextMeasurer(fonts: try TestFonts.registryWithInter())
     let graph = ViewGraph(textMeasurer: measurer)
     var environment = EnvironmentValues()
     environment.defaultFontFamilies = TestFonts.interFamilies
     let surface = graph.addSurface(
       GalleryRootView(initialColorScheme: .light),
       environment: environment)
-
-    _ = graph.render(surface: surface, in: Size(width: 640, height: 520))
+    _ = graph.render(surface: surface, in: Size(width: 640, height: 512))
     try measurer.takeError()
+    return try #require(graph.accessibilityTree(for: surface))
+  }
 
-    let tree = try #require(graph.accessibilityTree(for: surface))
+  /// The Gallery's card is 600x472 pt in the middle of the 640x512 pt window, 20 pt from each of its edges, and its
+  /// content starts 20 pt below the card's top edge: the 600x472 pt frame is the padded content's, inside the
+  /// `MaterialPanel`, so the material is as tall as the card, and not only as tall as what it holds, placed in the
+  /// middle of the card.
+  @Test func `the gallery's card fills its 600x472 pt with its content from its top edge`() throws {
+    let tree = try galleryTree()
     let card = try #require(node(labelled: SequoiaMaterialRole.popover.rawValue, in: tree))
-    #expect(card.info.bounds == Rect(x: 20, y: 24, width: 600, height: 472))
+    #expect(card.info.bounds == Rect(x: 20, y: 20, width: 600, height: 472))
     let title = try #require(node(labelled: "PortableSwiftUI Gallery", in: tree))
     #expect(title.info.bounds.y == card.info.bounds.y + 20)
+  }
+
+  /// Where macOS 15.7.7 puts a control of the same window, from the card's top left corner: its middle from top to
+  /// bottom, and how wide it is where that was measured.
+  struct Placed: Sendable, CustomTestStringConvertible {
+    var label: String
+    var x: Double
+    var width: Double?
+    var centerY: Double
+
+    static let all = [
+      Placed(label: "Increment", x: 20, width: 79, centerY: 123),
+      Placed(label: "Reset", x: 107, width: 52, centerY: 123),
+      Placed(label: "Delete", x: 167, width: 57, centerY: 123),
+      Placed(label: "Auto Sync", x: 20, width: nil, centerY: 156),
+      Placed(label: "Update Mode", x: 20, width: nil, centerY: 188),
+      Placed(label: "Level", x: 20, width: 260, centerY: 237),
+      Placed(label: "Sync Progress", x: 20, width: 260, centerY: 262),
+      Placed(label: "Open File...", x: 20, width: 87, centerY: 293),
+      Placed(label: "Username", x: 314, width: 260, centerY: 122.5),
+      Placed(label: "Password", x: 314, width: 260, centerY: 154.5),
+      Placed(label: "Search items", x: 314, width: 260, centerY: 186.5),
+    ]
+
+    var testDescription: String { label }
+  }
+
+  /// The columns fill the card's 560 pt between its paddings and no more, so the left one begins at the padding and
+  /// the header's segmented control ends at it; a control's middle is at most a point from the measured one.
+  @Test(arguments: Placed.all)
+  func `the gallery's controls lie where macOS puts them`(placed: Placed) throws {
+    let tree = try galleryTree()
+    let card = try #require(node(labelled: SequoiaMaterialRole.popover.rawValue, in: tree))
+    let bounds = try #require(node(labelled: placed.label, in: tree)).info.bounds
+    #expect(bounds.x - card.info.bounds.x == placed.x)
+    if let width = placed.width { #expect(bounds.width == width) }
+    #expect(abs(bounds.y + bounds.height / 2 - card.info.bounds.y - placed.centerY) <= 1)
+
+    let segmented = try #require(node(labelled: "Appearance", in: tree))
+    #expect(segmented.info.bounds.maxX == card.info.bounds.maxX - 20)
+  }
+
+  /// The radio buttons stand 12 pt apart, each as wide as its own label asks.
+  @Test func `the gallery's radio buttons are 12 pt apart`() throws {
+    let measurer = ImpellerTextMeasurer(fonts: try TestFonts.registryWithInter())
+    var theme = SequoiaTheme.light
+    theme.typography.families = TestFonts.interFamilies
+    let widths = ["Automatic", "Manual"].map {
+      SequoiaRadioRenderer().width(of: $0, theme: theme, textMeasurer: measurer)
+    }
+    try measurer.takeError()
+    let group = try #require(node(labelled: "Update Mode", in: try galleryTree()))
+    #expect(group.info.bounds.width == widths[0] + 12 + widths[1])
   }
 
   private func node(labelled label: String, in root: AccessibilityNode) -> AccessibilityNode? {

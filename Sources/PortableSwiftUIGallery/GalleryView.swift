@@ -103,7 +103,7 @@ public struct GalleryRootView: View {
                 ],
                 selection: $mode,
                 axis: .horizontal,
-                spacing: 14)
+                spacing: 12)
 
               VStack(alignment: .leading, spacing: 6) {
                 Text("Level & Progress")
@@ -174,7 +174,7 @@ public struct GalleryRootView: View {
                   .padding(0.25)
               }
             }
-            .frame(width: 268, alignment: .leading)
+            .frame(width: 266, alignment: .leading)
           }
         }
         .padding(20)
