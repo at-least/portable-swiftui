@@ -1,0 +1,780 @@
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import Testing
+
+private struct Person: Identifiable {
+  var id: Int
+  var name: String
+  var age: Int
+  var city: String?
+}
+
+private func findAccessibilityNode(label: String, in root: AccessibilityNode) -> AccessibilityNode?
+{
+  if root.info.label == label { return root }
+  for child in root.children {
+    if let found = findAccessibilityNode(label: label, in: child) { return found }
+  }
+  return nil
+}
+
+/// Every node under `root` whose label begins with `prefix`, in tree order.
+private func nodes(labeled prefix: String, in root: AccessibilityNode) -> [AccessibilityNode] {
+  var found: [AccessibilityNode] = []
+  func visit(_ node: AccessibilityNode) {
+    if node.info.label.hasPrefix(prefix) { found.append(node) }
+    for child in node.children { visit(child) }
+  }
+  visit(root)
+  return found
+}
+
+/// The node labeled `label` under `tree`, or the test ends saying that none is.
+private func requireNode(_ label: String, tree: AccessibilityNode?) throws -> AccessibilityNode {
+  try #require(
+    tree.flatMap { findAccessibilityNode(label: label, in: $0) },
+    "no accessibility node is labeled \"\(label)\"")
+}
+
+private func fills(of color: Color, in ops: [DrawOp]) -> [Rect] {
+  ops.compactMap { op in
+    guard case .fillRect(let rect, let fillColor) = op, fillColor == color else { return nil }
+    return rect
+  }
+}
+
+private func texts(in ops: [DrawOp]) -> [(
+  string: String, style: TextStyle, at: Point, width: Double
+)] {
+  ops.compactMap { op in
+    guard case .text(let string, let style, let at, let width) = op else { return nil }
+    return (string, style, at, width)
+  }
+}
+
+@MainActor
+private func click(_ graph: ViewGraph, surface: SurfaceID, at point: Point, timestamp: Double = 0) {
+  _ = graph.sendPointerEvent(
+    surface: surface, .down(button: .primary, position: point, timestamp: timestamp))
+  _ = graph.sendPointerEvent(
+    surface: surface, .up(button: .primary, position: point, timestamp: timestamp + 0.1))
+}
+
+/// The y of the middle of the row at `index` of a table at the top of its surface: under the 28 pt header, each row
+/// 24 pt tall.
+private func rowCenterY(_ index: Int) -> Double {
+  28 + 24 * Double(index) + 12
+}
+
+/// The colors a `Table` draws a `scheme` in, as its docs name them: the grid, selection and alternating row colors.
+private func tableGridColor(_ scheme: ColorScheme) -> Color {
+  let gray = scheme == .light ? 0xE6 / 255.0 : 0x1A / 255.0
+  return Color(red: gray, green: gray, blue: gray)
+}
+
+private func tableSelectedFill(_ scheme: ColorScheme) -> Color {
+  scheme == .light
+    ? Color(red: 0, green: 0x0064 / 255.0, blue: 0xE1 / 255.0)
+    : Color(red: 0, green: 0x59 / 255.0, blue: 0xD1 / 255.0)
+}
+
+private func tableAlternatingFill(_ theme: SequoiaTheme) -> Color {
+  if theme.colorScheme == .light {
+    return Color(red: 0xF4 / 255.0, green: 0xF5 / 255.0, blue: 0xF5 / 255.0)
+  }
+  let t = 0.047
+  let base = theme.colors.controlBackground
+  return Color(
+    red: base.red * (1 - t) + 1 * t,
+    green: base.green * (1 - t) + 1 * t,
+    blue: base.blue * (1 - t) + 1 * t,
+    opacity: base.opacity * (1 - t) + 1 * t)
+}
+
+/// A row's fill when it is neither selected nor alternating: `SequoiaColors.controlBackground`.
+private func tableRowFill(_ theme: SequoiaTheme) -> Color {
+  theme.colors.controlBackground
+}
+
+private let people = [
+  Person(id: 3, name: "Cara", age: 41, city: "Taipei"),
+  Person(id: 1, name: "Abe", age: 28, city: nil),
+  Person(id: 4, name: "Dan", age: 28, city: "Osaka"),
+  Person(id: 2, name: "Bo", age: 35, city: "Taipei"),
+]
+
+@MainActor
+struct TableTests {
+  // MARK: - Sorting
+
+  @Test func `KeyPathComparator sorts forward and reverse, with nil before every value`() {
+    let byAge = KeyPathComparator<Person>(\.age)
+    let byAgeDescending = KeyPathComparator<Person>(\.age, order: .reverse)
+    let byCity = KeyPathComparator<Person>(\.city)
+
+    #expect(byAge.order == .forward)
+    #expect(byAge.compare(people[0], people[1]) == false)
+    #expect(byAge.compare(people[1], people[0]) == true)
+    #expect(byAge.compare(people[1], people[2]) == false)
+    #expect(byAgeDescending.compare(people[0], people[1]) == true)
+    #expect(byAgeDescending.compare(people[1], people[0]) == false)
+
+    #expect(byAge.sorted(people).map(\.id) == [1, 4, 2, 3])
+    #expect(byAgeDescending.sorted(people).map(\.id) == [3, 2, 1, 4])
+    // nil comes before every value in forward order, and after them in reverse.
+    #expect(byCity.sorted(people).map(\.id) == [1, 4, 3, 2])
+    #expect(
+      KeyPathComparator<Person>(\.city, order: .reverse).sorted(people).map(\.id) == [3, 2, 4, 1])
+
+    // Two comparators are equal when their key paths and orders are.
+    #expect(byAge == KeyPathComparator<Person>(\.age, order: .forward))
+    #expect(byAge != byAgeDescending)
+    #expect(byAge != KeyPathComparator<Person>(\.name))
+    #expect(Set([byAge, KeyPathComparator<Person>(\.age), byAgeDescending]).count == 2)
+
+    // sorted(using:) orders by the first comparator that tells two elements apart.
+    #expect(
+      people.sorted(using: [byAge, KeyPathComparator(\.name)]).map(\.id) == [1, 4, 2, 3])
+    #expect(
+      people.sorted(using: [KeyPathComparator(\.age), KeyPathComparator(\.name, order: .reverse)])
+        .map(\.id) == [4, 1, 2, 3])
+    #expect(people.sorted(using: []).map(\.id) == people.map(\.id))
+  }
+
+  // MARK: - Sorting through the header
+
+  @Test
+  func
+    `clicking a column header sorts by it forward, toggles to reverse, and promotes another column to primary`()
+    throws
+  {
+    var sortOrder: [KeyPathComparator<Person>] = []
+    let binding = Binding<[KeyPathComparator<Person>]>(
+      get: { sortOrder }, set: { sortOrder = $0 })
+    let graph = ViewGraph()
+    let size = Size(width: 400, height: 240)
+    func table() -> some View {
+      Table(people, sortOrder: binding) {
+        TableColumn("Name", value: \.name).width(120)
+        TableColumn("Age", value: \.ageText, sortUsing: \.age).width(140)
+        TableColumn("City") { person in Text(person.city ?? "—") }
+      }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    func header(_ title: String) throws -> AccessibilityNode {
+      try requireNode(title, tree: graph.accessibilityTree(for: surface))
+    }
+    // An app rebuilds its table as the binding it handed over changes, as a @State or an @Observable property would.
+    func clickHeader(_ title: String, at x: Double, timestamp: Double) throws {
+      click(graph, surface: surface, at: Point(x: x, y: 14), timestamp: timestamp)
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+    }
+
+    // Before any click nothing is sorted: the sortable headers are buttons naming no order, and the one without a
+    // sort key is a text that cannot be pressed.
+    #expect(sortOrder.isEmpty)
+    #expect(try header("Name").info.role == .button)
+    #expect(try header("Name").info.actions == [.press])
+    #expect(try header("Name").info.value == nil)
+    #expect(try header("Age").info.value == nil)
+    #expect(try header("City").info.role == .staticText)
+    #expect(try header("City").info.actions.isEmpty)
+
+    // A first click sorts by the column forward, by the property sortUsing: names.
+    try clickHeader("Age", at: 190, timestamp: 0)
+    #expect(sortOrder == [KeyPathComparator<Person>(\.age)])
+    #expect(try header("Age").info.value == "forward")
+    #expect(try header("Name").info.value == nil)
+
+    // A second click on the primary column reverses it.
+    try clickHeader("Age", at: 190, timestamp: 1)
+    #expect(sortOrder == [KeyPathComparator<Person>(\.age, order: .reverse)])
+    #expect(try header("Age").info.value == "reverse")
+
+    // A click on another sortable column makes it the primary, the others following it.
+    try clickHeader("Name", at: 60, timestamp: 2)
+    #expect(
+      sortOrder == [
+        KeyPathComparator<Person>(\.name), KeyPathComparator<Person>(\.age, order: .reverse),
+      ])
+    #expect(try header("Name").info.value == "forward")
+    #expect(try header("Age").info.value == nil)
+
+    // Promoting a column that follows puts it first in forward order, wherever it was.
+    try clickHeader("Age", at: 190, timestamp: 3)
+    #expect(
+      sortOrder == [
+        KeyPathComparator<Person>(\.age), KeyPathComparator<Person>(\.name),
+      ])
+
+    // A column without a sort key sorts nothing.
+    try clickHeader("City", at: 330, timestamp: 4)
+    #expect(sortOrder.count == 2)
+    #expect(try header("City").info.value == nil)
+
+    // The chevron is on the primary sorted column alone, pointing up for forward and down for reverse: its two legs
+    // start at its point, 1.75 pt above the header's middle for one pointing up and 1.75 pt below it for one pointing
+    // down, after the title; a leg at 45 degrees runs from the point down and out for one pointing up, and from up
+    // and out to the point for one pointing down, and the leg at -45 degrees the other way round.
+    func chevronLegs(near title: String) throws -> [(
+      vertex: Point, angle: Double, barStartX: Double
+    )] {
+      let cell = try header(title).info.bounds
+      let ops = graph.drawOps(for: surface)
+      var legs: [(vertex: Point, angle: Double, barStartX: Double)] = []
+      for (index, op) in ops.enumerated() where index + 2 < ops.count {
+        guard case .translate(let x, let y) = op, cell.contains(Point(x: x, y: y)),
+          case .rotate(let angle) = ops[index + 1],
+          case .fillRoundedRect(let rect, _, _) = ops[index + 2]
+        else { continue }
+        legs.append((vertex: Point(x: x, y: y), angle: angle, barStartX: rect.x))
+      }
+      return legs
+    }
+    let leg = 3.5 * 2.squareRoot()
+    try clickHeader("Name", at: 60, timestamp: 5)
+    #expect(try header("Name").info.value == "forward")
+    let forwardLegs = try chevronLegs(near: "Name")
+    #expect(forwardLegs.count == 2)
+    #expect(forwardLegs.map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
+    #expect(forwardLegs.map(\.angle) == [45, -45])
+    #expect(forwardLegs.map(\.barStartX) == [0, -leg])
+    #expect(forwardLegs.allSatisfy { $0.vertex.x > 6 + 26.4 && $0.vertex.x < 120 - 6 })
+    #expect(try chevronLegs(near: "Age").isEmpty)
+    try clickHeader("Name", at: 60, timestamp: 6)
+    #expect(try header("Name").info.value == "reverse")
+    let reverseLegs = try chevronLegs(near: "Name")
+    #expect(reverseLegs.map(\.vertex.y) == [14 + 1.75, 14 + 1.75])
+    #expect(reverseLegs.map(\.angle) == [45, -45])
+    #expect(reverseLegs.map(\.barStartX) == [-leg, 0])
+    try clickHeader("Age", at: 190, timestamp: 7)
+    #expect(try chevronLegs(near: "Name").isEmpty)
+    #expect(try chevronLegs(near: "Age").map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
+
+    // The table does not sort its rows: they stay in the order of the data, whichever column is sorted.
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(
+      try requireNode("Row 0", tree: tree).children.map(\.info.label) == ["Cara", "41", "Taipei"])
+    #expect(try requireNode("Row 1", tree: tree).children.map(\.info.label) == ["Abe", "28", "—"])
+  }
+
+  @Test func `a column header sorts nothing where the table has no sortOrder binding`() throws {
+    let graph = ViewGraph()
+    let size = Size(width: 300, height: 200)
+    let surface = graph.addSurface(
+      Table(people) {
+        TableColumn("Name", value: \.name)
+        TableColumn("Age", value: \.ageText, sortUsing: \.age)
+      })
+    _ = graph.render(surface: surface, in: size)
+
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(try requireNode("Name", tree: tree).info.role == .staticText)
+    #expect(try requireNode("Name", tree: tree).info.actions.isEmpty)
+    click(graph, surface: surface, at: Point(x: 75, y: 14))
+    _ = graph.render(surface: surface, in: size)
+    #expect(try requireNode("Name", tree: graph.accessibilityTree(for: surface)).info.value == nil)
+  }
+
+  // MARK: - Column widths
+
+  @Test
+  func `column widths honor fixed and range columns and share the remainder among flexible ones`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Table(people) {
+        TableColumn("Fixed", value: \.name).width(100)
+        TableColumn("Ranged", value: \.name).width(min: 50, ideal: 80, max: 120)
+        TableColumn("Flex", value: \.name)
+        TableColumn("AtLeast", value: \.ageText).width(min: 60)
+      })
+
+    func render(_ width: Double) throws -> [AccessibilityNode] {
+      _ = graph.render(surface: surface, in: Size(width: width, height: 240))
+      let tree = graph.accessibilityTree(for: surface)
+      return try ["Fixed", "Ranged", "Flex", "AtLeast"].map { try requireNode($0, tree: tree) }
+    }
+
+    // With room to spare the fixed column keeps its width, the ranged column grows to its max, and the flexible
+    // columns share what is left equally.
+    var headers = try render(600)
+    #expect(headers.map(\.info.bounds.width) == [100, 120, 160, 220])
+    #expect(headers.map(\.info.bounds.x) == [0, 100, 220, 380])
+    #expect(headers.allSatisfy { $0.info.bounds.height == 28 && $0.info.bounds.y == 0 })
+
+    // Less room: the ranged column still reaches its max, and the flexible columns split the rest.
+    headers = try render(400)
+    #expect(headers.map(\.info.bounds.width) == [100, 120, 60, 120])
+
+    // Not enough room for the starting widths: the ranged column gives up width down to its min, and a flexible
+    // column that has no minimum goes to 0.
+    headers = try render(210)
+    #expect(headers.map(\.info.bounds.width) == [100, 50, 0, 60])
+
+    // Below the minimums the columns stay at them and together are wider than the table.
+    headers = try render(200)
+    #expect(headers.map(\.info.bounds.width) == [100, 50, 0, 60])
+
+    // The cells of a row sit under their headers, inset from the column's leading edge.
+    _ = graph.render(surface: surface, in: Size(width: 600, height: 240))
+    let tree = graph.accessibilityTree(for: surface)
+    let row0 = try requireNode("Row 0", tree: tree)
+    #expect(row0.info.bounds == Rect(x: 0, y: 28, width: 600, height: 24))
+    #expect(row0.children.map(\.info.bounds.x) == [6, 106, 226, 386])
+    // Each cell's text is as wide as its text, a line of 13 pt being 17 pt tall, and centered in the row.
+    #expect(row0.children.map(\.info.bounds.y) == Array(repeating: 31.5, count: 4))
+    #expect(row0.children.map(\.info.bounds.width) == [31.2, 31.2, 31.2, 15.6])
+    // A hairline of the grid color runs down the trailing edge of every column but the last, and one under the header.
+    let grid = tableGridColor(.light)
+    #expect(
+      fills(of: grid, in: graph.drawOps(for: surface)) == [
+        Rect(x: 100, y: 0, width: 1, height: 28), Rect(x: 220, y: 0, width: 1, height: 28),
+        Rect(x: 380, y: 0, width: 1, height: 28), Rect(x: 0, y: 27, width: 600, height: 1),
+      ])
+  }
+
+  // MARK: - Selection
+
+  @Test func `a click selects one row and a Command-click on the selected row selects none`() throws
+  {
+    var selection: Int? = nil
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    var modifiers: PrimitiveKeyModifiers = []
+    let graph = ViewGraph()
+    let size = Size(width: 300, height: 240)
+    func table() -> some View {
+      Table(people, selection: binding) {
+        TableColumn("Name", value: \.name).width(200)
+      }
+      .environment(\.pressedKeyModifiers, modifiers)
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    func row(_ index: Int) throws -> AccessibilityNode {
+      try requireNode("Row \(index)", tree: graph.accessibilityTree(for: surface))
+    }
+    func clickRow(_ index: Int, timestamp: Double) throws {
+      click(graph, surface: surface, at: Point(x: 50, y: rowCenterY(index)), timestamp: timestamp)
+      _ = graph.render(surface: surface, in: size)
+    }
+    func pressWith(_ held: PrimitiveKeyModifiers, _ body: () throws -> Void) rethrows {
+      modifiers = held
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+      try body()
+      modifiers = []
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+    }
+
+    // Every row can be pressed and none is selected.
+    #expect(selection == nil)
+    for index in people.indices {
+      #expect(try row(index).info.role == .group)
+      #expect(try row(index).info.actions == [.press])
+      #expect(try row(index).info.value == nil)
+    }
+
+    try clickRow(2, timestamp: 0)
+    #expect(selection == 4)
+    #expect(try row(2).info.value == "selected")
+    #expect(try row(1).info.value == nil)
+
+    try clickRow(0, timestamp: 1)
+    #expect(selection == 3)
+    #expect(try row(0).info.value == "selected")
+    #expect(try row(2).info.value == nil)
+
+    // A Command-click on the selected row selects none; on another row it selects that row.
+    try pressWith(.command) {
+      try clickRow(0, timestamp: 2)
+      #expect(selection == nil)
+      #expect(try row(0).info.value == nil)
+      try clickRow(3, timestamp: 3)
+      #expect(selection == 2)
+    }
+
+    // A Shift-click is a click where one row is selected.
+    try pressWith(.shift) {
+      try clickRow(1, timestamp: 4)
+      #expect(selection == 1)
+    }
+  }
+
+  @Test
+  func
+    `Command-click toggles a row and Shift-click extends the selection from the last clicked row`()
+    throws
+  {
+    var selection: Set<Int> = []
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    var modifiers: PrimitiveKeyModifiers = []
+    let graph = ViewGraph()
+    let rows = (0..<20).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 300, height: 240)
+    func table() -> some View {
+      Table(rows, selection: binding) {
+        TableColumn("Name", value: \.name).width(200)
+      }
+      .environment(\.pressedKeyModifiers, modifiers)
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    func selectedLabels() throws -> [String] {
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      return nodes(labeled: "Row ", in: tree)
+        .filter { $0.info.value == "selected" }
+        .map(\.info.label)
+    }
+    func clickRow(_ index: Int, timestamp: Double) throws {
+      click(graph, surface: surface, at: Point(x: 50, y: rowCenterY(index)), timestamp: timestamp)
+      _ = graph.render(surface: surface, in: size)
+    }
+    func held(_ held: PrimitiveKeyModifiers, click index: Int, timestamp: Double) throws {
+      modifiers = held
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+      try clickRow(index, timestamp: timestamp)
+      modifiers = []
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+    }
+
+    // A click selects that row alone.
+    try clickRow(1, timestamp: 0)
+    #expect(selection == [1])
+    #expect(try selectedLabels() == ["Row 1"])
+
+    // A Command-click adds a row, and takes one out that is in.
+    try held(.command, click: 3, timestamp: 1)
+    #expect(selection == [1, 3])
+    #expect(try selectedLabels() == ["Row 1", "Row 3"])
+    try held(.command, click: 1, timestamp: 2)
+    #expect(selection == [3])
+
+    // A Shift-click adds the rows from the one last clicked, whichever key was held then, to this one.
+    try held(.shift, click: 5, timestamp: 3)
+    #expect(selection == [1, 2, 3, 4, 5])
+    #expect(try selectedLabels() == ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5"])
+
+    // A plain click starts over, and a Shift-click from it reaches backwards too.
+    try clickRow(6, timestamp: 4)
+    #expect(selection == [6])
+    try held(.shift, click: 4, timestamp: 5)
+    #expect(selection == [4, 5, 6])
+
+    // Where the app set the selection and nothing was clicked yet, a Shift-click extends from the first selected row.
+    selection = [2]
+    let appSurface = graph.addSurface(table())
+    _ = graph.render(surface: appSurface, in: size)
+    modifiers = .shift
+    graph.updateSurface(appSurface, with: table())
+    click(graph, surface: appSurface, at: Point(x: 50, y: rowCenterY(6)), timestamp: 6)
+    #expect(selection == [2, 3, 4, 5, 6])
+  }
+
+  @Test func `a click selects nothing where the table has no selection binding`() throws {
+    let graph = ViewGraph()
+    let size = Size(width: 300, height: 200)
+    let surface = graph.addSurface(
+      Table(people) {
+        TableColumn("Name", value: \.name)
+      })
+    _ = graph.render(surface: surface, in: size)
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(try requireNode("Row 0", tree: tree).info.actions.isEmpty)
+    click(graph, surface: surface, at: Point(x: 50, y: rowCenterY(0)))
+    _ = graph.render(surface: surface, in: size)
+    #expect(try requireNode("Row 0", tree: graph.accessibilityTree(for: surface)).info.value == nil)
+  }
+
+  // MARK: - Virtualization
+
+  @Test func `a table of 10,000 rows mounts only the rows of the viewport and the overscan`() throws
+  {
+    let graph = ViewGraph()
+    let rows = (0..<10_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    let surface = graph.addSurface(
+      Table(rows) {
+        TableColumn("Name", value: \.name).width(200)
+        TableColumn("Age", value: \.ageText)
+      })
+    _ = graph.render(surface: surface, in: size)
+
+    func mountedRowNumbers() throws -> Set<Int> {
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      var numbers: Set<Int> = []
+      for node in nodes(labeled: "Row ", in: tree) {
+        numbers.insert(try #require(Int(node.info.label.dropFirst(4))))
+      }
+      return numbers
+    }
+
+    // Under the 28 pt header the viewport is 212 pt: 9 rows of 24 pt, and 2 more mounted above and below.
+    let first = try mountedRowNumbers()
+    #expect(first.count == 11)
+    #expect(first == Set(0...10))
+    #expect(graph.mountedNodeCount(for: surface) < 300)
+
+    // Rendering again mounts nothing more.
+    graph.updateSurface(
+      surface,
+      with: Table(rows) {
+        TableColumn("Name", value: \.name).width(200)
+        TableColumn("Age", value: \.ageText)
+      })
+    _ = graph.render(surface: surface, in: size)
+    #expect(try mountedRowNumbers() == first)
+
+    // Scrolling far down mounts the rows there alone.
+    #expect(
+      graph.sendScroll(
+        surface: surface, deltaX: 0, deltaY: 24 * 5_000, at: Point(x: 200, y: 100)))
+    _ = graph.render(surface: surface, in: size)
+    let scrolled = try mountedRowNumbers()
+    #expect(scrolled.count == 13)
+    #expect(scrolled == Set(4_998...5_010))
+    #expect(!scrolled.contains(0))
+    #expect(graph.mountedNodeCount(for: surface) < 300)
+
+    // The rows of the viewport are where their indexes put them: row 5000 starts at the top of the viewport.
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(
+      try requireNode("Row 5000", tree: tree).info.bounds
+        == Rect(x: 0, y: 28, width: 400, height: 24))
+    #expect(try requireNode("Row 5001", tree: tree).info.bounds.y == 52)
+    #expect(try requireNode("Row 4998", tree: tree).info.bounds.y == 28 - 48)
+  }
+
+  // MARK: - Alternating row backgrounds
+
+  @Test func `alternating row backgrounds are on by default and off when hidden`() throws {
+    let graph = ViewGraph()
+    let rows = (0..<6).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 300, height: 240)
+    let light = SequoiaTheme.light
+    let alternating = tableAlternatingFill(light)
+    let plain = tableRowFill(light)
+    let selected = tableSelectedFill(.light)
+
+    func mount(_ content: some View) -> SurfaceID {
+      let surface = graph.addSurface(content)
+      _ = graph.render(surface: surface, in: size)
+      return surface
+    }
+    // By default every other row, the second, fourth and so on, is filled with the alternating color over the 6 rows
+    // the viewport shows; the rest with the plain row fill.
+    let automatic = mount(
+      Table(rows) {
+        TableColumn("Name", value: \.name).width(200)
+      })
+    let alternatingRects = fills(of: alternating, in: graph.drawOps(for: automatic))
+    #expect(
+      alternatingRects == [
+        Rect(x: 0, y: 28 + 24, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 3, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 5, width: 300, height: 24),
+      ])
+    #expect(
+      fills(of: plain, in: graph.drawOps(for: automatic)) == [
+        Rect(x: 0, y: 28, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 2, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 4, width: 300, height: 24),
+      ])
+
+    // .visible is the same as .automatic.
+    let visible = mount(
+      Table(rows) {
+        TableColumn("Name", value: \.name).width(200)
+      }
+      .alternatingRowBackgrounds(.visible))
+    #expect(fills(of: alternating, in: graph.drawOps(for: visible)) == alternatingRects)
+
+    // .hidden leaves every row on the plain row fill.
+    let hidden = mount(
+      Table(rows) {
+        TableColumn("Name", value: \.name).width(200)
+      }
+      .alternatingRowBackgrounds(.hidden))
+    #expect(fills(of: alternating, in: graph.drawOps(for: hidden)).isEmpty)
+    #expect(
+      fills(of: plain, in: graph.drawOps(for: hidden))
+        == (0..<6).map {
+          Rect(x: 0, y: 28 + 24 * Double($0), width: 300, height: 24)
+        })
+
+    // A selected row takes the selection fill in place of either.
+    var selection: Set<Int> = [1, 2]
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    let withSelection = mount(
+      Table(rows, selection: binding) {
+        TableColumn("Name", value: \.name).width(200)
+      })
+    let selectedOps = graph.drawOps(for: withSelection)
+    #expect(
+      fills(of: selected, in: selectedOps) == [
+        Rect(x: 0, y: 28 + 24, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 2, width: 300, height: 24),
+      ])
+    #expect(
+      fills(of: alternating, in: selectedOps) == [
+        Rect(x: 0, y: 28 + 24 * 3, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 5, width: 300, height: 24),
+      ])
+    #expect(
+      fills(of: plain, in: selectedOps) == [
+        Rect(x: 0, y: 28, width: 300, height: 24),
+        Rect(x: 0, y: 28 + 24 * 4, width: 300, height: 24),
+      ])
+  }
+
+  // MARK: - Colors
+
+  @Test
+  func `Light and Dark draw the header, hairlines, rows and selection in their Sequoia colors`()
+    throws
+  {
+    let graph = ViewGraph()
+    var selection: Set<Int> = [1]
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    let size = Size(width: 400, height: 240)
+    let rows = (0..<6).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+
+    for scheme in ColorScheme.allCases {
+      let theme = SequoiaTheme(colorScheme: scheme)
+      let surface = graph.addSurface(
+        Table(rows, selection: binding) {
+          TableColumn("Name", value: \.name).width(200)
+          TableColumn("Age", value: \.ageText).width(200)
+        }
+        .sequoiaTheme(theme))
+      _ = graph.render(surface: surface, in: size)
+      let ops = graph.drawOps(for: surface)
+
+      // The header is filled with the elevated surface over exactly its 28 pt, with hairlines of the grid color
+      // between the columns and under it.
+      #expect(
+        fills(of: theme.colors.surfaceElevated, in: ops) == [
+          Rect(x: 0, y: 0, width: 400, height: 28)
+        ])
+      #expect(
+        fills(of: tableGridColor(scheme), in: ops) == [
+          Rect(x: 200, y: 0, width: 1, height: 28), Rect(x: 0, y: 27, width: 400, height: 1),
+        ])
+
+      // Row 1 is selected and row 3 and row 5 alternate; the rest are plain.
+      #expect(
+        fills(of: tableSelectedFill(scheme), in: ops) == [
+          Rect(x: 0, y: 28 + 24, width: 400, height: 24)
+        ])
+      #expect(
+        fills(of: tableAlternatingFill(theme), in: ops) == [
+          Rect(x: 0, y: 28 + 24 * 3, width: 400, height: 24),
+          Rect(x: 0, y: 28 + 24 * 5, width: 400, height: 24),
+        ])
+      #expect(
+        fills(of: tableRowFill(theme), in: ops) == [
+          Rect(x: 0, y: 28, width: 400, height: 24),
+          Rect(x: 0, y: 28 + 24 * 2, width: 400, height: 24),
+          Rect(x: 0, y: 28 + 24 * 4, width: 400, height: 24),
+        ])
+
+      // The colors are AppKit's table colors: #0064E1 and #0059D1 for the selection, #E6E6E6 and #1A1A1A for the
+      // grid, #F4F5F5 for an alternating row in Light and white at 4.7% over the row fill in Dark, which the theme
+      // gives as 0.118, #1E1E1E to the eye.
+      switch scheme {
+      case .light:
+        #expect(tableSelectedFill(scheme) == Color(red: 0, green: 0x64 / 255.0, blue: 0xE1 / 255.0))
+        #expect(
+          tableGridColor(scheme)
+            == Color(red: 0xE6 / 255.0, green: 0xE6 / 255.0, blue: 0xE6 / 255.0))
+        #expect(
+          tableAlternatingFill(theme)
+            == Color(red: 0xF4 / 255.0, green: 0xF5 / 255.0, blue: 0xF5 / 255.0))
+        #expect(tableRowFill(theme) == Color.white)
+      case .dark:
+        #expect(tableSelectedFill(scheme) == Color(red: 0, green: 0x59 / 255.0, blue: 0xD1 / 255.0))
+        #expect(
+          tableGridColor(scheme)
+            == Color(red: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x1A / 255.0))
+        #expect(
+          tableAlternatingFill(theme)
+            == Color(
+              red: 0.118 * (1 - 0.047) + 0.047, green: 0.118 * (1 - 0.047) + 0.047,
+              blue: 0.118 * (1 - 0.047) + 0.047))
+        #expect(tableRowFill(theme) == Color(red: 0.118, green: 0.118, blue: 0.118))
+      }
+
+      // The header's titles are 11 pt in the primary label color, a selected row's text is white, and the other
+      // rows' text is in the primary label color.
+      let drawn = texts(in: ops)
+      for title in ["Name", "Age"] {
+        let header = try #require(drawn.first { $0.string == title && $0.at.y < 28 })
+        #expect(header.style.size == 11)
+        #expect(header.style.weight == .regular)
+        #expect(header.style.color == theme.colors.labelPrimary)
+      }
+      #expect(drawn.first { $0.string == "Row 1" }?.style.color == theme.colors.labelOnAccent)
+      for index in [0, 2, 3, 4, 5] {
+        #expect(
+          drawn.first { $0.string == "Row \(index)" }?.style.color == theme.colors.labelPrimary)
+      }
+
+      graph.removeSurface(surface)
+    }
+  }
+
+  // MARK: - Accessibility
+
+  @Test func `the table is a group of its headers and its rows, each row a group of its cells`()
+    throws
+  {
+    let graph = ViewGraph()
+    var selection: Int? = 1
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    let size = Size(width: 320, height: 240)
+    let surface = graph.addSurface(
+      Table(people, selection: binding) {
+        TableColumn("Name", value: \.name).width(160)
+        TableColumn("City", value: \.cityText).width(160)
+      })
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let window = tree
+    #expect(window.info.role == .window)
+    let table = try #require(window.children.first)
+    #expect(table.info.role == .group)
+    #expect(table.info.label == "Table")
+    #expect(table.info.bounds == Rect(x: 0, y: 0, width: 320, height: 240))
+    #expect(
+      table.children.map(\.info.label) == ["Name", "City", "Row 0", "Row 1", "Row 2", "Row 3"])
+
+    let row1 = try requireNode("Row 1", tree: tree)
+    #expect(row1.info.bounds == Rect(x: 0, y: 28 + 24, width: 320, height: 24))
+    #expect(row1.info.value == "selected")
+    #expect(row1.children.map(\.info.role) == [.staticText, .staticText])
+    #expect(row1.children.map(\.info.label) == ["Abe", ""])
+    #expect(row1.children.map(\.info.bounds.x) == [6, 166])
+    #expect(try requireNode("Row 2", tree: tree).info.value == nil)
+  }
+}
+
+extension Person {
+  /// The age as a column shows it.
+  fileprivate var ageText: String {
+    "\(age)"
+  }
+
+  /// The city as a column shows it, empty where there is none.
+  fileprivate var cityText: String {
+    city ?? ""
+  }
+}
