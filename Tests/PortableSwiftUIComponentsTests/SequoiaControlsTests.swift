@@ -346,16 +346,17 @@ import Testing
     let zero = renderer.render(label: "Download", value: .determinate(-0.5), frame: frame)
     #expect(zero.accessibility.value == "0%")
     #expect(zero.accessibility.actions.isEmpty)
-    // At 0%, only the background track is drawn.
-    #expect(zero.drawOps.count == 1)
+    // At 0%, only the unfilled track and the hairline inside it are drawn.
+    #expect(zero.drawOps.count == 2)
 
     let half = renderer.render(label: "Download", value: .determinate(0.5), frame: frame)
     #expect(half.accessibility.value == "50%")
     #expect(half.drawOps.count > 1)
+    // The regular track is 4 pt high, so its ends are half circles of radius 2.
     #expect(
       half.drawOps.contains {
         if case .clipRoundedRect(_, let radius, let continuous) = $0 {
-          return !continuous && radius == 3
+          return !continuous && radius == 2
         }
         return false
       })

@@ -8,6 +8,53 @@ public enum SequoiaProgressValue: Hashable, Sendable {
   case indeterminate(phase: Double)
 }
 
+/// The colors of a linear track, as a slider's and a determinate progress bar's are drawn in
+/// macOS 15: the fill of the filled part of an active window, the fill of the unfilled track, and
+/// the hairline inside the unfilled track, from its top to its bottom.
+package struct SequoiaTrackColors: Hashable, Sendable {
+  package var filled: Color
+  package var unfilled: Color
+  package var unfilledBorder: [GradientStop]
+
+  package init(filled: Color, unfilled: Color, unfilledBorder: [GradientStop]) {
+    self.filled = filled
+    self.unfilled = unfilled
+    self.unfilledBorder = unfilledBorder
+  }
+
+  package static func of(_ scheme: ColorScheme) -> SequoiaTrackColors {
+    switch scheme {
+    case .light:
+      SequoiaTrackColors(
+        filled: srgbColor(0x0A82FF),
+        unfilled: srgbColor(0xE8E8E8),
+        unfilledBorder: [
+          GradientStop(color: srgbColor(0xDFDFDF), location: 0),
+          GradientStop(color: srgbColor(0xE2E2E2), location: 1),
+        ])
+    case .dark:
+      SequoiaTrackColors(
+        filled: srgbColor(0x177BE5),
+        unfilled: srgbColor(0x3F3F3F),
+        unfilledBorder: [
+          GradientStop(color: srgbColor(0x353535), location: 0),
+          GradientStop(color: srgbColor(0x484848), location: 1),
+        ])
+    }
+  }
+}
+
+/// The sRGB color of the hex triplet `0xRRGGBB`, each byte over 255.
+package func srgbColor(_ hex: UInt32) -> Color {
+  Color(
+    red: Double((hex >> 16) & 0xFF) / 255.0,
+    green: Double((hex >> 8) & 0xFF) / 255.0,
+    blue: Double(hex & 0xFF) / 255.0)
+}
+
+/// The width of the hairline inside a track and a knob.
+package let sequoiaHairlineWidth = 0.5
+
 /// Pure-Swift renderer for macOS 15 Sequoia determinate and indeterminate linear progress bars.
 public struct SequoiaProgressRenderer: Sendable {
   public init() {}
@@ -27,10 +74,14 @@ public struct SequoiaProgressRenderer: Sendable {
       y: frame.y + (frame.height - trackH) * 0.5,
       width: frame.width,
       height: trackH)
-    let fillColor = appearsActive ? theme.colors.accent : theme.colors.trackInactive
+    let trackColors = SequoiaTrackColors.of(theme.colorScheme)
+    let fillColor = appearsActive ? trackColors.filled : theme.colors.trackInactive
 
     var ops: [DrawOp] = [
-      .fillRoundedRect(trackRect, cornerRadius: trackRadius, theme.colors.trackOff)
+      .fillRoundedRect(trackRect, cornerRadius: trackRadius, trackColors.unfilled),
+      .innerBorder(
+        trackRect, cornerRadius: trackRadius, continuous: false, width: sequoiaHairlineWidth,
+        stops: trackColors.unfilledBorder),
     ]
 
     let accessibilityValue: String
