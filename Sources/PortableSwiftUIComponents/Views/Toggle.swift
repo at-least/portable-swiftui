@@ -5,13 +5,16 @@ public import PortableSwiftUI
 ///
 /// How it looks comes from `toggleStyle(_:)` in its environment, `.switch` where none is set.
 ///
-/// A label that is one `Text` is drawn by `SequoiaToggleRenderer` beside the indicator in one place. A label of any
-/// other view is laid out beside the indicator, `SequoiaToggleRenderer.labelGap` after it, and a click on it flips the
-/// toggle too.
+/// A label that is one `Text` is drawn by `SequoiaToggleRenderer` beside the indicator in one
+/// place: before a switch, after a checkbox. A label of any other view is laid out the same way,
+/// `SequoiaToggleRenderer.switchLabelGap` before a switch or `SequoiaToggleRenderer.labelGap` after
+/// a checkbox, and a click on it flips the toggle too.
 @MainActor
 public struct Toggle<Label: View>: View {
   public var isOn: Binding<Bool>
   public var label: Label
+
+  @Environment(\.toggleStyle) private var toggleStyle
 
   public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
     self.isOn = isOn
@@ -21,12 +24,21 @@ public struct Toggle<Label: View>: View {
   public var body: some View {
     if let text = label as? Text {
       TitleToggle(title: text.content, isOn: isOn)
+    } else if toggleStyle == .switch {
+      HStack(spacing: SequoiaToggleRenderer.switchLabelGap) {
+        togglingLabel
+        ToggleIndicator(isOn: isOn)
+      }
     } else {
       HStack(spacing: SequoiaToggleRenderer.labelGap) {
         ToggleIndicator(isOn: isOn)
-        label.onTapGesture { isOn.wrappedValue.toggle() }
+        togglingLabel
       }
     }
+  }
+
+  private var togglingLabel: some View {
+    label.onTapGesture { isOn.wrappedValue.toggle() }
   }
 }
 
@@ -62,6 +74,8 @@ struct TitleToggle: CustomPrimitiveView {
       case .switch: metrics.switchWidth
       case .checkbox: metrics.checkboxSize
       }
+    let labelGap =
+      toggleStyle == .switch ? SequoiaToggleRenderer.switchLabelGap : SequoiaToggleRenderer.labelGap
     let labelWidth: Double
     if title.isEmpty {
       labelWidth = 0
@@ -72,8 +86,7 @@ struct TitleToggle: CustomPrimitiveView {
         weight: .regular,
         color: theme.colors.labelPrimary)
       labelWidth =
-        SequoiaToggleRenderer.labelGap
-        + textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
+        labelGap + textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
     return Size(width: indicatorWidth + labelWidth, height: metrics.height)
   }
