@@ -1,12 +1,7 @@
-import Foundation
 import SwiftOneUI
 import SwiftOneUIImpeller
 import TestSupport
 import Testing
-
-private let snapshotsDirectory = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent()
-  .appending(path: "Snapshots", directoryHint: .isDirectory)
 
 @MainActor
 private struct Stage1DeclarativeCard: View {
@@ -74,18 +69,7 @@ struct Stage1EndToEndTests {
     let image = try renderer.image(of: ops, size: size)
     #expect(image.width == 320)
     #expect(image.height == 180)
-    // Text rasterization differs between Linux and Windows backends; keep Linux baselines Linux-only.
-    guard Machine.isLinux else { return }
-    let status = try PixelSnapshot.verify(
-      image, named: "stage1-declarative-card", in: snapshotsDirectory, tolerance: .tight)
-    switch status {
-    case .matched(let maxDelta, let differing, let total):
-      print(
-        "Snapshot 'stage1-declarative-card': matched (maxDelta=\(maxDelta), differing=\(differing)/\(total))"
-      )
-    case .updated(let path):
-      print("Snapshot 'stage1-declarative-card': updated baseline at \(path)")
-    }
+    try SnapshotBaselines.verifyPlatform(image, named: "stage1-declarative-card")
   }
 
   @Test(

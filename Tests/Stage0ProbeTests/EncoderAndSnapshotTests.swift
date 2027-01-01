@@ -5,27 +5,12 @@ import SwiftOneUIImpeller
 import TestSupport
 import Testing
 
-private let snapshotsDirectory = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent()
-  .appending(path: "Snapshots", directoryHint: .isDirectory)
-
 /// Tier 3 lavapipe rendering, golden PNG snapshot harness, and P2 Sequoia composite frame-time budget tests.
 @MainActor
 @Suite(.serialized)
 struct EncoderAndSnapshotTests {
   private func makeRenderer() throws -> OffscreenRenderer {
     try OffscreenRenderer(fonts: try TestFonts.registry())
-  }
-
-  private func verifySnapshot(_ image: PixelImage, named name: String) throws {
-    let status = try PixelSnapshot.verify(
-      image, named: name, in: snapshotsDirectory, tolerance: .tight)
-    switch status {
-    case .matched(let maxDelta, let differing, let total):
-      print("Snapshot '\(name)': matched (maxDelta=\(maxDelta), differing=\(differing)/\(total))")
-    case .updated(let path):
-      print("Snapshot '\(name)': updated baseline at \(path)")
-    }
   }
 
   @Test
@@ -63,7 +48,7 @@ struct EncoderAndSnapshotTests {
     }
     #expect(shoulderDiffPixels >= 20)
 
-    try verifySnapshot(squircleImage, named: "squircle-card")
+    try SnapshotBaselines.verifyShared(squircleImage, named: "squircle-card")
   }
 
   @Test func `linear gradient blends smoothly across squircle`() throws {
@@ -96,7 +81,7 @@ struct EncoderAndSnapshotTests {
     #expect(right.blue > 190)
     #expect(right.red < 90)
 
-    try verifySnapshot(image, named: "linear-gradient")
+    try SnapshotBaselines.verifyShared(image, named: "linear-gradient")
   }
 
   @Test func `multi-layer Sequoia blur shadow creates smooth falloff outside card`() throws {
@@ -132,7 +117,7 @@ struct EncoderAndSnapshotTests {
     #expect(midShadow > nearBottom)
     #expect(farEdge >= midShadow)
 
-    try verifySnapshot(image, named: "sequoia-blur-shadow")
+    try SnapshotBaselines.verifyShared(image, named: "sequoia-blur-shadow")
   }
 
   @Test func `in-window backdrop blur mixes underlying colors across boundary`() throws {
@@ -170,7 +155,7 @@ struct EncoderAndSnapshotTests {
     #expect(blurredLeftOfSeam.blue > outsideLeft.blue + 40)
     #expect(blurredRightOfSeam.red > outsideRight.red + 40)
 
-    try verifySnapshot(image, named: "backdrop-blur")
+    try SnapshotBaselines.verifyShared(image, named: "backdrop-blur")
   }
 
   @Test func `saveLayer applies group opacity without interior bleed-through`() throws {
@@ -203,7 +188,7 @@ struct EncoderAndSnapshotTests {
     #expect(overlap.green == 255)
     #expect(abs(Int(overlap.blue) - 128) <= 3)
 
-    try verifySnapshot(image, named: "opacity-layer")
+    try SnapshotBaselines.verifyShared(image, named: "opacity-layer")
   }
 
   @Test func `transforms and continuous rounded clip apply in order`() throws {
@@ -279,7 +264,7 @@ struct EncoderAndSnapshotTests {
         for: [.image(buffer, in: SwiftOneUI.Rect(x: 0, y: 0, width: 16, height: 16))], scale: 1)
     }
 
-    try verifySnapshot(image, named: "texture-draw")
+    try SnapshotBaselines.verifyShared(image, named: "texture-draw")
   }
 
   @Test func `composite macOS Sequoia card matches Tier 3 golden baseline`() throws {
@@ -288,9 +273,15 @@ struct EncoderAndSnapshotTests {
     let image = try renderer.image(of: frame, size: size, scale: 2)
     #expect(image.width == 640)
     #expect(image.height == 440)
-    if Machine.isLinux {
-      try verifySnapshot(image, named: "sequoia-composite-card")
-    }
+    try SnapshotBaselines.verifyPlatform(image, named: "sequoia-composite-card")
+  }
+
+  @Test func `SnapshotBaselines resolves current platform directory`() {
+    #expect(Machine.platformName == (Machine.isLinux ? "linux" : "windows"))
+    #expect(SnapshotBaselines.platformDirectory.lastPathComponent == Machine.platformName)
+    #expect(
+      SnapshotBaselines.platformDirectory.deletingLastPathComponent()
+        == SnapshotBaselines.sharedDirectory)
   }
 
   @Test

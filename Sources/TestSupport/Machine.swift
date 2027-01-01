@@ -11,4 +11,13 @@ public enum Machine: Sendable {
   #else
     public static let isWindows = false
   #endif
+
+  /// The name of the folder under `Tests/Stage0ProbeTests/Snapshots/` that holds this system's own PNG baselines.
+  #if os(Linux)
+    public static let platformName = "linux"
+  #elseif os(Windows)
+    public static let platformName = "windows"
+  #else
+    #error("swift-one-ui supports Linux and Windows only")
+  #endif
 }

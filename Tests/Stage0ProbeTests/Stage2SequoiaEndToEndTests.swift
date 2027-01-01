@@ -1,13 +1,8 @@
-import Foundation
 import SwiftOneUI
 import SwiftOneUIComponents
 import SwiftOneUIImpeller
 import TestSupport
 import Testing
-
-private let snapshotsDirectory = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent()
-  .appending(path: "Snapshots", directoryHint: .isDirectory)
 
 @MainActor
 private struct Stage2SequoiaShowcase: View {
@@ -104,18 +99,7 @@ struct Stage2SequoiaEndToEndTests {
     let image = try renderer.image(of: ops, size: size)
     try #require(image.width == 440)
     try #require(image.height == 380)
-    // Text rasterization differs between Linux and Windows backends; keep Linux baselines Linux-only.
-    guard Machine.isLinux else { return }
-    let status = try PixelSnapshot.verify(
-      image, named: snapshotName, in: snapshotsDirectory, tolerance: .tight)
-    switch status {
-    case .matched(let maxDelta, let differing, let total):
-      print(
-        "Snapshot '\(snapshotName)': matched (maxDelta=\(maxDelta), differing=\(differing)/\(total))"
-      )
-    case .updated(let path):
-      print("Snapshot '\(snapshotName)': updated baseline at \(path)")
-    }
+    try SnapshotBaselines.verifyPlatform(image, named: snapshotName)
   }
 
   @Test func `sequoia showcase renders bit exact golden PNG in light mode`() throws {

@@ -1,14 +1,9 @@
-import Foundation
 import SwiftOneUI
 import SwiftOneUIComponents
 import SwiftOneUIGallery
 import SwiftOneUIImpeller
 import TestSupport
 import Testing
-
-private let snapshotsDirectory = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent()
-  .appending(path: "Snapshots", directoryHint: .isDirectory)
 
 /// Tier 3 verification of `SwiftOneUIGallery` (Light/Dark golden PNGs) and Stage 3 Wayland text fields/IME probe.
 @MainActor
@@ -32,18 +27,7 @@ struct Stage3GalleryAndFieldsTests {
     let image = try renderer.image(of: ops, size: size)
     try #require(image.width == 640)
     try #require(image.height == 520)
-    // Text rasterization differs between Linux and Windows backends; keep Linux baselines Linux-only.
-    guard Machine.isLinux else { return }
-    let status = try PixelSnapshot.verify(
-      image, named: snapshotName, in: snapshotsDirectory, tolerance: .tight)
-    switch status {
-    case .matched(let maxDelta, let differing, let total):
-      print(
-        "Snapshot '\(snapshotName)': matched (maxDelta=\(maxDelta), differing=\(differing)/\(total))"
-      )
-    case .updated(let path):
-      print("Snapshot '\(snapshotName)': updated baseline at \(path)")
-    }
+    try SnapshotBaselines.verifyPlatform(image, named: snapshotName)
   }
 
   @Test func `gallery renders bit exact golden PNG in light mode`() throws {
