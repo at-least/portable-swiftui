@@ -411,7 +411,8 @@ struct OverlayPresentationTests {
     #expect(!hasNode("Corner", in: tree))
     let s1 = try requireNode("S1", in: tree)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("S1", in: graph.accessibilityTree(for: surface))))
+    let s1AfterTab = try requireNode("S1", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s1AfterTab), "S1 is focused")
 
     // Over the control behind the sheet, outside its card, and over nothing: no click, no hover, and the sheet's
     // focus stays where it was.
@@ -422,7 +423,8 @@ struct OverlayPresentationTests {
     #expect(moved.isEmpty)
     #expect(logs.corner.clicks == 0)
     #expect(model.showSheet)
-    #expect(isFocused(try requireNode("S1", in: graph.accessibilityTree(for: surface))))
+    let s1AfterBlockedPresses = try requireNode("S1", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s1AfterBlockedPresses), "S1 is focused")
     let ops = graph.render(surface: surface, in: surfaceSize)
     #expect(ops.filter(isScrim).map { rect(of: $0) } == [surfaceBounds])
 
@@ -442,21 +444,26 @@ struct OverlayPresentationTests {
       })
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Corner", in: graph.accessibilityTree(for: surface))))
+    let cornerBefore = try requireNode("Corner", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(cornerBefore), "Corner is focused")
 
     model.showSheet = true
     _ = graph.render(surface: surface, in: surfaceSize)
     // Opening the sheet takes focus from the control behind it: Tab starts in the sheet.
     #expect(graph.focusedID(for: surface) == nil)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("S1", in: graph.accessibilityTree(for: surface))))
+    let s1First = try requireNode("S1", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s1First), "S1 is focused")
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("S2", in: graph.accessibilityTree(for: surface))))
+    let s2First = try requireNode("S2", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s2First), "S2 is focused")
     // Wraps around inside the sheet.
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("S1", in: graph.accessibilityTree(for: surface))))
+    let s1Wrapped = try requireNode("S1", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s1Wrapped), "S1 is focused")
     #expect(graph.sendKey(surface: surface, .tab, shift: true))
-    #expect(isFocused(try requireNode("S2", in: graph.accessibilityTree(for: surface))))
+    let s2Backward = try requireNode("S2", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s2Backward), "S2 is focused")
     // A key reaches the sheet's focused control, which does not handle it, and never one behind it.
     #expect(!graph.sendKey(surface: surface, .enter))
     #expect(logs.sheetSecond.keys == [.enter])
@@ -466,7 +473,8 @@ struct OverlayPresentationTests {
     model.showSheet = false
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Corner", in: graph.accessibilityTree(for: surface))))
+    let cornerAfter = try requireNode("Corner", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(cornerAfter), "Corner is focused")
   }
 
   @Test func `dismiss read from the environment closes the sheet at once and runs onDismiss once`()
@@ -566,14 +574,16 @@ struct OverlayPresentationTests {
     model.showSheet = true
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Handles", in: graph.accessibilityTree(for: surface))))
+    let handlingControl = try requireNode("Handles", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(handlingControl), "Handles is focused")
     // A focused control that handles Escape keeps the sheet up.
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(handlingLog.keys == [.escape])
     #expect(model.showSheet)
     // A focused control that returns false from handleKey lets Escape dismiss the sheet.
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Passes", in: graph.accessibilityTree(for: surface))))
+    let passingControl = try requireNode("Passes", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(passingControl), "Passes is focused")
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(passingLog.keys == [.escape])
     #expect(!model.showSheet)
@@ -615,7 +625,8 @@ struct OverlayPresentationTests {
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.focusedID(for: surface) == nil)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Corner", in: graph.accessibilityTree(for: surface))))
+    let cornerAfterClose = try requireNode("Corner", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(cornerAfterClose), "Corner is focused")
   }
 
   // MARK: Popovers
@@ -849,11 +860,14 @@ struct OverlayPresentationTests {
     #expect(ops.filter(isScrim).map { rect(of: $0) } == [surfaceBounds])
     // The focus ring is the popover's alone: it wraps inside the popover and never reaches the sheet's controls.
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Pop", in: graph.accessibilityTree(for: surface))))
+    let popFirst = try requireNode("Pop", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(popFirst), "Pop is focused")
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Pop2", in: graph.accessibilityTree(for: surface))))
+    let pop2AfterTab = try requireNode("Pop2", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(pop2AfterTab), "Pop2 is focused")
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("Pop", in: graph.accessibilityTree(for: surface))))
+    let popWrapped = try requireNode("Pop", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(popWrapped), "Pop is focused")
 
     // Escape dismisses the popover and the sheet stays; once more dismisses the sheet.
     #expect(graph.sendKey(surface: surface, .escape))
@@ -864,7 +878,8 @@ struct OverlayPresentationTests {
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.focusedID(for: surface) == nil)
     #expect(graph.sendKey(surface: surface, .tab))
-    #expect(isFocused(try requireNode("S1", in: graph.accessibilityTree(for: surface))))
+    let s1AfterPopover = try requireNode("S1", in: graph.accessibilityTree(for: surface))
+    #expect(isFocused(s1AfterPopover), "S1 is focused")
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(!model.showSheet)
     #expect(sheetDismissCount == 1)
