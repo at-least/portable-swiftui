@@ -166,6 +166,75 @@ private struct CachedRowLayout: Layout {
     #expect(high.frame.x == 30)
   }
 
+  /// A text of 117 pt that wraps: its minimum is one character wide, so its flexibility is finite, where a Spacer's is
+  /// infinite.
+  @Test
+  func
+    `HStackLayout sizes a less flexible child to its ideal width before a Spacer takes the rest`()
+  {
+    let text = LayoutNode.flexible(
+      minWidth: 9, idealWidth: 117, maxWidth: 117, minHeight: 20, idealHeight: 20, maxHeight: 20)
+    let spacer = LayoutNode.spacer()
+    let stack = LayoutNode(layout: HStackLayout(), children: [text, spacer])
+
+    // 150 pt holds the text and the spacer's minimum of 8 with room to spare: the text is offered all the space
+    // less that minimum and takes its ideal width, where an equal share of 71 used to shrink it.
+    let size = stack.layout(proposal: ProposedViewSize(width: 150, height: 40))
+    #expect(size == Size(width: 150, height: 20))
+    #expect(text.frame == Rect(x: 0, y: 0, width: 117, height: 20))
+    #expect(spacer.frame == Rect(x: 117, y: 10, width: 33, height: 0))
+
+    // Where the text does not fit, it shrinks to the space left and the spacer keeps its minimum.
+    _ = stack.layout(proposal: ProposedViewSize(width: 100, height: 40))
+    #expect(text.frame.width == 92)
+    #expect(spacer.frame.width == 8)
+
+    // The same with the spacer first, each child in its own place.
+    let reversed = LayoutNode(layout: HStackLayout(), children: [spacer, text])
+    _ = reversed.layout(proposal: ProposedViewSize(width: 150, height: 40))
+    #expect(spacer.frame == Rect(x: 0, y: 10, width: 33, height: 0))
+    #expect(text.frame == Rect(x: 33, y: 0, width: 117, height: 20))
+  }
+
+  @Test func `HStackLayout divides the remainder equally between two Spacers`() {
+    let fixed = LayoutNode.fixed(width: 30, height: 20)
+    let first = LayoutNode.spacer()
+    let second = LayoutNode.spacer()
+    let stack = LayoutNode(layout: HStackLayout(), children: [fixed, first, second])
+
+    let size = stack.layout(proposal: ProposedViewSize(width: 130, height: 40))
+    #expect(size == Size(width: 130, height: 20))
+    #expect(fixed.frame == Rect(x: 0, y: 0, width: 30, height: 20))
+    #expect(first.frame == Rect(x: 30, y: 10, width: 50, height: 0))
+    #expect(second.frame == Rect(x: 80, y: 10, width: 50, height: 0))
+  }
+
+  @Test
+  func
+    `HStackLayout divides the space equally between children of one flexibility that together exceed it`()
+  {
+    let first = LayoutNode.flexible(
+      minWidth: 10, idealWidth: 100, maxWidth: 100, minHeight: 20, idealHeight: 20, maxHeight: 20)
+    let second = LayoutNode.flexible(
+      minWidth: 10, idealWidth: 100, maxWidth: 100, minHeight: 20, idealHeight: 20, maxHeight: 20)
+    let stack = LayoutNode(
+      layout: HStackLayout(spacing: 0), children: [first, second])
+
+    // Two texts of the same flexibility wrap alike: 120 pt is more than either needs with the other beside it, and
+    // each is offered half.
+    _ = stack.layout(proposal: ProposedViewSize(width: 120, height: 20))
+    #expect(first.frame == Rect(x: 0, y: 0, width: 60, height: 20))
+    #expect(second.frame == Rect(x: 60, y: 0, width: 60, height: 20))
+
+    // Of two of different flexibility the less one, the second here, is sized first and takes its ideal width.
+    let stiff = LayoutNode.flexible(
+      minWidth: 50, idealWidth: 80, maxWidth: 80, minHeight: 20, idealHeight: 20, maxHeight: 20)
+    let mixed = LayoutNode(layout: HStackLayout(spacing: 0), children: [first, stiff])
+    _ = mixed.layout(proposal: ProposedViewSize(width: 120, height: 20))
+    #expect(stiff.frame == Rect(x: 40, y: 0, width: 80, height: 20))
+    #expect(first.frame == Rect(x: 0, y: 0, width: 40, height: 20))
+  }
+
   @Test func `SpacerLayout adapts to parent stack orientation and spacing rules`() {
     let left = LayoutNode.fixed(width: 30, height: 24)
     let spacer = LayoutNode.spacer()

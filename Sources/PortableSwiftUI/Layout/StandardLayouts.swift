@@ -338,26 +338,36 @@ private enum StackLayoutEngine {
 
     var remainingSpace = max(0, proposedMain - totalSpacing)
 
+    // The children are sized by priority group from the highest, and in a group by flexibility from the least: the
+    // children of one flexibility share what is left for the group equally, and are all sized before those of a
+    // greater flexibility, which divide what remains among themselves. So a Text, of a finite flexibility, takes its
+    // ideal width beside a Spacer, of the infinite one, where the space left less the minimums of the children after it
+    // holds it; two Spacers share equally; two Texts of one flexibility that together exceed the space share it equally
+    // and wrap alike.
     var groupStart = 0
     while groupStart < count {
       let currentPriority = probes[groupStart].priority
+      let currentFlexibility = probes[groupStart].flexibility
       var groupEnd = groupStart + 1
-      while groupEnd < count && probes[groupEnd].priority == currentPriority {
+      while groupEnd < count, probes[groupEnd].priority == currentPriority,
+        probes[groupEnd].flexibility == currentFlexibility
+      {
         groupEnd += 1
       }
 
       var remainingInGroupCount = groupEnd - groupStart
-      // The minimum sizes of the groups of a lower priority are summed here, and those of a group's children still to
-      // be placed are summed for each child, never taken from a total that each placed child subtracts its minimum
-      // from: a fractional minimum leaves such a total a unit in the last place away from zero at a group's last
-      // child, whose share then comes out that much short of the space left (308 as 307.99999999999994).
-      let lowerPriorityMinReserve = max(0, probes[groupEnd..<count].reduce(0.0) { $0 + $1.minSize })
+      // The minimum sizes of the children still to be placed are summed here: those of the rest of this group, and those
+      // of the groups of a lower priority and of a greater flexibility after it, never taken from a total that each
+      // placed child subtracts its minimum from: a fractional minimum leaves such a total a unit in the last place away
+      // from zero at a group's last child, whose share then comes out that much short of the space left (308 as
+      // 307.99999999999994).
+      let laterMinReserve = max(0, probes[groupEnd..<count].reduce(0.0) { $0 + $1.minSize })
 
       for j in groupStart..<groupEnd {
         let probe = probes[j]
         let remainingGroupMin = max(0, probes[(j + 1)..<groupEnd].reduce(0.0) { $0 + $1.minSize })
 
-        let availableForGroup = max(0, remainingSpace - lowerPriorityMinReserve)
+        let availableForGroup = max(0, remainingSpace - laterMinReserve)
         let equalShare = availableForGroup / Double(remainingInGroupCount)
         let cappedShare = min(equalShare, max(0, availableForGroup - remainingGroupMin))
 
