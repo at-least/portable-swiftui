@@ -1,0 +1,307 @@
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import Testing
+
+/// What `SequoiaSliderRenderer` and `SequoiaProgressRenderer` draw, as macOS 15.7.7 draws a
+/// slider and a linear progress bar: the filled and the unfilled track of each appearance, the
+/// hairline inside each, the knob, and the height of a progress bar. Every expected color is
+/// written here from its bytes, apart from the renderer's own.
+@Suite struct SequoiaSliderProgressVisualTests {
+  /// A regular slider, 200 pt wide and 22 pt high, at half of its range: a track 4 pt high and a
+  /// 16 pt knob.
+  private static let sliderFrame = Rect(x: 0, y: 0, width: 200, height: 22)
+  private static let track = Rect(x: 0, y: 9, width: 200, height: 4)
+  private static let halfTrack = Rect(x: 0, y: 9, width: 100, height: 4)
+  private static let knob = Rect(x: 92, y: 3, width: 16, height: 16)
+
+  /// A regular progress bar, 200 pt wide, in a 12 pt frame: the track is 4 pt high, 4 pt from
+  /// the top.
+  private static let progressFrame = Rect(x: 0, y: 0, width: 200, height: 12)
+  private static let barTrack = Rect(x: 0, y: 4, width: 200, height: 4)
+  private static let halfBar = Rect(x: 0, y: 4, width: 100, height: 4)
+
+  /// The sRGB color of the hex triplet `0xRRGGBB`, each byte over 255.
+  private func srgb(_ hex: UInt32) -> Color {
+    Color(
+      red: Double((hex >> 16) & 0xFF) / 255.0,
+      green: Double((hex >> 8) & 0xFF) / 255.0,
+      blue: Double(hex & 0xFF) / 255.0)
+  }
+
+  /// The hairline's two stops, from the top of the shape to its bottom.
+  private func stops(_ top: UInt32, _ bottom: UInt32) -> [GradientStop] {
+    [GradientStop(color: srgb(top), location: 0), GradientStop(color: srgb(bottom), location: 1)]
+  }
+
+  @Test func `a slider's tracks take the measured colors of each appearance`() {
+    let light = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .light
+    ).drawOps
+    #expect(light[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8)))
+    #expect(
+      light[1]
+        == .innerBorder(
+          Self.track, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0xDFDFDF, 0xE2E2E2)))
+    #expect(light[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x0A82FF)))
+    #expect(light.count == 6)
+
+    let dark = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .dark
+    ).drawOps
+    #expect(dark[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F)))
+    #expect(
+      dark[1]
+        == .innerBorder(
+          Self.track, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0x353535, 0x484848)))
+    #expect(dark[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x177BE5)))
+    #expect(dark.count == 6)
+  }
+
+  @Test
+  func
+    `a disabled slider fades its tracks, an inactive window grays its fill, the hairline stays`()
+  {
+    let lightDisabled = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: .disabled, frame: Self.sliderFrame, theme: .light
+    ).drawOps
+    // The unfilled track keeps its bytes at half its opacity, and the filled part at 0.35 of its
+    // own.
+    #expect(
+      lightDisabled[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8).opacity(0.5))
+    )
+    #expect(
+      lightDisabled[1]
+        == .innerBorder(
+          Self.track, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0xDFDFDF, 0xE2E2E2)))
+    #expect(
+      lightDisabled[2]
+        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x0A82FF).opacity(0.35)))
+
+    let darkDisabled = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: .disabled, frame: Self.sliderFrame, theme: .dark
+    ).drawOps
+    #expect(
+      darkDisabled[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F).opacity(0.5)))
+    #expect(
+      darkDisabled[1]
+        == .innerBorder(
+          Self.track, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0x353535, 0x484848)))
+    #expect(
+      darkDisabled[2]
+        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x177BE5).opacity(0.35)))
+
+    let lightInactive = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: ControlState(appearsActive: false),
+      frame: Self.sliderFrame,
+      theme: .light
+    ).drawOps
+    #expect(lightInactive[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8)))
+    #expect(
+      lightInactive[2]
+        == .fillRoundedRect(
+          Self.halfTrack, cornerRadius: 2, SequoiaTheme.light.colors.trackInactive))
+
+    let darkInactive = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: ControlState(appearsActive: false),
+      frame: Self.sliderFrame,
+      theme: .dark
+    ).drawOps
+    #expect(darkInactive[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F)))
+    #expect(
+      darkInactive[2]
+        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, SequoiaTheme.dark.colors.trackInactive)
+    )
+  }
+
+  @Test
+  func `a slider's knob is a circle with a hairline inside it and a shadow half a point below`() {
+    let light = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .light
+    ).drawOps
+    let dark = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .dark
+    ).drawOps
+
+    // The knob comes after the track: its shadow, its fill and the hairline inside it.
+    #expect(
+      light[3]
+        == .blurShadow(
+          Self.knob, cornerRadius: 8, continuous: false, offset: Point(x: 0, y: 0.5),
+          blurSigma: 2.0,
+          spread: 0, SequoiaTheme.light.colors.shadowColor))
+    #expect(light[4] == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xFFFFFF)))
+    #expect(
+      light[5]
+        == .innerBorder(
+          Self.knob, cornerRadius: 8, continuous: false, width: 0.5,
+          stops: stops(0xD5D5D5, 0xB0B0B0)))
+    #expect(
+      dark[3]
+        == .blurShadow(
+          Self.knob, cornerRadius: 8, continuous: false, offset: Point(x: 0, y: 0.5),
+          blurSigma: 2.0,
+          spread: 0, SequoiaTheme.dark.colors.shadowColor))
+    #expect(dark[4] == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xE8E8E8)))
+    #expect(
+      dark[5]
+        == .innerBorder(
+          Self.knob, cornerRadius: 8, continuous: false, width: 0.5,
+          stops: stops(0x6A6A6A, 0x282828)))
+
+    // The hairline is the knob's only border: an unfocused slider strokes nothing.
+    #expect(
+      !light.contains {
+        if case .strokeRoundedRect = $0 { return true }
+        return false
+      })
+
+    // Pressed, the knob is a tenth of the way to black in both appearances, and keeps its hairline
+    // and its shadow.
+    let lightPressed = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: ControlState(isPressed: true), frame: Self.sliderFrame,
+      theme: .light
+    ).drawOps
+    let darkPressed = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: ControlState(isPressed: true), frame: Self.sliderFrame,
+      theme: .dark
+    ).drawOps
+    let darkTenth = 232.0 / 255.0 * 0.9
+    #expect(
+      lightPressed[4]
+        == .fillRoundedRect(Self.knob, cornerRadius: 8, Color(red: 0.9, green: 0.9, blue: 0.9)))
+    #expect(
+      darkPressed[4]
+        == .fillRoundedRect(
+          Self.knob, cornerRadius: 8, Color(red: darkTenth, green: darkTenth, blue: darkTenth)))
+    #expect(lightPressed[3] == light[3])
+    #expect(lightPressed[5] == light[5])
+    #expect(darkPressed[3] == dark[3])
+    #expect(darkPressed[5] == dark[5])
+
+    // Disabled, the knob casts no shadow and keeps its bytes at 0.6 of its opacity.
+    let lightDisabledKnob = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: .disabled, frame: Self.sliderFrame, theme: .light
+    ).drawOps
+    let darkDisabledKnob = SequoiaSliderRenderer().render(
+      label: "Volume", value: 0.5, state: .disabled, frame: Self.sliderFrame, theme: .dark
+    ).drawOps
+    #expect(lightDisabledKnob.count == 5)
+    #expect(
+      lightDisabledKnob[3]
+        == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xFFFFFF).opacity(0.6)))
+    #expect(
+      darkDisabledKnob[3]
+        == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xE8E8E8).opacity(0.6)))
+    #expect(lightDisabledKnob[4] == light[5])
+    #expect(darkDisabledKnob[4] == dark[5])
+  }
+
+  @Test func `a progress bar draws the tracks of a slider, and its sweep in the filled color`() {
+    let lightHalf = SequoiaProgressRenderer().render(
+      label: "Download", value: .determinate(0.5), frame: Self.progressFrame, theme: .light
+    ).drawOps
+    #expect(
+      lightHalf == [
+        .fillRoundedRect(Self.barTrack, cornerRadius: 2, srgb(0xE8E8E8)),
+        .innerBorder(
+          Self.barTrack, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0xDFDFDF, 0xE2E2E2)),
+        .save,
+        .clipRoundedRect(Self.barTrack, cornerRadius: 2, continuous: false),
+        .fillRoundedRect(Self.halfBar, cornerRadius: 2, srgb(0x0A82FF)),
+        .restore,
+      ])
+
+    let darkHalf = SequoiaProgressRenderer().render(
+      label: "Download", value: .determinate(0.5), frame: Self.progressFrame, theme: .dark
+    ).drawOps
+    #expect(
+      darkHalf == [
+        .fillRoundedRect(Self.barTrack, cornerRadius: 2, srgb(0x3F3F3F)),
+        .innerBorder(
+          Self.barTrack, cornerRadius: 2, continuous: false, width: 0.5,
+          stops: stops(0x353535, 0x484848)),
+        .save,
+        .clipRoundedRect(Self.barTrack, cornerRadius: 2, continuous: false),
+        .fillRoundedRect(Self.halfBar, cornerRadius: 2, srgb(0x177BE5)),
+        .restore,
+      ])
+
+    // An empty bar is its unfilled track and the hairline alone; the sweep, 35% of the bar wide, is
+    // a quarter of the way from beyond the left end to beyond the right one; an inactive window
+    // grays the filled part and leaves the track as it is.
+    for (theme, fill, track, hairline, gray) in [
+      (
+        SequoiaTheme.light, srgb(0x0A82FF), lightHalf[0], lightHalf[1],
+        SequoiaTheme.light.colors.trackInactive
+      ),
+      (
+        SequoiaTheme.dark, srgb(0x177BE5), darkHalf[0], darkHalf[1],
+        SequoiaTheme.dark.colors.trackInactive
+      ),
+    ] {
+      let empty = SequoiaProgressRenderer().render(
+        label: "Download", value: .determinate(0), frame: Self.progressFrame, theme: theme
+      ).drawOps
+      #expect(empty == [track, hairline])
+
+      let sweep = SequoiaProgressRenderer().render(
+        label: "Download", value: .indeterminate(phase: 0.25), frame: Self.progressFrame,
+        theme: theme
+      ).drawOps
+      #expect(sweep[0] == track)
+      #expect(sweep[1] == hairline)
+      #expect(
+        sweep[4]
+          == .fillRoundedRect(Rect(x: -2.5, y: 4, width: 70, height: 4), cornerRadius: 2, fill))
+
+      let inactive = SequoiaProgressRenderer().render(
+        label: "Download", value: .determinate(0.5), appearsActive: false,
+        frame: Self.progressFrame, theme: theme
+      ).drawOps
+      #expect(inactive[0] == track)
+      #expect(inactive[1] == hairline)
+      #expect(inactive[4] == .fillRoundedRect(Self.halfBar, cornerRadius: 2, gray))
+    }
+  }
+
+  /// A progress bar of the regular size is 4 pt high, as the theme says, and as wide as it is asked
+  /// to be.
+  @MainActor
+  @Test func `a progress bar of the regular size is 4 pt high`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      ProgressView("Download", value: 0.5)
+        .frame(width: 200)
+        .padding(10)
+    )
+    let ops = graph.render(surface: surface, in: Size(width: 220, height: 24))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let bar = try #require(accessibilityNode(labelled: "Download", in: tree))
+    #expect(bar.info.bounds == Rect(x: 10, y: 10, width: 200, height: 4))
+    #expect(bar.info.value == "50%")
+
+    #expect(
+      ops[0]
+        == .fillRoundedRect(
+          Rect(x: 10, y: 10, width: 200, height: 4), cornerRadius: 2, srgb(0xE8E8E8)))
+    #expect(
+      ops[4]
+        == .fillRoundedRect(
+          Rect(x: 10, y: 10, width: 100, height: 4), cornerRadius: 2, srgb(0x0A82FF)))
+  }
+
+  private func accessibilityNode(labelled label: String, in root: AccessibilityNode)
+    -> AccessibilityNode?
+  {
+    if root.info.label == label { return root }
+    for child in root.children {
+      if let found = accessibilityNode(labelled: label, in: child) { return found }
+    }
+    return nil
+  }
+}

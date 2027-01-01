@@ -1,5 +1,31 @@
 public import PortableSwiftUI
 
+/// The colors of a slider's circular knob in one appearance: its fill and the hairline inside it,
+/// from its top to its bottom.
+private struct SliderKnobColors: Hashable, Sendable {
+  var fill: Color
+  var border: [GradientStop]
+
+  static func of(_ scheme: ColorScheme) -> SliderKnobColors {
+    switch scheme {
+    case .light:
+      SliderKnobColors(
+        fill: srgbColor(0xFFFFFF),
+        border: [
+          GradientStop(color: srgbColor(0xD5D5D5), location: 0),
+          GradientStop(color: srgbColor(0xB0B0B0), location: 1),
+        ])
+    case .dark:
+      SliderKnobColors(
+        fill: srgbColor(0xE8E8E8),
+        border: [
+          GradientStop(color: srgbColor(0x6A6A6A), location: 0),
+          GradientStop(color: srgbColor(0x282828), location: 1),
+        ])
+    }
+  }
+}
+
 /// Pure-Swift renderer and value-mapping calculator for macOS 15 Sequoia horizontal sliders.
 public struct SequoiaSliderRenderer: Sendable {
   public init() {}
@@ -93,11 +119,17 @@ public struct SequoiaSliderRenderer: Sendable {
       y: frame.y + (frame.height - trackH) * 0.5,
       width: frame.width,
       height: trackH)
+    let trackColors = SequoiaTrackColors.of(theme.colorScheme)
+    let knobColors = SliderKnobColors.of(theme.colorScheme)
 
     var ops: [DrawOp] = []
-    let backgroundTrackColor =
-      state.isDisabled ? scaleAlpha(theme.colors.trackOff, by: 0.5) : theme.colors.trackOff
-    ops.append(.fillRoundedRect(trackRect, cornerRadius: trackRadius, backgroundTrackColor))
+    let unfilledTrack =
+      state.isDisabled ? scaleAlpha(trackColors.unfilled, by: 0.5) : trackColors.unfilled
+    ops.append(.fillRoundedRect(trackRect, cornerRadius: trackRadius, unfilledTrack))
+    ops.append(
+      .innerBorder(
+        trackRect, cornerRadius: trackRadius, continuous: false, width: sequoiaHairlineWidth,
+        stops: trackColors.unfilledBorder))
 
     let knob = knobRect(
       for: resolvedValue, in: frame, range: range, step: step, size: size, theme: theme)
@@ -105,11 +137,11 @@ public struct SequoiaSliderRenderer: Sendable {
     if progress > 0 && filledWidth > 0 {
       let activeFill: Color
       if state.isDisabled {
-        activeFill = scaleAlpha(theme.colors.accent, by: 0.35)
+        activeFill = scaleAlpha(trackColors.filled, by: 0.35)
       } else if !state.appearsActive {
         activeFill = theme.colors.trackInactive
       } else {
-        activeFill = theme.colors.accent
+        activeFill = trackColors.filled
       }
       let activeRect = Rect(
         x: trackRect.x,
@@ -141,22 +173,24 @@ public struct SequoiaSliderRenderer: Sendable {
           knob,
           cornerRadius: knobRadius,
           continuous: false,
-          offset: Point(x: 0, y: 1.0),
-          blurSigma: 2.5,
+          offset: Point(x: 0, y: 0.5),
+          blurSigma: 2.0,
           spread: 0,
           theme.colors.shadowColor))
     }
-    let knobColor: Color
+    let knobFill: Color
     if state.isDisabled {
-      knobColor = scaleAlpha(theme.colors.knobFill, by: 0.6)
+      knobFill = scaleAlpha(knobColors.fill, by: 0.6)
     } else if state.isPressed {
-      knobColor = blendColors(theme.colors.knobFill, theme.colors.controlFillPressed, t: 0.5)
+      knobFill = blendColors(knobColors.fill, .black, t: 0.1)
     } else {
-      knobColor = theme.colors.knobFill
+      knobFill = knobColors.fill
     }
-    ops.append(.fillRoundedRect(knob, cornerRadius: knobRadius, knobColor))
+    ops.append(.fillRoundedRect(knob, cornerRadius: knobRadius, knobFill))
     ops.append(
-      .strokeRoundedRect(knob, cornerRadius: knobRadius, lineWidth: 0.5, theme.colors.knobBorder))
+      .innerBorder(
+        knob, cornerRadius: knobRadius, continuous: false, width: sequoiaHairlineWidth,
+        stops: knobColors.border))
 
     let actions: Set<AccessibilityAction> = state.isDisabled ? [] : [.setValue, .focus]
     let accessibility = AccessibilityInfo(

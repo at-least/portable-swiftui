@@ -91,6 +91,11 @@ import Testing
     #expect(theme.metrics(for: .regular).checkboxSize == 14)
     #expect(theme.metrics(for: .regular).switchWidth == 34)
     #expect(theme.metrics(for: .regular).switchHeight == 19)
+    // A progress bar is 3, 3.5, 4 and 5 pt high from mini to large, as macOS 15.7.7 draws it.
+    #expect(theme.metrics(for: .mini).progressTrackHeight == 3)
+    #expect(theme.metrics(for: .small).progressTrackHeight == 3.5)
+    #expect(theme.metrics(for: .regular).progressTrackHeight == 4)
+    #expect(theme.metrics(for: .large).progressTrackHeight == 5)
     #expect(theme.radii.window == 10)
   }
 
