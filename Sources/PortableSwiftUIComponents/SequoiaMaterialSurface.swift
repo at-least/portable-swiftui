@@ -15,7 +15,8 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
   public var borderColor: Color
   public var borderWidth: Double
   public var shadowOffset: Point
-  public var shadowBlurRadius: Double
+  /// The Gaussian's standard deviation in points, which `DrawOp.blurShadow` is drawn with.
+  public var shadowBlurSigma: Double
   public var shadowSpread: Double
   public var shadowColor: Color
   public var defaultCornerRadius: Double
@@ -26,7 +27,7 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
     borderColor: Color,
     borderWidth: Double,
     shadowOffset: Point,
-    shadowBlurRadius: Double,
+    shadowBlurSigma: Double,
     shadowSpread: Double,
     shadowColor: Color,
     defaultCornerRadius: Double
@@ -36,7 +37,7 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
     self.borderColor = borderColor
     self.borderWidth = borderWidth
     self.shadowOffset = shadowOffset
-    self.shadowBlurRadius = shadowBlurRadius
+    self.shadowBlurSigma = shadowBlurSigma
     self.shadowSpread = shadowSpread
     self.shadowColor = shadowColor
     self.defaultCornerRadius = defaultCornerRadius
@@ -60,7 +61,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: theme.colors.separator,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 0),
-        shadowBlurRadius: 4,
+        shadowBlurSigma: 4,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.08),
         defaultCornerRadius: theme.radii.panel)
@@ -71,7 +72,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: theme.colors.separator,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 0),
-        shadowBlurRadius: 4,
+        shadowBlurSigma: 4,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.24),
         defaultCornerRadius: theme.radii.panel)
@@ -83,7 +84,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.14),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 6),
-        shadowBlurRadius: 14,
+        shadowBlurSigma: 14,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.18),
         defaultCornerRadius: theme.radii.panel)
@@ -94,7 +95,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.16),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 6),
-        shadowBlurRadius: 14,
+        shadowBlurSigma: 14,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.42),
         defaultCornerRadius: theme.radii.panel)
@@ -106,7 +107,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.12),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 8),
-        shadowBlurRadius: 18,
+        shadowBlurSigma: 18,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.22),
         defaultCornerRadius: theme.radii.window)
@@ -117,7 +118,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 8),
-        shadowBlurRadius: 18,
+        shadowBlurSigma: 18,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.48),
         defaultCornerRadius: theme.radii.window)
@@ -129,7 +130,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.16),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 12),
-        shadowBlurRadius: 24,
+        shadowBlurSigma: 24,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.24),
         defaultCornerRadius: theme.radii.window)
@@ -140,7 +141,7 @@ public struct SequoiaMaterialSurface: Sendable {
         borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18),
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 12),
-        shadowBlurRadius: 24,
+        shadowBlurSigma: 24,
         shadowSpread: 0,
         shadowColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.50),
         defaultCornerRadius: theme.radii.window)
@@ -166,7 +167,7 @@ public struct SequoiaMaterialSurface: Sendable {
           cornerRadius: radius,
           continuous: true,
           offset: spec.shadowOffset,
-          blurRadius: spec.shadowBlurRadius,
+          blurSigma: spec.shadowBlurSigma,
           spread: spec.shadowSpread,
           spec.shadowColor))
     }

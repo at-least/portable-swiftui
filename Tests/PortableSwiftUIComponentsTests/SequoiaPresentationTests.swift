@@ -38,7 +38,7 @@ private func isText(_ op: DrawOp) -> Bool {
 /// One blur shadow as drawn: where it is offset, how widely it is blurred and in what color.
 private struct ShadowSpec: Equatable {
   var offset: Point
-  var blurRadius: Double
+  var blurSigma: Double
   var color: Color
 }
 
@@ -46,12 +46,12 @@ private struct ShadowSpec: Equatable {
 private func shadows(in ops: [DrawOp]) -> [ShadowSpec] {
   ops.compactMap { op in
     guard
-      case .blurShadow(_, let radius, let continuous, let offset, let blurRadius, _, let color) = op,
+      case .blurShadow(_, let radius, let continuous, let offset, let blurSigma, _, let color) = op,
       radius == sequoiaPresentationCornerRadius, continuous
     else {
       return nil
     }
-    return ShadowSpec(offset: offset, blurRadius: blurRadius, color: color)
+    return ShadowSpec(offset: offset, blurSigma: blurSigma, color: color)
   }
 }
 
@@ -85,10 +85,10 @@ struct SequoiaPresentationTests {
       #expect(
         shadows(in: ops) == [
           ShadowSpec(
-            offset: Point(x: 0, y: 2), blurRadius: 6,
+            offset: Point(x: 0, y: 2), blurSigma: 6,
             color: Color(red: 0, green: 0, blue: 0, opacity: shadowColor.alpha * 0.6)),
           ShadowSpec(
-            offset: Point(x: 0, y: 14), blurRadius: 30,
+            offset: Point(x: 0, y: 14), blurSigma: 30,
             color: Color(red: 0, green: 0, blue: 0, opacity: shadowColor.alpha)),
         ], "\(theme.colorScheme)")
       guard case .blurShadow(let shadowRect, _, _, _, _, _, _) = ops[0] else {
@@ -96,12 +96,12 @@ struct SequoiaPresentationTests {
         continue
       }
       #expect(shadowRect == frame)
-      guard case .backdropBlur(let blurRect, let blurRadius, let sigma, let tint) = ops[2] else {
+      guard case .backdropBlur(let blurRect, let cornerRadius, let sigma, let tint) = ops[2] else {
         Issue.record("expected the material's backdropBlur third, found \(ops[2])")
         continue
       }
       #expect(blurRect == frame)
-      #expect(blurRadius == 12)
+      #expect(cornerRadius == 12)
       #expect(sigma == material.sigma)
       #expect(tint == material.tint)
       guard
@@ -139,10 +139,10 @@ struct SequoiaPresentationTests {
       #expect(
         shadows(in: ops) == [
           ShadowSpec(
-            offset: Point(x: 0, y: 1), blurRadius: 4,
+            offset: Point(x: 0, y: 1), blurSigma: 4,
             color: Color(red: 0, green: 0, blue: 0, opacity: shadowColor.alpha * 0.5)),
           ShadowSpec(
-            offset: Point(x: 0, y: 6), blurRadius: 16,
+            offset: Point(x: 0, y: 6), blurSigma: 16,
             color: Color(red: 0, green: 0, blue: 0, opacity: shadowColor.alpha * 0.8)),
         ], "\(theme.colorScheme)")
       guard case .blurShadow(let shadowRect, _, _, _, _, _, _) = ops[0] else {
@@ -150,12 +150,12 @@ struct SequoiaPresentationTests {
         continue
       }
       #expect(shadowRect == frame)
-      guard case .backdropBlur(let blurRect, let blurRadius, _, let tint) = ops[2] else {
+      guard case .backdropBlur(let blurRect, let cornerRadius, _, let tint) = ops[2] else {
         Issue.record("expected the material's backdropBlur third, found \(ops[2])")
         continue
       }
       #expect(blurRect == frame)
-      #expect(blurRadius == 12)
+      #expect(cornerRadius == 12)
       #expect(tint == material.tint)
       guard case .strokeSquircle(_, let borderRadius, let lineWidth, let borderColor) = ops[3]
       else {
@@ -178,8 +178,8 @@ struct SequoiaPresentationTests {
     // A sheet's shadow is the deeper one: the two surfaces differ in the Light theme too.
     let (sheet, _) = render(SequoiaSheetSurface { Text("Alpha") }, theme: .light)
     #expect(sheet.snapshot != light.snapshot)
-    #expect(shadows(in: sheet).map(\.blurRadius) == [6, 30])
-    #expect(shadows(in: light).map(\.blurRadius) == [4, 16])
+    #expect(shadows(in: sheet).map(\.blurSigma) == [6, 30])
+    #expect(shadows(in: light).map(\.blurSigma) == [4, 16])
   }
 
   @Test

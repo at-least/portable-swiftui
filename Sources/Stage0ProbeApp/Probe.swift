@@ -462,7 +462,7 @@ private func measureOffscreenMemory() throws {
     for _ in 0..<count {
       _ = try renderer.image(
         of: [.fill(Color(red: 1, green: 0, blue: 0))],
-        size: PortableSwiftUI.Size(width: 80, height: 80))
+        size: PortableSwiftUI.Size(width: 80, height: 80), scale: 1)
     }
   }
   try draw(200)

@@ -631,7 +631,7 @@ extension ViewGraph {
           cornerRadius: 0,
           continuous: false,
           offset: Point(x: x, y: y),
-          blurRadius: radius,
+          blurSigma: radius,
           spread: 0,
           color))
       for child in children {

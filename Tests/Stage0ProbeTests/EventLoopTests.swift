@@ -1,3 +1,4 @@
+import Impeller
 import TestSupport
 import Testing
 
@@ -113,5 +114,25 @@ struct VulkanTests {
     for name in ["VK_KHR_surface", "VK_KHR_wayland_surface"] {
       #expect(extensions.contains(Substring(name)))
     }
+  }
+
+  /// A window asks its swapchain for its size before every frame: Impeller is told only when the size changed from the
+  /// one last sent, or it would rebuild the swapchain every frame.
+  @MainActor
+  @Test func aSwapchainTellsImpellerOnlyTheSizesThatChanged() throws {
+    let context = try Context.vulkan(instanceExtensions: ["VK_EXT_headless_surface"])
+    let first = Impeller.PixelSize(width: 640, height: 480)
+    let second = Impeller.PixelSize(width: 801, height: 333)
+    let swapchain = try VulkanSwapchain.headless(context: context, size: first)
+    #expect(swapchain.sizeSends == 1)
+    swapchain.size = first
+    #expect(swapchain.sizeSends == 1)
+    #expect(swapchain.size == first)
+    swapchain.size = second
+    #expect(swapchain.sizeSends == 2)
+    #expect(swapchain.size == second)
+    // Back to a size sent before, which is a change from the last one sent.
+    swapchain.size = first
+    #expect(swapchain.sizeSends == 3)
   }
 }

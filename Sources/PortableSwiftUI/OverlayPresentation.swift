@@ -224,7 +224,7 @@ enum PlainPresentationCard {
         cornerRadius: radius,
         continuous: true,
         offset: Point(x: 0, y: 10),
-        blurRadius: 20,
+        blurSigma: 20,
         spread: 0,
         Color(red: 0, green: 0, blue: 0, opacity: 0.25)),
       .fillSquircle(frame, cornerRadius: radius, .white),

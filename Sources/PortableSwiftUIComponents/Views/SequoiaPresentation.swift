@@ -4,13 +4,14 @@ public import PortableSwiftUI
 /// is blurred, and how much of `SequoiaColors.shadowColor` it shows.
 public struct SequoiaPresentationShadowLayer: Hashable, Sendable {
   public var offsetY: Double
-  public var blurRadius: Double
+  /// The Gaussian's standard deviation in points, which `DrawOp.blurShadow` is drawn with.
+  public var blurSigma: Double
   /// The fraction of the theme's `shadowColor` opacity this layer is drawn with, from 0 to 1.
   public var opacity: Double
 
-  public init(offsetY: Double, blurRadius: Double, opacity: Double) {
+  public init(offsetY: Double, blurSigma: Double, opacity: Double) {
     self.offsetY = offsetY
-    self.blurRadius = blurRadius
+    self.blurSigma = blurSigma
     self.opacity = opacity
   }
 }
@@ -23,13 +24,13 @@ public let sequoiaPresentationCornerRadius: Double = 12
 public enum SequoiaPresentationShadow: Sendable {
   /// A sheet's: a close shadow under its edge and a wide one under the whole card.
   public static let sheet: [SequoiaPresentationShadowLayer] = [
-    SequoiaPresentationShadowLayer(offsetY: 2, blurRadius: 6, opacity: 0.6),
-    SequoiaPresentationShadowLayer(offsetY: 14, blurRadius: 30, opacity: 1),
+    SequoiaPresentationShadowLayer(offsetY: 2, blurSigma: 6, opacity: 0.6),
+    SequoiaPresentationShadowLayer(offsetY: 14, blurSigma: 30, opacity: 1),
   ]
   /// A popover's: lighter, as it floats over the surface rather than sitting on it.
   public static let popover: [SequoiaPresentationShadowLayer] = [
-    SequoiaPresentationShadowLayer(offsetY: 1, blurRadius: 4, opacity: 0.5),
-    SequoiaPresentationShadowLayer(offsetY: 6, blurRadius: 16, opacity: 0.8),
+    SequoiaPresentationShadowLayer(offsetY: 1, blurSigma: 4, opacity: 0.5),
+    SequoiaPresentationShadowLayer(offsetY: 6, blurSigma: 16, opacity: 0.8),
   ]
 }
 
@@ -126,7 +127,7 @@ private struct SequoiaPresentationShadows: CustomPrimitiveView {
         cornerRadius: cornerRadius,
         continuous: true,
         offset: Point(x: 0, y: layer.offsetY),
-        blurRadius: layer.blurRadius,
+        blurSigma: layer.blurSigma,
         spread: 0,
         layerColor)
     }

@@ -72,7 +72,7 @@ public struct SequoiaRadioRenderer: Sendable {
           cornerRadius: circleRadius,
           continuous: false,
           offset: Point(x: 0, y: 0.5),
-          blurRadius: 1.0,
+          blurSigma: 1.0,
           spread: 0,
           scaleAlpha(theme.colors.shadowColor, by: 0.7)))
     }

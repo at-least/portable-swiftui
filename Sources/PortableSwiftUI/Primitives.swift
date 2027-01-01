@@ -731,6 +731,8 @@ extension ClipShapeView: GraphReconcilable {
 public struct ShadowView<Content: View>: View {
   public var content: Content
   public var color: Color
+  /// The Gaussian's standard deviation in points, which `DrawOp.blurShadow` is drawn with: the `radius` of
+  /// `View.shadow(color:radius:x:y:)` is taken as the sigma itself, not halved.
   public var radius: Double
   public var x: Double
   public var y: Double
@@ -1028,6 +1030,8 @@ extension View {
     ClipShapeView(content: self, shape: shape)
   }
 
+  /// A Gaussian blur shadow of `content`, offset by `(x, y)` points and drawn with a standard deviation of `radius`
+  /// points: the radius is the sigma itself, as `DrawOp.blurShadow` says, not halved as a blur radius often is.
   public func shadow(
     color: Color = Color(red: 0, green: 0, blue: 0, opacity: 0.33),
     radius: Double,

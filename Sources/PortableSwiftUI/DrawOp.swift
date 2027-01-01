@@ -101,10 +101,15 @@ public enum DrawOp: Hashable, Sendable {
   case strokeSquircle(Rect, cornerRadius: Double, lineWidth: Double, Color)
   case fillLinearGradient(
     Rect, cornerRadius: Double, continuous: Bool, start: Point, end: Point, stops: [GradientStop])
-  /// Soft Gaussian-blurred shadow cast by a rounded rectangle or squircle.
+  /// Soft Gaussian-blurred shadow cast by a rounded rectangle or squircle. `blurSigma` is the Gaussian's standard
+  /// deviation in points, which `SceneEncoder` hands to Impeller's mask filter as it is.
   case blurShadow(
-    Rect, cornerRadius: Double, continuous: Bool, offset: Point, blurRadius: Double,
-    spread: Double, Color)
+    Rect, cornerRadius: Double, continuous: Bool, offset: Point, blurSigma: Double, spread: Double,
+    Color)
+  /// A hairline border of `width` points lying strictly inside `rect`, drawn along the rounded rectangle or squircle
+  /// of `cornerRadius`, filled with the vertical gradient `stops` from the top of `rect` to its bottom.
+  case innerBorder(
+    Rect, cornerRadius: Double, continuous: Bool, width: Double, stops: [GradientStop])
   case image(ImageBuffer, in: Rect)
 }
 
@@ -147,10 +152,13 @@ extension DrawOp: CustomStringConvertible {
         + "from=(\(short(start.x)), \(short(start.y))) to=(\(short(end.x)), \(short(end.y))) "
         + "stops=[\(stops.map { "\(short($0.location)):\(words($0.color))" }.joined(separator: ", "))]"
     case .blurShadow(
-      let rect, let radius, let continuous, let offset, let blurRadius, let spread, let color):
+      let rect, let radius, let continuous, let offset, let blurSigma, let spread, let color):
       "blurShadow \(words(rect)) radius=\(short(radius)) continuous=\(continuous) "
-        + "offset=(\(short(offset.x)), \(short(offset.y))) blur=\(short(blurRadius)) "
+        + "offset=(\(short(offset.x)), \(short(offset.y))) sigma=\(short(blurSigma)) "
         + "spread=\(short(spread)) \(words(color))"
+    case .innerBorder(let rect, let radius, let continuous, let width, let stops):
+      "innerBorder \(words(rect)) radius=\(short(radius)) continuous=\(continuous) width=\(short(width)) "
+        + "stops=[\(stops.map { "\(short($0.location)):\(words($0.color))" }.joined(separator: ", "))]"
     case .image(let buffer, let rect):
       "image \(buffer.width)x\(buffer.height) hash=\(fnv1a64(buffer.rgbaBytes)) in=\(words(rect))"
     }

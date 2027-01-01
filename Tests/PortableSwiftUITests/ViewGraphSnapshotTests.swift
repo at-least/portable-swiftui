@@ -37,7 +37,7 @@ struct ViewGraphSnapshotTests {
 
     let snapshot = graph.render(surface: surface, in: Size(width: 200, height: 120)).snapshot
     let expected = """
-      blurShadow (20, 27, 160, 66) radius=0 continuous=false offset=(0, 3) blur=6 spread=0 rgba(0, 0, 0, 0.2)
+      blurShadow (20, 27, 160, 66) radius=0 continuous=false offset=(0, 3) sigma=6 spread=0 rgba(0, 0, 0, 0.2)
       fillSquircle (20, 27, 160, 66) radius=10 rgba(1, 1, 1, 1)
       text "Card" at=(32, 39) width=31.2 font=[] size=13 weight=bold rgba(0.1, 0.1, 0.12, 1)
       fillSquircle (144, 41.5, 24, 12) radius=4 rgba(0, 0.478, 1, 1)

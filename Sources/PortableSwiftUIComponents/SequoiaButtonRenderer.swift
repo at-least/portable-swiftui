@@ -47,7 +47,7 @@ public struct SequoiaButtonRenderer: Sendable {
             cornerRadius: cornerRadius,
             continuous: true,
             offset: Point(x: 0, y: castsProminentShadow ? 1.0 : 0.5),
-            blurRadius: castsProminentShadow ? 2.5 : 1.5,
+            blurSigma: castsProminentShadow ? 2.5 : 1.5,
             spread: 0,
             theme.colors.shadowColor))
       }

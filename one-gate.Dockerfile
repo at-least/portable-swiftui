@@ -8,10 +8,10 @@ RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no
     && rm -rf /var/lib/apt/lists/*
 # The release and the SHA256 of linux-x64 in scripts/fetch-impeller.sh, which fetches nothing where it finds this one: a
 # new pin is written in both.
-RUN set -eu; release=3.50.2-7ba05ddf9b-p3993ccf3; \
+RUN set -eu; release=3.50.2-7ba05ddf9b-p2bf5f6db; \
     curl --fail --silent --show-error --location --max-time 300 --output /tmp/impeller.tar.gz \
     "https://github.com/at-least/impeller-natives/releases/download/${release}/impeller-${release}-linux-x64.tar.gz"; \
-    echo "804dff88fbc69a34786524e7c0ce7a1769c82f1e2aa8e0f50ef2a61d1c9681a4  /tmp/impeller.tar.gz" | sha256sum -c -; \
+    echo "2a378be55d292acf5df791b8d26e44fe28158817a2d8be0a6c42619b2bfa421e  /tmp/impeller.tar.gz" | sha256sum -c -; \
     mkdir /tmp/impeller; tar -xzf /tmp/impeller.tar.gz -C /tmp/impeller --strip-components=1; \
     install -D -m 755 /tmp/impeller/lib/libimpeller.so /usr/local/lib/libimpeller.so; \
     install -D -m 644 /tmp/impeller/include/impeller.h /usr/local/include/impeller.h; \

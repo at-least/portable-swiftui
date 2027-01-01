@@ -21,7 +21,7 @@ import Testing
       .rotate(degrees: 15),
       .clipRoundedRect(card, cornerRadius: 16, continuous: true),
       .blurShadow(
-        card, cornerRadius: 16, continuous: true, offset: Point(x: 0, y: 8), blurRadius: 14,
+        card, cornerRadius: 16, continuous: true, offset: Point(x: 0, y: 8), blurSigma: 14,
         spread: -1, shadowColor),
       .backdropBlur(card, cornerRadius: 16, sigma: 12, tint: tint),
       .fillSquircle(card, cornerRadius: 16, tint),
@@ -48,7 +48,7 @@ import Testing
         scale x=1.5 y=2
         rotate degrees=15
         clipRoundedRect (16, 24, 240, 140) radius=16 continuous=true
-        blurShadow (16, 24, 240, 140) radius=16 continuous=true offset=(0, 8) blur=14 spread=-1 rgba(0, 0, 0, 0.2)
+        blurShadow (16, 24, 240, 140) radius=16 continuous=true offset=(0, 8) sigma=14 spread=-1 rgba(0, 0, 0, 0.2)
         backdropBlur (16, 24, 240, 140) radius=16 sigma=12 tint=rgba(1, 1, 1, 0.65)
         fillSquircle (16, 24, 240, 140) radius=16 rgba(1, 1, 1, 0.65)
         strokeSquircle (16, 24, 240, 140) radius=16 line=0.5 rgba(0, 0.48, 1, 1)
@@ -78,6 +78,40 @@ import Testing
     let imgB = DrawOp.image(bufB, in: card)
     #expect(imgA != imgB)
     #expect(imgA.description != imgB.description)
+  }
+
+  @Test
+  func `innerBorder is described by its rect, corner, width and stops, and differs by any of them`()
+  {
+    let stops = [GradientStop(color: blue, location: 0), GradientStop(color: purple, location: 1)]
+    let border = DrawOp.innerBorder(
+      card, cornerRadius: 16, continuous: true, width: 0.5, stops: stops)
+    #expect(
+      border.description
+        == "innerBorder (16, 24, 240, 140) radius=16 continuous=true width=0.5 "
+        + "stops=[0:rgba(0, 0.48, 1, 1), 1:rgba(0.55, 0.25, 0.95, 1)]")
+    #expect(
+      border
+        == DrawOp.innerBorder(card, cornerRadius: 16, continuous: true, width: 0.5, stops: stops))
+    #expect(
+      border
+        != DrawOp.innerBorder(card, cornerRadius: 16, continuous: false, width: 0.5, stops: stops))
+    #expect(
+      border
+        != DrawOp.innerBorder(card, cornerRadius: 12, continuous: true, width: 0.5, stops: stops))
+    #expect(
+      border != DrawOp.innerBorder(card, cornerRadius: 16, continuous: true, width: 1, stops: stops)
+    )
+    #expect(
+      border
+        != DrawOp.innerBorder(
+          card, cornerRadius: 16, continuous: true, width: 0.5, stops: stops.reversed()))
+    #expect(border != DrawOp.strokeSquircle(card, cornerRadius: 16, lineWidth: 0.5, blue))
+    let straight = DrawOp.innerBorder(
+      card, cornerRadius: 0, continuous: false, width: 1, stops: stops)
+    #expect(
+      straight.description.hasPrefix(
+        "innerBorder (16, 24, 240, 140) radius=0 continuous=false width=1 "))
   }
 
   @Test func `ImageBuffer validates positive dimensions and exact RGBA8888 byte length`() throws {

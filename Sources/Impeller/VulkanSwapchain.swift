@@ -9,15 +9,22 @@ public final class VulkanSwapchain {
 
   /// What the window measures in pixels. Updates Impeller's swapchain surface size directly via
   /// `ImpellerVulkanSwapchainUpdateSurfaceSize` and tracks the size for surfaces whose Vulkan
-  /// `currentExtent` stays undefined.
+  /// `currentExtent` stays undefined. A size equal to the one last sent is kept and not sent again: a window asks
+  /// for its size before every frame, and each call has Impeller rebuild its swapchain.
   public var size: PixelSize {
     get { unsafe VulkanInterposer.windows[surface]?.size ?? PixelSize(width: 0, height: 0) }
     set {
+      let sent = unsafe VulkanInterposer.windows[surface]?.size
       unsafe VulkanInterposer.windows[surface]?.size = newValue
+      guard sent != newValue else { return }
+      sizeSends += 1
       var cSize = ImpellerISize(width: Int64(newValue.width), height: Int64(newValue.height))
       unsafe ImpellerVulkanSwapchainUpdateSurfaceSize(handle.pointer, &cSize)
     }
   }
+
+  /// How many sizes were sent to Impeller, the one of `init` included.
+  public private(set) var sizeSends = 0
 
   /// The size of the images that the window is shown from; nil before the first.
   public var imageSize: PixelSize? { unsafe VulkanInterposer.windows[surface]?.swapchainExtent }
@@ -35,6 +42,7 @@ public final class VulkanSwapchain {
     }
     var cSize = ImpellerISize(width: Int64(size.width), height: Int64(size.height))
     unsafe ImpellerVulkanSwapchainUpdateSurfaceSize(pointer, &cSize)
+    sizeSends = 1
     unsafe self.surface = unsafe surface
     let key = Int(bitPattern: surface)
     unsafe handle = MainThreadHandle(pointer) { pointer in

@@ -151,7 +151,7 @@ public struct SequoiaToggleRenderer: Sendable {
           cornerRadius: knobRadius,
           continuous: false,
           offset: Point(x: 0, y: 1.0),
-          blurRadius: 2.0,
+          blurSigma: 2.0,
           spread: 0,
           theme.colors.shadowColor))
     }

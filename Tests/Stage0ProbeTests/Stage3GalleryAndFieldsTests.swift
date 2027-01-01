@@ -9,12 +9,14 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct Stage3GalleryAndFieldsTests {
+  /// The gallery as its program draws it on a 2x display: the bundled Inter first, the repo's Noto subsets for what
+  /// it lacks, in 1280x1040 pixels for 640x520 points.
   private func renderAndVerify(colorScheme: ColorScheme, snapshotName: String) throws {
-    let fonts = try TestFonts.registry()
+    let fonts = try TestFonts.registryWithInter()
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     let graph = ViewGraph(textMeasurer: measurer)
     var environment = EnvironmentValues()
-    environment.defaultFontFamilies = TestFonts.families
+    environment.defaultFontFamilies = TestFonts.interFamilies
     let surface = graph.addSurface(
       GalleryRootView(initialColorScheme: colorScheme),
       environment: environment)
@@ -24,9 +26,9 @@ struct Stage3GalleryAndFieldsTests {
     try measurer.takeError()
 
     let renderer = try OffscreenRenderer(fonts: fonts)
-    let image = try renderer.image(of: ops, size: size)
-    try #require(image.width == 640)
-    try #require(image.height == 520)
+    let image = try renderer.image(of: ops, size: size, scale: 2)
+    try #require(image.width == 1280)
+    try #require(image.height == 1040)
     try SnapshotBaselines.verifyPlatform(image, named: snapshotName)
   }
 

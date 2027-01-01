@@ -26,9 +26,7 @@ public struct WindowGeometry: Hashable, Sendable {
 
   /// Exact physical pixel size for a logical point size at `scale` (matches Wayland `wp_fractional_scale_v1` rounding).
   public static func pixelSize(for size: Size, scale: Double) -> PixelSize {
-    PixelSize(
-      width: max(0, Int((size.width * scale).rounded())),
-      height: max(0, Int((size.height * scale).rounded())))
+    size.pixels(scale)
   }
 
   /// Converts a Wayland `wp_fractional_scale_v1` numerator (units of 1/120) to `pixelsPerPoint`.

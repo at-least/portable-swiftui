@@ -29,6 +29,17 @@ public struct PixelSize: Hashable, Sendable {
   }
 }
 
+extension Size {
+  /// The size in whole pixels at `scale` pixels a point, each edge to the nearest pixel: the one rule of a window's
+  /// backing image on Wayland (`wp_fractional_scale_v1`) and of a frame drawn with no window, so that both draw a
+  /// logical size to as many pixels.
+  public func pixels(_ scale: Double) -> PixelSize {
+    PixelSize(
+      width: max(0, Int((width * scale).rounded())),
+      height: max(0, Int((height * scale).rounded())))
+  }
+}
+
 /// In points, y growing downwards.
 public struct Rect: Hashable, Sendable {
   public var x: Double

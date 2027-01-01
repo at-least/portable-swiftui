@@ -98,7 +98,7 @@ struct Stage2SequoiaEndToEndTests {
     try measurer.takeError()
 
     let renderer = try OffscreenRenderer(fonts: fonts)
-    let image = try renderer.image(of: ops, size: size)
+    let image = try renderer.image(of: ops, size: size, scale: 1)
     try #require(image.width == 440)
     try #require(image.height == 380)
     try SnapshotBaselines.verifyPlatform(image, named: snapshotName)

@@ -28,11 +28,11 @@ struct EncoderAndSnapshotTests {
         .fill(PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
         .fillSquircle(rect, cornerRadius: 24, fill),
         .strokeSquircle(rect, cornerRadius: 24, lineWidth: 2, stroke),
-      ], size: size)
+      ], size: size, scale: 1)
     let squircleOnly = try renderer.image(
-      of: [.fillSquircle(rect, cornerRadius: 24, fill)], size: size)
+      of: [.fillSquircle(rect, cornerRadius: 24, fill)], size: size, scale: 1)
     let circularOnly = try renderer.image(
-      of: [.fillRoundedRect(rect, cornerRadius: 24, fill)], size: size)
+      of: [.fillRoundedRect(rect, cornerRadius: 24, fill)], size: size, scale: 1)
 
     // Exterior corner of bounding box is empty; center is filled.
     #expect(squircleOnly[12, 12] == Pixel(0, 0, 0, 0))
@@ -69,7 +69,7 @@ struct EncoderAndSnapshotTests {
             PortableSwiftUI.GradientStop(
               color: PortableSwiftUI.Color(red: 0.15, green: 0.4, blue: 0.95), location: 1),
           ]),
-      ], size: size)
+      ], size: size, scale: 1)
 
     let left = image[24, 48]
     let mid = image[80, 48]
@@ -95,18 +95,18 @@ struct EncoderAndSnapshotTests {
         // Wide ambient Sequoia shadow.
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
-          offset: PortableSwiftUI.Point(x: 0, y: 12), blurRadius: 14, spread: 0,
+          offset: PortableSwiftUI.Point(x: 0, y: 12), blurSigma: 14, spread: 0,
           PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.22)),
         // Tight contact shadow.
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
-          offset: PortableSwiftUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
+          offset: PortableSwiftUI.Point(x: 0, y: 2), blurSigma: 3, spread: 0,
           PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.16)),
         .fillSquircle(card, cornerRadius: 16, PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
         .strokeSquircle(
           card, cornerRadius: 16, lineWidth: 1,
           PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.08)),
-      ], size: size)
+      ], size: size, scale: 1)
 
     // White card interior, darkened soft shadow just beneath bottom edge, lighter farther down.
     #expect(image[100, 64].red >= 250)
@@ -139,7 +139,7 @@ struct EncoderAndSnapshotTests {
         .strokeSquircle(
           panel, cornerRadius: 16, lineWidth: 1,
           PortableSwiftUI.Color(red: 1, green: 1, blue: 1, opacity: 0.55)),
-      ], size: size)
+      ], size: size, scale: 1)
 
     // Outside the backdrop panel the red/blue seam stays crisp.
     let outsideLeft = image[76, 6]
@@ -174,7 +174,7 @@ struct EncoderAndSnapshotTests {
           PortableSwiftUI.Rect(x: 40, y: 16, width: 64, height: 64),
           PortableSwiftUI.Color(red: 0, green: 1, blue: 0)),
         .restore,
-      ], size: size)
+      ], size: size, scale: 1)
 
     // Pure red at 50% over white -> (255, 128, 128).
     let leftOnly = image[24, 48]
@@ -209,7 +209,7 @@ struct EncoderAndSnapshotTests {
           PortableSwiftUI.Rect(x: -40, y: -40, width: 80, height: 80),
           PortableSwiftUI.Color(red: 0.2, green: 0.7, blue: 0.3)),
         .restore,
-      ], size: size)
+      ], size: size, scale: 1)
 
     // Clipped corner stays transparent; center is filled green.
     #expect(image[16, 16] == Pixel(0, 0, 0, 0))
@@ -239,7 +239,7 @@ struct EncoderAndSnapshotTests {
           continuous: true),
         .image(buffer, in: PortableSwiftUI.Rect(x: 16, y: 16, width: 64, height: 64)),
         .restore,
-      ], size: size)
+      ], size: size, scale: 1)
 
     // Sample near each quadrant corner well away from the linear-filtered center seam.
     let topLeft = image[24, 24]
@@ -484,11 +484,11 @@ private func sequoiaCompositeCardScene() -> ([DrawOp], PortableSwiftUI.Size) {
     // Multi-layer macOS Sequoia shadow (ambient + contact).
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
-      offset: PortableSwiftUI.Point(x: 0, y: 14), blurRadius: 18, spread: -2,
+      offset: PortableSwiftUI.Point(x: 0, y: 14), blurSigma: 18, spread: -2,
       PortableSwiftUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.22)),
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
-      offset: PortableSwiftUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
+      offset: PortableSwiftUI.Point(x: 0, y: 2), blurSigma: 3, spread: 0,
       PortableSwiftUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.14)),
 
     // Translucent frosted squircle surface with in-window backdrop blur.

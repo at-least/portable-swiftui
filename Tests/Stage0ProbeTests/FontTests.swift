@@ -22,7 +22,7 @@ struct FontTests {
 
   private func image(_ frame: [DrawOp], _ fonts: FontRegistry) throws -> PixelImage {
     try OffscreenRenderer(fonts: fonts).image(
-      of: frame, size: PortableSwiftUI.Size(width: 400, height: 60))
+      of: frame, size: PortableSwiftUI.Size(width: 400, height: 60), scale: 1)
   }
 
   /// The sum of the alpha: how much of the page is covered.

@@ -7,7 +7,7 @@
 #   scripts/fetch-impeller.sh [<folder>]
 set -euo pipefail
 
-release='3.50.2-7ba05ddf9b-p3993ccf3'
+release='3.50.2-7ba05ddf9b-p2bf5f6db'
 base="https://github.com/at-least/impeller-natives/releases/download/${release}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,19 +33,19 @@ esac
 case "${platform}-${processor}" in
   linux-x86_64)
     rid=linux-x64
-    wanted=804dff88fbc69a34786524e7c0ce7a1769c82f1e2aa8e0f50ef2a61d1c9681a4
+    wanted=2a378be55d292acf5df791b8d26e44fe28158817a2d8be0a6c42619b2bfa421e
     ;;
   linux-aarch64)
     rid=linux-arm64
-    wanted=b543799ab7c7009fbff617d6aecd4700075c58f9cb2f27b72a6f70d344af34fb
+    wanted=5053464c43605c8ef6e312d2dbc1ad79763d1906eb2e0de97f23c8be4a97648c
     ;;
   windows-x86_64)
     rid=win-x64
-    wanted=3d4fc410733b98ca194d96c453db4f017763dbf32c918ad269321aec29801c15
+    wanted=0206ce54fb738c8ce49831ccf62f21fde49c8ab92a3cf0b94d4e67240e15eb29
     ;;
   windows-aarch64)
     rid=win-arm64
-    wanted=25b4762e7d3aff163da5b2013e38c3e2c9a6d81cf2782247976dba9705a35739
+    wanted=e2bf7aa5fe03c0e4c3259842ce0cbae2f9a57897f033e45c002a27355511b296
     ;;
   *)
     echo "fetch-impeller: no pinned Impeller for ${platform}-${processor}; add its rid and SHA256 to scripts/fetch-impeller.sh" >&2

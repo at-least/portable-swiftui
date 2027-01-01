@@ -142,7 +142,7 @@ public struct SequoiaSliderRenderer: Sendable {
           cornerRadius: knobRadius,
           continuous: false,
           offset: Point(x: 0, y: 1.0),
-          blurRadius: 2.5,
+          blurSigma: 2.5,
           spread: 0,
           theme.colors.shadowColor))
     }

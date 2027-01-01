@@ -66,7 +66,7 @@ struct Stage1EndToEndTests {
     try measurer.takeError()
 
     let renderer = try OffscreenRenderer(fonts: fonts)
-    let image = try renderer.image(of: ops, size: size)
+    let image = try renderer.image(of: ops, size: size, scale: 1)
     #expect(image.width == 320)
     #expect(image.height == 180)
     try SnapshotBaselines.verifyPlatform(image, named: "stage1-declarative-card")

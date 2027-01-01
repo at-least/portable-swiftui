@@ -126,7 +126,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
             cornerRadius: innerRadius,
             continuous: true,
             offset: Point(x: 0, y: 0.5),
-            blurRadius: 1.5,
+            blurSigma: 1.5,
             spread: 0,
             theme.colors.shadowColor))
       }
