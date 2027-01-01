@@ -363,33 +363,91 @@ public final class Window {
   }
 
   /// Enables text input for this window and positions the IME candidate window at `caret` (in content coordinates).
+  /// The session is one of a single input of normal purpose that gives no surrounding text; a `ViewWindowHost` sends
+  /// the session of the focused field instead, through `startTextInput(session:)`.
   public func startTextInput(caret: SwiftOneUI.Rect) throws {
+    try startTextInput(
+      session: TextInputSession(focusID: Self.caretOnlyFocusID, caretRect: caret))
+  }
+
+  /// Updates the IME cursor rectangle (`caret` in content coordinates) of the session `startTextInput(caret:)` began.
+  public func setTextInputCaret(_ caret: SwiftOneUI.Rect) throws {
+    try updateTextInput(
+      session: TextInputSession(focusID: Self.caretOnlyFocusID, caretRect: caret))
+  }
+
+  /// The focus identifier of the session `startTextInput(caret:)` began, which asks nothing of the input method but
+  /// where the caret is.
+  private static let caretOnlyFocusID = InteractionID("caret")
+
+  /// Starts the input method for `session`: a text input of this window was focused. Any composition the previous input
+  /// left is cancelled.
+  public func startTextInput(session: TextInputSession) throws {
     #if os(Linux)
       textInputActive = true
-      let surfaceRect = surfaceRectForContentCaret(caret)
+      let surfaceRect = surfaceRect(forContentRect: session.caretRect)
       lastCaretInSurface = surfaceRect
-      application.enableTextInput(for: self, cursorRect: surfaceRect)
+      application.enableTextInput(
+        for: self, cursorRect: surfaceRect, purpose: session.purpose,
+        surroundingText: session.surroundingText)
     #elseif os(Windows)
       textInputActive = true
-      lastCaretInSurface = surfaceRect(forContentRect: caret)
+      lastCaretInSurface = surfaceRect(forContentRect: session.caretRect)
       if let hwnd = unsafe hwnd {
+        unsafe setWin32ImmEnabled(session.purpose != .password, cancelActive: true, hwnd: hwnd)
+      }
+    #endif
+  }
+
+  /// Sends the input method what changed in the session of the focused text input: its caret, or its surrounding text.
+  public func updateTextInput(session: TextInputSession) throws {
+    #if os(Linux)
+      let surfaceRect = surfaceRect(forContentRect: session.caretRect)
+      lastCaretInSurface = surfaceRect
+      if textInputActive {
+        application.updateTextInput(
+          for: self, cursorRect: surfaceRect, purpose: session.purpose,
+          surroundingText: session.surroundingText)
+      }
+    #elseif os(Windows)
+      lastCaretInSurface = surfaceRect(forContentRect: session.caretRect)
+      guard textInputActive, let hwnd = unsafe hwnd else { return }
+      if session.purpose == .password {
+        unsafe setWin32ImmEnabled(false, cancelActive: true, hwnd: hwnd)
+      } else {
         unsafe updateWin32ImmPosition(hwnd: hwnd)
       }
     #endif
   }
 
-  /// Updates the IME cursor rectangle (`caret` in content coordinates).
-  public func setTextInputCaret(_ caret: SwiftOneUI.Rect) throws {
+  /// Tells the input method that `session` replaced the one it had, in this window: another field was focused, or the
+  /// field ended the composition itself. What the input method held is dropped.
+  public func resetTextInput(session: TextInputSession) throws {
     #if os(Linux)
-      let surfaceRect = surfaceRectForContentCaret(caret)
+      textInputActive = true
+      let surfaceRect = surfaceRect(forContentRect: session.caretRect)
       lastCaretInSurface = surfaceRect
-      if textInputActive {
-        application.updateTextInputCursor(for: self, cursorRect: surfaceRect)
-      }
+      application.resetTextInput(
+        for: self, cursorRect: surfaceRect, purpose: session.purpose,
+        surroundingText: session.surroundingText)
     #elseif os(Windows)
-      lastCaretInSurface = surfaceRect(forContentRect: caret)
-      if textInputActive, let hwnd = unsafe hwnd {
-        unsafe updateWin32ImmPosition(hwnd: hwnd)
+      textInputActive = true
+      lastCaretInSurface = surfaceRect(forContentRect: session.caretRect)
+      if let hwnd = unsafe hwnd {
+        unsafe setWin32ImmEnabled(session.purpose != .password, cancelActive: true, hwnd: hwnd)
+      }
+    #endif
+  }
+
+  /// Ends the session: no text input of this window is focused, and any composition left is cancelled.
+  public func stopTextInput() throws {
+    #if os(Linux)
+      textInputActive = false
+      application.disableTextInput(for: self)
+    #elseif os(Windows)
+      textInputActive = false
+      if let hwnd = unsafe hwnd {
+        unsafe setWin32ImmEnabled(false, cancelActive: true, hwnd: hwnd)
       }
     #endif
   }
@@ -402,15 +460,6 @@ public final class Window {
       return lastCaretInSurface
     #else
       return Rect(x: 0, y: 0, width: 1, height: 1)
-    #endif
-  }
-
-  public func stopTextInput() throws {
-    #if os(Linux)
-      textInputActive = false
-      application.disableTextInput(for: self)
-    #elseif os(Windows)
-      textInputActive = false
     #endif
   }
 
@@ -565,10 +614,6 @@ public final class Window {
   #endif
 
   #if os(Linux)
-    private func surfaceRectForContentCaret(_ caret: SwiftOneUI.Rect) -> SwiftOneUI.Rect {
-      surfaceRect(forContentRect: caret)
-    }
-
     private func updateWaylandGeometry() {
       let width = max(1, Int32(geometry.size.width.rounded()))
       let height = max(1, Int32(geometry.size.height.rounded()))

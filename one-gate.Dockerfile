@@ -1,9 +1,10 @@
 # Linux whole-gate container for swift-one-ui: Debian 13 (trixie) with Swift, native Wayland, xkbcommon, Fontconfig,
-# Vulkan, Mesa's software Vulkan driver lavapipe, headless weston, Noto's fonts, and the pinned Impeller below /usr/local.
+# Vulkan, Mesa's software Vulkan driver lavapipe, headless weston and labwc, Noto's fonts, and the pinned Impeller below
+# /usr/local.
 FROM swift:6.4.3-trixie
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
     ca-certificates curl fonts-noto-cjk fonts-noto-color-emoji git libfontconfig-dev libvulkan-dev \
-    libwayland-dev libxkbcommon-dev mesa-vulkan-drivers pkg-config python3 wayland-protocols weston \
+    labwc libwayland-dev libxkbcommon-dev mesa-vulkan-drivers pkg-config python3 wayland-protocols weston \
     && rm -rf /var/lib/apt/lists/*
 # The release and the SHA256 of linux-x64 in scripts/fetch-impeller.sh, which fetches nothing where it finds this one: a
 # new pin is written in both.

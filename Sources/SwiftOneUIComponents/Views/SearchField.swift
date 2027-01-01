@@ -12,6 +12,7 @@ public struct SearchField: CustomPrimitiveView {
   @State private var measurerBox = TextMeasurerBox()
   @State private var isSelectingByDrag = false
   @State private var isPressingClearButton = false
+  @State private var imeResetToken: UInt64 = 0
 
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
@@ -29,6 +30,27 @@ public struct SearchField: CustomPrimitiveView {
 
   public var isFocusable: Bool { true }
   public var acceptsTextInput: Bool { true }
+  public var textInputPurpose: TextInputPurpose { .search }
+
+  public func textInputSurroundingText() -> TextInputSurroundingText? {
+    syncedModel().surroundingText()
+  }
+
+  public var textInputResetToken: UInt64 { imeResetToken }
+
+  public func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool {
+    var updated = syncedModel()
+    let deleted = updated.deleteSurroundingText(beforeUTF8: beforeUTF8, afterUTF8: afterUTF8)
+    commitModel(updated)
+    return deleted
+  }
+
+  public func handleTextInputEnded() {
+    var updated = model
+    guard updated.engine.hasPreedit else { return }
+    updated.cancelPreedit()
+    model = updated
+  }
 
   public func sizeThatFits(
     _ proposal: ProposedViewSize,
@@ -102,6 +124,7 @@ public struct SearchField: CustomPrimitiveView {
       isPressingClearButton = false
       if updated.engine.hasPreedit {
         updated.cancelPreedit()
+        imeResetToken &+= 1
       }
       let committedRendered = renderModel(
         updated,
@@ -159,6 +182,7 @@ public struct SearchField: CustomPrimitiveView {
       isSelectingByDrag = false
       guard wasClearPress else { return }
       var updated = syncedModel()
+      let hadPreedit = updated.engine.hasPreedit
       let rendered = renderModel(
         updated,
         size: controlSize,
@@ -169,6 +193,7 @@ public struct SearchField: CustomPrimitiveView {
       if let clearButtonRect = rendered.clearButtonRect, clearButtonRect.contains(position) {
         _ = updated.clear()
         commitModel(updated)
+        if hadPreedit { imeResetToken &+= 1 }
       }
 
     case .released(_, .primary, _, _):
@@ -188,6 +213,11 @@ public struct SearchField: CustomPrimitiveView {
     let hasPrimaryShortcut = modifiers.contains(.command) || modifiers.contains(.control)
     let hasWordModifier = modifiers.contains(.option) || modifiers.contains(.control)
     let hasShift = modifiers.contains(.shift)
+    // Every key handled below that touches the model ends a composition; the input method is told to reset then.
+    let hadPreedit = updated.engine.hasPreedit
+    func endedComposition() {
+      if hadPreedit { imeResetToken &+= 1 }
+    }
 
     switch key {
     case .left:
@@ -195,6 +225,7 @@ public struct SearchField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineStart : (hasWordModifier ? .wordLeft : .left)
       updated.move(movement, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .right:
@@ -202,26 +233,31 @@ public struct SearchField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineEnd : (hasWordModifier ? .wordRight : .right)
       updated.move(movement, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .home:
       updated.move(.lineStart, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .end:
       updated.move(.lineEnd, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .up:
       updated.move(.up, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .down:
       updated.move(.down, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .backspace:
@@ -229,6 +265,7 @@ public struct SearchField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineStart : (hasWordModifier ? .wordBackward : .backward)
       updated.delete(deletion)
       commitModel(updated)
+      endedComposition()
       return true
 
     case .delete:
@@ -236,25 +273,32 @@ public struct SearchField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineEnd : (hasWordModifier ? .wordForward : .forward)
       updated.delete(deletion)
       commitModel(updated)
+      endedComposition()
       return true
 
     case .a where hasPrimaryShortcut:
       updated.selectAll()
       model = updated
+      endedComposition()
       return true
 
     case .z where hasPrimaryShortcut:
-      if hasShift {
+      // Undo during a composition ends the composition alone: the committed text under it is not undone.
+      if updated.engine.hasPreedit {
+        updated.cancelPreedit()
+      } else if hasShift {
         updated.redo()
       } else {
         updated.undo()
       }
       commitModel(updated)
+      endedComposition()
       return true
 
     case .enter:
       _ = updated.submit()
       model = updated
+      endedComposition()
       onSubmit?()
       return true
 
@@ -265,6 +309,7 @@ public struct SearchField: CustomPrimitiveView {
         return false
       case .cleared, .none, .submitted:
         commitModel(updated)
+        endedComposition()
         return true
       }
 

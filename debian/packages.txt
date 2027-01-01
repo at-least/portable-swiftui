@@ -14,6 +14,8 @@ mesa-vulkan-drivers
 fonts-noto-cjk fonts-noto-color-emoji
 # Headless Wayland compositor for automated Wayland window and CSD gate tests
 weston
+# Headless Wayland compositor with zwp_text_input_v3 and zwp_input_method_v2, for wire-level IME gate tests
+labwc
 # PixelTests reads a PNG back with it
 python3
 

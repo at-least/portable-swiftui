@@ -110,6 +110,25 @@ public protocol CustomPrimitiveView: View {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Rect?
+
+  /// What the input method is told this input is for. A `.password` input has its surrounding text kept from the
+  /// input method whatever `textInputSurroundingText()` returns.
+  var textInputPurpose: TextInputPurpose { get }
+
+  /// The text around the caret for the input method, or `nil` to give it none. Read each time the session is synced.
+  func textInputSurroundingText() -> TextInputSurroundingText?
+
+  /// Counts the times this input ended the input method's composition itself; a change makes the platform reset the
+  /// input method. Read each time the session is synced.
+  var textInputResetToken: UInt64 { get }
+
+  /// Deletes what the input method asks for around the selection: `beforeUTF8` bytes before it and `afterUTF8` bytes
+  /// after it. Returns whether anything was deleted.
+  func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool
+
+  /// Tells this input that it is no longer the one the input method is attached to: focus moved elsewhere, or the window
+  /// went inactive. A composition it was showing is one the input method has dropped.
+  func handleTextInputEnded()
 }
 
 extension CustomPrimitiveView {
@@ -142,6 +161,16 @@ extension CustomPrimitiveView {
   ) -> Rect? {
     nil
   }
+
+  public var textInputPurpose: TextInputPurpose { .normal }
+
+  public func textInputSurroundingText() -> TextInputSurroundingText? { nil }
+
+  public var textInputResetToken: UInt64 { 0 }
+
+  public func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool { false }
+
+  public func handleTextInputEnded() {}
 
   public var body: Never {
     fatalError("SwiftOneUI: CustomPrimitiveView is a primitive view and has no body.")
@@ -189,6 +218,21 @@ extension CustomPrimitiveView {
       },
       textInputCaretRect: { frame, env, textMeasurer in
         primitive.textInputCaretRect(in: frame, environment: env, textMeasurer: textMeasurer)
+      },
+      textInputPurpose: primitive.textInputPurpose,
+      textInputSurroundingText: {
+        primitive.textInputSurroundingText()
+      },
+      textInputResetToken: {
+        // Read through the view's @State, as handleKey and handlePointer do: the count is taken between two reconciles
+        // of this node, and the host syncs the session before the next one.
+        primitive.textInputResetToken
+      },
+      handleDeleteSurroundingText: { beforeUTF8, afterUTF8 in
+        primitive.handleDeleteSurroundingText(beforeUTF8: beforeUTF8, afterUTF8: afterUTF8)
+      },
+      handleTextInputEnded: {
+        primitive.handleTextInputEnded()
       })
     node.paintSpec = .primitive
     node.intrinsicAccessibility = primitive.accessibility(
@@ -216,4 +260,9 @@ internal struct PrimitiveNodeSpec {
   var handleClipboardCut: @MainActor () -> String?
   var handleClipboardPaste: @MainActor (String) -> Bool
   var textInputCaretRect: @MainActor (Rect, EnvironmentValues, any TextMeasurer) -> Rect?
+  var textInputPurpose: TextInputPurpose
+  var textInputSurroundingText: @MainActor () -> TextInputSurroundingText?
+  var textInputResetToken: @MainActor () -> UInt64
+  var handleDeleteSurroundingText: @MainActor (Int, Int) -> Bool
+  var handleTextInputEnded: @MainActor () -> Void
 }

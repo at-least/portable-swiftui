@@ -14,6 +14,8 @@
   let win32WmImeStartComposition: UINT = 0x010D
   let win32WmImeEndComposition: UINT = 0x010E
   let win32WmImeComposition: UINT = 0x010F
+  let win32WmImeSetContext: UINT = 0x0281
+  let win32WmImeChar: UINT = 0x0286
 
   @MainActor private var win32DpiAwarenessConfigured = false
   @MainActor private var win32WindowClassRegistered = false
@@ -422,11 +424,22 @@
         }
         return 0
 
+      case win32WmImeSetContext:
+        // The field draws the preedit itself: the system's composition window stays hidden, the rest of the context is
+        // the default one's.
+        let stripped = Win32ImeMapping.strippedSetContextLParam(Int64(lParam))
+        return unsafe DefWindowProcW(hwnd, msg, wParam, LPARAM(stripped))
+
       case win32WmImeStartComposition:
         unsafe updateWin32ImmPosition(hwnd: hwnd)
         return 0
 
       case win32WmImeComposition:
+        // No GCS_* flag: the input method ended its composition (Escape, or a cancel) without committing.
+        if lParam == 0 {
+          dispatchEvent(.textComposing("", selection: nil))
+          return 0
+        }
         guard let himc = unsafe ImmGetContext(hwnd) else { return nil }
         defer { _ = unsafe ImmReleaseContext(hwnd, himc) }
         let events = unsafe application.win32Keyboard.imeCompositionEvents(
@@ -434,11 +447,17 @@
         for event in events {
           dispatchEvent(event)
         }
+        // The caret may have moved with the composition: the candidate window follows it.
+        unsafe updateWin32ImmPosition(hwnd: hwnd)
         let handledMask = UInt32(GCS_RESULTSTR | GCS_COMPSTR)
         return (UInt32(truncatingIfNeeded: lParam) & handledMask) != 0 ? 0 : nil
 
       case win32WmImeEndComposition:
         dispatchEvent(.textComposing("", selection: nil))
+        return 0
+
+      case win32WmImeChar:
+        // The result string was read from WM_IME_COMPOSITION; WM_CHAR for it would commit it a second time.
         return 0
 
       case UINT(WM_PAINT):
@@ -531,27 +550,43 @@
       return 0
     }
 
+    /// Puts IMM32's composition window at the caret and its candidate window below it, outside the caret's rectangle,
+    /// in client pixels: `CFS_EXCLUDE` keeps a candidate window from covering the text being composed.
     @unsafe
     func updateWin32ImmPosition(hwnd: HWND) {
       guard let himc = unsafe ImmGetContext(hwnd) else { return }
       defer { _ = unsafe ImmReleaseContext(hwnd, himc) }
-      let scale = geometry.pixelsPerPoint
-      let x = Int32((lastCaretInSurface.x * scale).rounded())
-      let y = Int32((lastCaretInSurface.y * scale).rounded())
-      let bottom = Int32(((lastCaretInSurface.y + lastCaretInSurface.height) * scale).rounded())
+      let box = Win32ImeMapping.candidateExcludeRect(
+        caretInSurface: lastCaretInSurface, scale: geometry.pixelsPerPoint)
 
       var comp = COMPOSITIONFORM(
         dwStyle: DWORD(CFS_POINT),
-        ptCurrentPos: POINT(x: x, y: y),
+        ptCurrentPos: POINT(x: box.left, y: box.top),
         rcArea: RECT(left: 0, top: 0, right: 0, bottom: 0))
       _ = unsafe ImmSetCompositionWindow(himc, &comp)
 
       var candidate = CANDIDATEFORM(
         dwIndex: 0,
-        dwStyle: DWORD(CFS_CANDIDATEPOS),
-        ptCurrentPos: POINT(x: x, y: bottom),
-        rcArea: RECT(left: 0, top: 0, right: 0, bottom: 0))
+        dwStyle: DWORD(CFS_EXCLUDE),
+        ptCurrentPos: POINT(x: box.left, y: box.bottom),
+        rcArea: RECT(left: box.left, top: box.top, right: box.right, bottom: box.bottom))
       _ = unsafe ImmSetCandidateWindow(himc, &candidate)
+    }
+
+    /// Associates the window with the default input context (`enabled`) or disassociates it, so that the IME is off for
+    /// a window with no text input focused or for a password field; `IACE_DEFAULT` is the flag that associates the
+    /// default context. With `cancelActive`, a composition the context holds is cancelled first. When enabled, the
+    /// composition and candidate windows are placed at the caret.
+    @unsafe
+    func setWin32ImmEnabled(_ enabled: Bool, cancelActive: Bool, hwnd: HWND) {
+      if cancelActive, let himc = unsafe ImmGetContext(hwnd) {
+        _ = unsafe ImmNotifyIME(himc, DWORD(NI_COMPOSITIONSTR), DWORD(CPS_CANCEL), 0)
+        _ = unsafe ImmReleaseContext(hwnd, himc)
+      }
+      _ = unsafe ImmAssociateContextEx(hwnd, nil, enabled ? DWORD(IACE_DEFAULT) : 0)
+      if enabled {
+        unsafe updateWin32ImmPosition(hwnd: hwnd)
+      }
     }
 
     private func logicalPointFromClient(lParam: LPARAM) -> SwiftOneUI.Point {
