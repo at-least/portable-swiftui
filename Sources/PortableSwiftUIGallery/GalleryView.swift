@@ -173,8 +173,8 @@ public struct GalleryRootView: View {
           }
         }
         .padding(20)
+        .frame(width: 600, height: 472, alignment: .top)
       }
-      .frame(width: 600, height: 472)
     }
     .preferredColorScheme(colorScheme)
   }

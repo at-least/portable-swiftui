@@ -324,7 +324,7 @@ public struct SequoiaTheme: Hashable, Sendable {
         checkboxSize: 10,
         sliderTrackHeight: 3,
         sliderKnobDiameter: 12,
-        progressTrackHeight: 3)
+        progressTrackHeight: 4)
     case .small:
       SequoiaControlMetrics(
         height: 18,
@@ -336,7 +336,7 @@ public struct SequoiaTheme: Hashable, Sendable {
         checkboxSize: 12,
         sliderTrackHeight: 3.5,
         sliderKnobDiameter: 14,
-        progressTrackHeight: 3.5)
+        progressTrackHeight: 5)
     case .regular:
       SequoiaControlMetrics(
         height: 22,
@@ -348,7 +348,7 @@ public struct SequoiaTheme: Hashable, Sendable {
         checkboxSize: 14,
         sliderTrackHeight: 4,
         sliderKnobDiameter: 16,
-        progressTrackHeight: 4)
+        progressTrackHeight: 6)
     case .large:
       SequoiaControlMetrics(
         height: 28,
@@ -360,7 +360,7 @@ public struct SequoiaTheme: Hashable, Sendable {
         checkboxSize: 16,
         sliderTrackHeight: 5,
         sliderKnobDiameter: 20,
-        progressTrackHeight: 5)
+        progressTrackHeight: 8)
     }
   }
 

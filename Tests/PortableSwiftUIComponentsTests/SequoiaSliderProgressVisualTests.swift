@@ -14,11 +14,11 @@ import Testing
   private static let halfTrack = Rect(x: 0, y: 9, width: 100, height: 4)
   private static let knob = Rect(x: 92, y: 3, width: 16, height: 16)
 
-  /// A regular progress bar, 200 pt wide, in a 12 pt frame: the track is 4 pt high, 4 pt from
-  /// the top.
+  /// A regular progress bar, 200 pt wide, in a 12 pt frame: its track is 6 pt high, where a slider's is 4 pt,
+  /// so it is 3 pt from the top.
   private static let progressFrame = Rect(x: 0, y: 0, width: 200, height: 12)
-  private static let barTrack = Rect(x: 0, y: 4, width: 200, height: 4)
-  private static let halfBar = Rect(x: 0, y: 4, width: 100, height: 4)
+  private static let barTrack = Rect(x: 0, y: 3, width: 200, height: 6)
+  private static let halfBar = Rect(x: 0, y: 3, width: 100, height: 6)
 
   /// The sRGB color of the hex triplet `0xRRGGBB`, each byte over 255.
   private func srgb(_ hex: UInt32) -> Color {
@@ -200,19 +200,20 @@ import Testing
     #expect(darkDisabledKnob[4] == dark[5])
   }
 
-  @Test func `a progress bar draws the tracks of a slider, and its sweep in the filled color`() {
+  @Test
+  func `a progress bar draws its track in a slider's colors, and its sweep in the filled color`() {
     let lightHalf = SequoiaProgressRenderer().render(
       label: "Download", value: .determinate(0.5), frame: Self.progressFrame, theme: .light
     ).drawOps
     #expect(
       lightHalf == [
-        .fillRoundedRect(Self.barTrack, cornerRadius: 2, srgb(0xE8E8E8)),
+        .fillRoundedRect(Self.barTrack, cornerRadius: 3, srgb(0xE8E8E8)),
         .innerBorder(
-          Self.barTrack, cornerRadius: 2, continuous: false, width: 0.5,
+          Self.barTrack, cornerRadius: 3, continuous: false, width: 0.5,
           stops: stops(0xDFDFDF, 0xE2E2E2)),
         .save,
-        .clipRoundedRect(Self.barTrack, cornerRadius: 2, continuous: false),
-        .fillRoundedRect(Self.halfBar, cornerRadius: 2, srgb(0x0A82FF)),
+        .clipRoundedRect(Self.barTrack, cornerRadius: 3, continuous: false),
+        .fillRoundedRect(Self.halfBar, cornerRadius: 3, srgb(0x0A82FF)),
         .restore,
       ])
 
@@ -221,13 +222,13 @@ import Testing
     ).drawOps
     #expect(
       darkHalf == [
-        .fillRoundedRect(Self.barTrack, cornerRadius: 2, srgb(0x3F3F3F)),
+        .fillRoundedRect(Self.barTrack, cornerRadius: 3, srgb(0x3F3F3F)),
         .innerBorder(
-          Self.barTrack, cornerRadius: 2, continuous: false, width: 0.5,
+          Self.barTrack, cornerRadius: 3, continuous: false, width: 0.5,
           stops: stops(0x353535, 0x484848)),
         .save,
-        .clipRoundedRect(Self.barTrack, cornerRadius: 2, continuous: false),
-        .fillRoundedRect(Self.halfBar, cornerRadius: 2, srgb(0x177BE5)),
+        .clipRoundedRect(Self.barTrack, cornerRadius: 3, continuous: false),
+        .fillRoundedRect(Self.halfBar, cornerRadius: 3, srgb(0x177BE5)),
         .restore,
       ])
 
@@ -257,7 +258,7 @@ import Testing
       #expect(sweep[1] == hairline)
       #expect(
         sweep[4]
-          == .fillRoundedRect(Rect(x: -2.5, y: 4, width: 70, height: 4), cornerRadius: 2, fill))
+          == .fillRoundedRect(Rect(x: -2.5, y: 3, width: 70, height: 6), cornerRadius: 3, fill))
 
       let inactive = SequoiaProgressRenderer().render(
         label: "Download", value: .determinate(0.5), appearsActive: false,
@@ -265,34 +266,34 @@ import Testing
       ).drawOps
       #expect(inactive[0] == track)
       #expect(inactive[1] == hairline)
-      #expect(inactive[4] == .fillRoundedRect(Self.halfBar, cornerRadius: 2, gray))
+      #expect(inactive[4] == .fillRoundedRect(Self.halfBar, cornerRadius: 3, gray))
     }
   }
 
-  /// A progress bar of the regular size is 4 pt high, as the theme says, and as wide as it is asked
+  /// A progress bar of the regular size is 6 pt high, 12 px at 2x, as the theme says, and as wide as it is asked
   /// to be.
   @MainActor
-  @Test func `a progress bar of the regular size is 4 pt high`() throws {
+  @Test func `a progress bar of the regular size is 6 pt high`() throws {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       ProgressView("Download", value: 0.5)
         .frame(width: 200)
         .padding(10)
     )
-    let ops = graph.render(surface: surface, in: Size(width: 220, height: 24))
+    let ops = graph.render(surface: surface, in: Size(width: 220, height: 26))
     let tree = try #require(graph.accessibilityTree(for: surface))
     let bar = try #require(accessibilityNode(labelled: "Download", in: tree))
-    #expect(bar.info.bounds == Rect(x: 10, y: 10, width: 200, height: 4))
+    #expect(bar.info.bounds == Rect(x: 10, y: 10, width: 200, height: 6))
     #expect(bar.info.value == "50%")
 
     #expect(
       ops[0]
         == .fillRoundedRect(
-          Rect(x: 10, y: 10, width: 200, height: 4), cornerRadius: 2, srgb(0xE8E8E8)))
+          Rect(x: 10, y: 10, width: 200, height: 6), cornerRadius: 3, srgb(0xE8E8E8)))
     #expect(
       ops[4]
         == .fillRoundedRect(
-          Rect(x: 10, y: 10, width: 100, height: 4), cornerRadius: 2, srgb(0x0A82FF)))
+          Rect(x: 10, y: 10, width: 100, height: 6), cornerRadius: 3, srgb(0x0A82FF)))
   }
 
   private func accessibilityNode(labelled label: String, in root: AccessibilityNode)

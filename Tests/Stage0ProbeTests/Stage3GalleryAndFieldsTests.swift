@@ -40,6 +40,38 @@ struct Stage3GalleryAndFieldsTests {
     try renderAndVerify(colorScheme: .dark, snapshotName: "stage3-gallery-dark")
   }
 
+  /// The Gallery's card is 600x472 pt in the middle of the 640x520 pt window, 20 pt and 24 pt from its edges, and
+  /// its content starts 20 pt below the card's top edge: the 600x472 pt frame is the padded content's, inside the
+  /// `MaterialPanel`, so the material is as tall as the card, and not only as tall as what it holds, placed in the
+  /// middle of the card.
+  @Test func `the gallery's card fills its 600x472 pt with its content from its top edge`() throws {
+    let fonts = try TestFonts.registryWithInter()
+    let measurer = ImpellerTextMeasurer(fonts: fonts)
+    let graph = ViewGraph(textMeasurer: measurer)
+    var environment = EnvironmentValues()
+    environment.defaultFontFamilies = TestFonts.interFamilies
+    let surface = graph.addSurface(
+      GalleryRootView(initialColorScheme: .light),
+      environment: environment)
+
+    _ = graph.render(surface: surface, in: Size(width: 640, height: 520))
+    try measurer.takeError()
+
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let card = try #require(node(labelled: SequoiaMaterialRole.popover.rawValue, in: tree))
+    #expect(card.info.bounds == Rect(x: 20, y: 24, width: 600, height: 472))
+    let title = try #require(node(labelled: "PortableSwiftUI Gallery", in: tree))
+    #expect(title.info.bounds.y == card.info.bounds.y + 20)
+  }
+
+  private func node(labelled label: String, in root: AccessibilityNode) -> AccessibilityNode? {
+    if root.info.label == label { return root }
+    for child in root.children {
+      if let found = node(labelled: label, in: child) { return found }
+    }
+    return nil
+  }
+
   @Test(
     .enabled(
       if: Machine.isLinux,

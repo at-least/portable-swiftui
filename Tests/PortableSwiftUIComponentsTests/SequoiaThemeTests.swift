@@ -91,11 +91,16 @@ import Testing
     #expect(theme.metrics(for: .regular).checkboxSize == 14)
     #expect(theme.metrics(for: .regular).switchWidth == 34)
     #expect(theme.metrics(for: .regular).switchHeight == 19)
-    // A progress bar is 3, 3.5, 4 and 5 pt high from mini to large, as macOS 15.7.7 draws it.
-    #expect(theme.metrics(for: .mini).progressTrackHeight == 3)
-    #expect(theme.metrics(for: .small).progressTrackHeight == 3.5)
-    #expect(theme.metrics(for: .regular).progressTrackHeight == 4)
-    #expect(theme.metrics(for: .large).progressTrackHeight == 5)
+    // A progress bar is 4, 5, 6 and 8 pt high from mini to large and a slider's track 3, 3.5, 4 and 5: a regular
+    // one of each is 12 px and 8 px at 2x, as macOS 15.7.7 draws them.
+    #expect(theme.metrics(for: .mini).progressTrackHeight == 4)
+    #expect(theme.metrics(for: .small).progressTrackHeight == 5)
+    #expect(theme.metrics(for: .regular).progressTrackHeight == 6)
+    #expect(theme.metrics(for: .large).progressTrackHeight == 8)
+    #expect(theme.metrics(for: .mini).sliderTrackHeight == 3)
+    #expect(theme.metrics(for: .small).sliderTrackHeight == 3.5)
+    #expect(theme.metrics(for: .regular).sliderTrackHeight == 4)
+    #expect(theme.metrics(for: .large).sliderTrackHeight == 5)
     #expect(theme.radii.window == 10)
   }
 

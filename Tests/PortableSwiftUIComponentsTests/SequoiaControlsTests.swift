@@ -330,11 +330,11 @@ import Testing
     let half = renderer.render(label: "Download", value: .determinate(0.5), frame: frame)
     #expect(half.accessibility.value == "50%")
     #expect(half.drawOps.count > 1)
-    // The regular track is 4 pt high, so its ends are half circles of radius 2.
+    // The regular track is 6 pt high, so its ends are half circles of radius 3.
     #expect(
       half.drawOps.contains {
         if case .clipRoundedRect(_, let radius, let continuous) = $0 {
-          return !continuous && radius == 2
+          return !continuous && radius == 3
         }
         return false
       })
