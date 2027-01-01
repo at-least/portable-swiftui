@@ -7,8 +7,8 @@ public import PortableSwiftUI
 /// button whose action the user may regret (`.destructive`), which `SequoiaButtonStyle` says the look of.
 ///
 /// A label that is one `Text` is drawn by `SequoiaButtonRenderer` as the button's title, and the button is as wide as
-/// that title and the control's padding. A label of any other view is laid out with the control's horizontal padding
-/// on either side and at least the control's height, with the button's chrome drawn behind it by `ButtonChrome`.
+/// that title and a button's padding. A label of any other view is laid out with a button's horizontal padding
+/// on either side and at least a button's height, with the button's chrome drawn behind it by `ButtonChrome`.
 @MainActor
 public struct Button<Label: View>: View {
   public var role: ButtonRole?
@@ -33,8 +33,8 @@ public struct Button<Label: View>: View {
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
       label
-        .padding(.horizontal, metrics.horizontalPadding)
-        .frame(minHeight: metrics.height)
+        .padding(.horizontal, metrics.buttonHorizontalPadding)
+        .frame(minHeight: metrics.buttonHeight)
         .background { ButtonChrome(role: role, action: action) }
     }
   }
@@ -52,7 +52,7 @@ extension Button where Label == Text {
 }
 
 /// The button whose label is one `Text`: `SequoiaButtonRenderer` draws the title over the chrome in one place, and
-/// the button is as wide as the title and the control's padding on either side. The golden images of the controls are
+/// the button is as wide as the title and a button's padding on either side. The golden images of the controls are
 /// of this drawing.
 @MainActor
 struct TitleButton: CustomPrimitiveView {
@@ -85,8 +85,8 @@ struct TitleButton: CustomPrimitiveView {
       textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
     return Size(
-      width: textWidth + metrics.horizontalPadding * 2,
-      height: metrics.height)
+      width: textWidth + metrics.buttonHorizontalPadding * 2,
+      height: metrics.buttonHeight)
   }
 
   func draw(
@@ -151,7 +151,8 @@ struct ButtonChrome: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    let height = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize).height
+    let height = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
+      .buttonHeight
     return proposal.replacingUnspecifiedDimensions(by: Size(width: 0, height: height))
   }
 

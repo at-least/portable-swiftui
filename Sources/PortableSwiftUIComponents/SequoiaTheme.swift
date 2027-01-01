@@ -255,39 +255,72 @@ public struct SequoiaRadii: Hashable, Sendable {
 }
 
 /// Standard macOS 15 Sequoia dimensional metrics for one `ControlSize`.
+///
+/// Each height but that of a pop-up button and a menu row, which are not measured, is the one AppKit gives the control
+/// in macOS 15.7.7 (`intrinsicContentSize`). It is what the control takes up in a layout, whatever it draws inside: a
+/// progress bar's track is thinner than it, and the knob of a `.mini` or `.large` slider up to a point taller at each
+/// edge.
 public struct SequoiaControlMetrics: Hashable, Sendable {
+  /// The height of a text field, a secure field, a search field, a segmented control, a pop-up button and a menu row.
   public var height: Double
   public var fontSize: Double
+  /// The space on either side of the text of a text field, a pop-up button and a segment.
   public var horizontalPadding: Double
+  /// The height of a push button, the one that opens a menu too.
+  public var buttonHeight: Double
+  /// The space on either side of a push button's title or label, by which a title in the bundled Inter makes a
+  /// `.regular` button as wide as macOS 15.7.7 makes it in its own font.
+  public var buttonHorizontalPadding: Double
   public var switchWidth: Double
   public var switchHeight: Double
   public var switchKnobDiameter: Double
+  /// The side of a checkbox's box and the diameter of a radio button's circle.
   public var checkboxSize: Double
+  /// The height of a checkbox with its title.
+  public var checkboxHeight: Double
+  /// The height of one option of a radio group.
+  public var radioHeight: Double
+  /// The height of a slider, in whose middle its track and its knob are drawn.
+  public var sliderHeight: Double
   public var sliderTrackHeight: Double
   public var sliderKnobDiameter: Double
+  /// The height of a progress bar, in whose middle its track is drawn.
+  public var progressHeight: Double
   public var progressTrackHeight: Double
 
   public init(
     height: Double,
     fontSize: Double,
     horizontalPadding: Double,
+    buttonHeight: Double,
+    buttonHorizontalPadding: Double,
     switchWidth: Double,
     switchHeight: Double,
     switchKnobDiameter: Double,
     checkboxSize: Double,
+    checkboxHeight: Double,
+    radioHeight: Double,
+    sliderHeight: Double,
     sliderTrackHeight: Double,
     sliderKnobDiameter: Double,
+    progressHeight: Double,
     progressTrackHeight: Double
   ) {
     self.height = height
     self.fontSize = fontSize
     self.horizontalPadding = horizontalPadding
+    self.buttonHeight = buttonHeight
+    self.buttonHorizontalPadding = buttonHorizontalPadding
     self.switchWidth = switchWidth
     self.switchHeight = switchHeight
     self.switchKnobDiameter = switchKnobDiameter
     self.checkboxSize = checkboxSize
+    self.checkboxHeight = checkboxHeight
+    self.radioHeight = radioHeight
+    self.sliderHeight = sliderHeight
     self.sliderTrackHeight = sliderTrackHeight
     self.sliderKnobDiameter = sliderKnobDiameter
+    self.progressHeight = progressHeight
     self.progressTrackHeight = progressTrackHeight
   }
 }
@@ -327,53 +360,77 @@ public struct SequoiaTheme: Hashable, Sendable {
         height: 16,
         fontSize: 10,
         horizontalPadding: 6,
+        buttonHeight: 13,
+        buttonHorizontalPadding: 5,
         switchWidth: 26,
         switchHeight: 15,
         switchKnobDiameter: 13,
         checkboxSize: 10,
+        checkboxHeight: 11,
+        radioHeight: 11,
+        sliderHeight: 13,
         sliderTrackHeight: 3,
         sliderKnobDiameter: 14,
+        progressHeight: 12,
         progressTrackHeight: 4)
     case .small:
       SequoiaControlMetrics(
         height: 18,
         fontSize: 11,
         horizontalPadding: 8,
+        buttonHeight: 16,
+        buttonHorizontalPadding: 6.5,
         switchWidth: 32,
         switchHeight: 18,
         switchKnobDiameter: 16,
         checkboxSize: 12,
+        checkboxHeight: 14,
+        radioHeight: 14,
+        sliderHeight: 16,
         sliderTrackHeight: 3.5,
         sliderKnobDiameter: 16,
+        progressHeight: 12,
         progressTrackHeight: 5)
     case .regular:
       SequoiaControlMetrics(
         height: 22,
         fontSize: 13,
         horizontalPadding: 10,
+        buttonHeight: 20,
+        buttonHorizontalPadding: 8.5,
         switchWidth: 38,
         switchHeight: 22,
         switchKnobDiameter: 20,
         checkboxSize: 14,
+        checkboxHeight: 16,
+        radioHeight: 16,
+        sliderHeight: 20,
         sliderTrackHeight: 4,
         sliderKnobDiameter: 20,
+        progressHeight: 18,
         progressTrackHeight: 6)
     case .large:
       SequoiaControlMetrics(
         height: 28,
         fontSize: 13,
         horizontalPadding: 14,
+        buttonHeight: 28,
+        buttonHorizontalPadding: 10,
         switchWidth: 38,
         switchHeight: 22,
         switchKnobDiameter: 20,
         checkboxSize: 16,
+        checkboxHeight: 16,
+        radioHeight: 16,
+        sliderHeight: 20,
         sliderTrackHeight: 5,
         sliderKnobDiameter: 22,
+        progressHeight: 18,
         progressTrackHeight: 8)
     }
   }
 
-  /// Standard height in points for a control of `size`.
+  /// `SequoiaControlMetrics.height` of a control of `size`.
   public func controlHeight(for size: ControlSize) -> Double {
     metrics(for: size).height
   }

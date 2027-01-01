@@ -69,10 +69,10 @@ struct TitleToggle: CustomPrimitiveView {
     measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
-    let indicatorWidth =
+    let indicator =
       switch toggleStyle {
-      case .switch: metrics.switchWidth
-      case .checkbox: metrics.checkboxSize
+      case .switch: Size(width: metrics.switchWidth, height: metrics.switchHeight)
+      case .checkbox: Size(width: metrics.checkboxSize, height: metrics.checkboxHeight)
       }
     let labelGap =
       toggleStyle == .switch ? SequoiaToggleRenderer.switchLabelGap : SequoiaToggleRenderer.labelGap
@@ -88,7 +88,7 @@ struct TitleToggle: CustomPrimitiveView {
       labelWidth =
         labelGap + textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
-    return Size(width: indicatorWidth + labelWidth, height: metrics.height)
+    return Size(width: indicator.width + labelWidth, height: indicator.height)
   }
 
   func draw(
@@ -153,12 +153,10 @@ struct ToggleIndicator: CustomPrimitiveView {
     textMeasurer: any TextMeasurer
   ) -> Size {
     let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
-    let indicatorWidth =
-      switch toggleStyle {
-      case .switch: metrics.switchWidth
-      case .checkbox: metrics.checkboxSize
-      }
-    return Size(width: indicatorWidth, height: metrics.height)
+    return switch toggleStyle {
+    case .switch: Size(width: metrics.switchWidth, height: metrics.switchHeight)
+    case .checkbox: Size(width: metrics.checkboxSize, height: metrics.checkboxHeight)
+    }
   }
 
   func draw(

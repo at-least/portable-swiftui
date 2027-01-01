@@ -308,7 +308,8 @@ struct MenuTrigger: CustomPrimitiveView {
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     guard let title, !title.isEmpty else {
-      return proposal.replacingUnspecifiedDimensions(by: Size(width: 0, height: metrics.height))
+      return proposal.replacingUnspecifiedDimensions(
+        by: Size(width: 0, height: metrics.buttonHeight))
     }
     let textStyle = TextStyle(
       families: theme.typography.families,
@@ -316,7 +317,8 @@ struct MenuTrigger: CustomPrimitiveView {
       weight: SequoiaButtonRenderer().titleWeight(for: buttonStyle),
       color: theme.colors.labelPrimary)
     let textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
-    return Size(width: textWidth + metrics.horizontalPadding * 2, height: metrics.height)
+    return Size(
+      width: textWidth + metrics.buttonHorizontalPadding * 2, height: metrics.buttonHeight)
   }
 
   func draw(
@@ -657,8 +659,8 @@ public struct Menu<Label: View, Content: View>: View {
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
       label
-        .padding(.horizontal, metrics.horizontalPadding)
-        .frame(minHeight: metrics.height)
+        .padding(.horizontal, metrics.buttonHorizontalPadding)
+        .frame(minHeight: metrics.buttonHeight)
         .background {
           MenuTrigger(
             title: nil,

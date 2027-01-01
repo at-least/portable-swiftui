@@ -273,7 +273,7 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     #expect(switchTrack.rect.maxX == switchNode.info.bounds.maxX)
     #expect(
       abs(switchNode.info.bounds.width - (metrics.switchWidth + 9 + switchTitle.width)) < 1e-9)
-    #expect(switchNode.info.bounds.height == metrics.height)
+    #expect(switchNode.info.bounds.height == metrics.switchHeight)
 
     // A checkbox is as wide as its box, the 6 pt gap and its title as the graph's measurer measures
     // it: the box starts the node and the title, at its whole width, follows it.
@@ -284,6 +284,7 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     #expect(checkboxTitle.x == checkboxBox.rect.maxX + 6)
     #expect(
       checkboxNode.info.bounds.width - (metrics.checkboxSize + 6 + checkboxTitle.width) < 1e-9)
+    #expect(checkboxNode.info.bounds.height == metrics.checkboxHeight)
 
     // The switch's title stands before its track, the checkbox's after its box.
     #expect(switchTitle.x + switchTitle.width < switchTrack.rect.x)
@@ -333,7 +334,7 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     let switchAuto = try #require(findNode(label: "Auto", in: switchTree))
     let switchSync = try #require(findNode(label: "Sync", in: switchTree))
     #expect(switchIndicator.info.bounds.width == metrics.switchWidth)
-    #expect(switchIndicator.info.bounds.height == metrics.height)
+    #expect(switchIndicator.info.bounds.height == metrics.switchHeight)
     #expect(switchIndicator.info.bounds.x == switchSync.info.bounds.maxX + 9)
     #expect(midY(switchIndicator.info.bounds) == midY(switchAuto.info.bounds))
     #expect(midY(switchSync.info.bounds) == midY(switchAuto.info.bounds))
@@ -347,6 +348,7 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     let checkboxIndicator = try #require(findNode(role: .button, value: "off", in: checkboxTree))
     let checkboxAuto = try #require(findNode(label: "Auto", in: checkboxTree))
     #expect(checkboxIndicator.info.bounds.width == metrics.checkboxSize)
+    #expect(checkboxIndicator.info.bounds.height == metrics.checkboxHeight)
     #expect(checkboxAuto.info.bounds.x == checkboxIndicator.info.bounds.maxX + 6)
     #expect(midY(checkboxIndicator.info.bounds) == midY(checkboxAuto.info.bounds))
 
