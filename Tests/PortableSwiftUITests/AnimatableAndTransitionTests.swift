@@ -782,6 +782,28 @@ private struct BoundBar: CustomPrimitiveView {
     #expect(stage.ops(at: 1) == [.fillRect(middle, .blue)])
   }
 
+  @Test func `an exiting row is drawn behind the other rows of its ForEach`() {
+    let model = Model()
+    model.items = [0, 1, 2]
+    let stage = Stage(model) { model in
+      ZStack {
+        ForEach(model.items, id: \.self) { item in
+          Color.red.frame(width: 40 + 20 * Double(item), height: 20).transition(.opacity)
+        }
+      }
+    }
+    withAnimation(oneSecond) { model.items = [0, 2] }
+    _ = stage.ops(at: 0)
+    let wide = Rect(x: 70, y: 90, width: 60, height: 20)
+    let widest = Rect(x: 60, y: 90, width: 80, height: 20)
+    #expect(
+      stage.ops(at: 0.5) == [
+        .saveLayer(bounds: wide, opacity: 0.5), .fillRect(wide, .red), .restore,
+        .fillRect(middle, .red), .fillRect(widest, .red),
+      ])
+    #expect(stage.ops(at: 1) == [.fillRect(middle, .red), .fillRect(widest, .red)])
+  }
+
   @Test func `an exiting view stays as it was last drawn whatever its model becomes`() {
     let model = Model()
     model.shows = true
@@ -959,8 +981,15 @@ private struct BoundBar: CustomPrimitiveView {
     _ = stage.ops(at: 0.5)
     #expect(stage.isAnimating)
     _ = stage.ops(at: 1)
+    // Only the cancellation ends the stream: where the task is not cancelled, the deadline ends it and the count
+    // fails, instead of the test waiting for ever.
+    let deadline = Task {
+      try? await Task.sleep(for: .seconds(5))
+      end.finish()
+    }
     var ended = 0
     for await _ in ends { ended += 1 }
+    deadline.cancel()
     #expect(ended == 1)
   }
 

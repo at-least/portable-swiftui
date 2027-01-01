@@ -160,12 +160,12 @@ extension View {
   /// as it is, so write it after those. A view that is there when its surface is first shown and a row of a `List`,
   /// which scrolling too mounts and unmounts, run no transition.
   ///
-  /// The views around one that is going are laid out as if it were gone. It is drawn in the frame it last had, at its
-  /// place among the views it was with and behind the ones its own container draws after it, whatever `@State` or
-  /// model of it changes and however a `ScrollView` around it is scrolled, and is neither pressed, focused nor read
-  /// by assistive technology. What it presents is taken down at once. `onDisappear` runs, and its tasks are
-  /// cancelled, once it is no longer drawn. Inserted again before that, it comes back from where it is, with its
-  /// `@State`.
+  /// The views around one that is going are laid out as if it were gone. It is drawn in the frame it last had, behind
+  /// what else the view holding it draws, so where an `if` had it, at that `if`'s place among the views around it,
+  /// whatever `@State` or model of it changes and however a `ScrollView` around it is scrolled, and is neither
+  /// pressed, focused nor read by assistive technology. What it presents is taken down at once. `onDisappear` runs,
+  /// and its tasks are cancelled, once it is no longer drawn. Inserted again before that, it comes back from where it
+  /// is, with its `@State`.
   public func transition(_ t: AnyTransition) -> some View {
     TransitionView(content: self, transition: t)
   }
