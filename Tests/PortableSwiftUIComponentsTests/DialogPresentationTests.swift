@@ -781,7 +781,7 @@ struct DialogPresentationTests {
       #expect(stops == material.borderStops, "\(theme.colorScheme)")
 
       // The texts: the title in 13 pt bold and the message in 11 pt in the theme's colors, and OK a prominent button's
-      // title, semibold in the on-accent color.
+      // title, of the regular weight macOS 15.7.7 gives it, in the on-accent color.
       let title = try #require(textStyle(of: "Delete the document?", in: alertOps))
       #expect(title.size == 13, "\(theme.colorScheme)")
       #expect(title.weight == .bold, "\(theme.colorScheme)")
@@ -791,7 +791,7 @@ struct DialogPresentationTests {
       #expect(message.weight == .regular, "\(theme.colorScheme)")
       #expect(message.color == theme.colors.labelSecondary, "\(theme.colorScheme)")
       let ok = try #require(textStyle(of: "OK", in: alertOps))
-      #expect(ok.weight == .semibold, "\(theme.colorScheme)")
+      #expect(ok.weight == .regular, "\(theme.colorScheme)")
       #expect(ok.color == theme.colors.labelOnAccent, "\(theme.colorScheme)")
       #expect(!alertOps.contains(where: isPlainCardFill), "\(theme.colorScheme)")
       snapshots[theme.colorScheme] = alertOps.snapshot
