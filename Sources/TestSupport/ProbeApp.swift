@@ -5,9 +5,12 @@ public struct ProbeReport: Sendable, CustomStringConvertible {
   public let description: String
   private let values: [String: String]
 
-  init(_ printed: String) {
+  /// Makes the report of what a probe printed, whose lines end as the system writes them: `\n` on Linux, and `\r\n`
+  /// on Windows, where a text-mode stream ends each of `print`'s `\n` with a carriage return. `"\r\n"` is one grapheme
+  /// cluster, which is not `"\n"`, so the lines are split at every newline character.
+  public init(_ printed: String) {
     description = printed
-    let pairs = printed.split(separator: "\n").compactMap { line -> (String, String)? in
+    let pairs = printed.split(whereSeparator: \.isNewline).compactMap { line -> (String, String)? in
       let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
       return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
     }

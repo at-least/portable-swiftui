@@ -337,7 +337,6 @@ private enum StackLayoutEngine {
     }
 
     var remainingSpace = max(0, proposedMain - totalSpacing)
-    var totalUnplacedMin = probes.reduce(0.0) { $0 + $1.minSize }
 
     var groupStart = 0
     while groupStart < count {
@@ -348,17 +347,15 @@ private enum StackLayoutEngine {
       }
 
       var remainingInGroupCount = groupEnd - groupStart
-      var groupMinSum = 0.0
-      for j in groupStart..<groupEnd {
-        groupMinSum += probes[j].minSize
-      }
-      let lowerPriorityMinReserve = max(0, totalUnplacedMin - groupMinSum)
-      var remainingGroupMin = groupMinSum
+      // The minimum sizes of the groups of a lower priority are summed here, and those of a group's children still to
+      // be placed are summed for each child, never taken from a total that each placed child subtracts its minimum
+      // from: a fractional minimum leaves such a total a unit in the last place away from zero at a group's last
+      // child, whose share then comes out that much short of the space left (308 as 307.99999999999994).
+      let lowerPriorityMinReserve = max(0, probes[groupEnd..<count].reduce(0.0) { $0 + $1.minSize })
 
       for j in groupStart..<groupEnd {
         let probe = probes[j]
-        remainingGroupMin = max(0, remainingGroupMin - probe.minSize)
-        totalUnplacedMin = max(0, totalUnplacedMin - probe.minSize)
+        let remainingGroupMin = max(0, probes[(j + 1)..<groupEnd].reduce(0.0) { $0 + $1.minSize })
 
         let availableForGroup = max(0, remainingSpace - lowerPriorityMinReserve)
         let equalShare = availableForGroup / Double(remainingInGroupCount)
