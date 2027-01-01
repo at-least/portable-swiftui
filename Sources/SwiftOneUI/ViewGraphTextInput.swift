@@ -4,6 +4,9 @@ extension ViewGraph {
   /// surface's `FocusManager` ring (backward when `.shift` is present); other keys route to the
   /// focused `CustomPrimitiveView.handleKey(_:modifiers:)`. The text input that loses focus on `Tab`
   /// is told so by `handleTextInputEnded()`.
+  ///
+  /// While a sheet or popover is presented, the ring holds its controls alone. Escape that the focused control does
+  /// not handle dismisses the presentation on top, and returns `true` where one was.
   @discardableResult
   public func sendKey(
     surface id: SurfaceID,
@@ -21,9 +24,21 @@ extension ViewGraph {
       return true
     }
     guard let node = focusedPrimitiveNode(in: entry), let spec = node.primitiveSpec else {
+      return key == .escape && dismissTopmostPresentation(in: entry)
+    }
+    if spec.handleKey(key, modifiers) {
+      return true
+    }
+    return key == .escape && dismissTopmostPresentation(in: entry)
+  }
+
+  /// Dismisses the presentation on top of `entry`, where one is presented; returns whether one was.
+  private func dismissTopmostPresentation(in entry: SurfaceEntry) -> Bool {
+    guard let root = entry.rootNode, let topmost = activePresentations(in: root).last else {
       return false
     }
-    return spec.handleKey(key, modifiers)
+    dismissPresentation(topmost.node)
+    return true
   }
 
   /// Delivers committed text (from typing or IME commit) to the focused text-input primitive.
@@ -158,10 +173,17 @@ extension ViewGraph {
     spec.handleTextInputEnded()
   }
 
+  /// The focused primitive of `entry`: an enabled, mounted one that is among the controls of the topmost
+  /// presentation's content while one is presented, so that no key, text or clipboard event reaches a control the
+  /// presentation covers; `nil` otherwise.
   private func focusedPrimitiveNode(in entry: SurfaceEntry) -> Node? {
     guard let root = entry.rootNode,
-      let focused = entry.focusManager.focusedID,
-      let node = findNode(withPrimitiveID: focused, in: root),
+      let focused = entry.focusManager.focusedID
+    else {
+      return nil
+    }
+    let searchRoot = activePresentations(in: root).last?.content ?? root
+    guard let node = findNode(withPrimitiveID: focused, in: searchRoot),
       node.isMounted,
       node.lastEnvironment.isEnabled,
       node.primitiveSpec != nil

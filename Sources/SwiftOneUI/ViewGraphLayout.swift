@@ -2,58 +2,46 @@
 extension ViewGraph {
   /// Runs two-pass layout for `surfaceID` within `size`, updating every mounted node's `frame`,
   /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, virtualized `List` rows,
-  /// `PointerDispatcher` reconciliation, `FocusManager` ring, and `lastLayoutMeasurementCount`.
+  /// `PointerDispatcher` reconciliation, `FocusManager` ring, and `lastLayoutMeasurementCount`. The content of
+  /// every sheet and popover presented is laid out after the surface's own content, over it.
   public func layout(surface id: SurfaceID, in size: Size) {
     guard let entry = surfaces[id], let root = entry.rootNode else {
       fatalError("SwiftOneUI: layout(surface:in:) called for unknown or removed surface \(id).")
     }
     let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
-    var bindings: [(Node, LayoutNode)] = []
-    var transparentNodes: [Node] = []
-    var listBindings: [(Node, LayoutNode, VirtualListNodeSpec)] = []
-
-    let builtChildren = buildLayoutNodes(
-      for: root,
-      inheritedPriority: 0,
-      bindings: &bindings,
-      transparentNodes: &transparentNodes,
-      listBindings: &listBindings)
-
-    let contentLayoutNode: LayoutNode
-    if builtChildren.count == 1 {
-      contentLayoutNode = builtChildren[0]
-    } else if builtChildren.isEmpty {
-      contentLayoutNode = LayoutNode.fixed(width: 0, height: 0)
-    } else {
-      contentLayoutNode = LayoutNode(
-        layout: ZStackLayout(alignment: .center),
-        children: builtChildren)
-    }
+    let surfaceBounds = Rect(x: 0, y: 0, width: clampedSize.width, height: clampedSize.height)
+    let base = makeContentTree(for: root)
 
     let rootLayoutNode = LayoutNode(
       layout: FrameLayout(
         width: clampedSize.width,
         height: clampedSize.height,
         alignment: .center),
-      children: [contentLayoutNode])
+      children: [base.content])
 
-    rootLayoutNode.layout(
-      in: Rect(x: 0, y: 0, width: clampedSize.width, height: clampedSize.height))
+    rootLayoutNode.layout(in: surfaceBounds)
     lastLayoutMeasurementCount = rootLayoutNode.totalMeasurementCount
 
-    applyLayoutFrames(bindings: bindings, transparentNodes: transparentNodes)
-    materializeAndLayoutVirtualLists(listBindings)
+    applyLayoutFrames(bindings: base.bindings, transparentNodes: base.transparentNodes)
+    materializeAndLayoutVirtualLists(base.listBindings)
+    layoutPresentations(in: entry, root: root, surfaceBounds: surfaceBounds)
     reconcileInteractions(for: entry, root: root)
 
     entry.lastLayoutSize = clampedSize
     entry.needsLayout = false
   }
 
-  /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`.
+  /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`: the surface's own content,
+  /// then each presentation showing content, in traversal order, each over everything before it.
   public func drawOps(for surfaceID: SurfaceID) -> [DrawOp] {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return [] }
     var ops: [DrawOp] = []
     emitDrawOps(from: root, in: entry, into: &ops)
+    let laidOut = entry.lastLayoutSize ?? Size(width: 0, height: 0)
+    let surfaceBounds = Rect(x: 0, y: 0, width: laidOut.width, height: laidOut.height)
+    for presentation in activePresentations(in: root) {
+      emitDrawOps(of: presentation, over: surfaceBounds, in: entry, into: &ops)
+    }
     return ops
   }
 
@@ -71,12 +59,18 @@ extension ViewGraph {
   }
 
   /// Dispatches a primary pointer click at `point` (in surface content coordinates) using `HitTestTree`.
-  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked.
+  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked. A presentation showing content
+  /// takes the click first: one outside a popover dismisses it, and one on a sheet's scrim reaches nothing.
   @discardableResult
   public func sendPointerClick(surface id: SurfaceID, at point: Point) -> Bool {
     guard let entry = surfaces[id], let root = entry.rootNode else { return false }
+    let topmost = activePresentations(in: root).last
+    if let topmost, topmost.isPressOutsidePopover(at: point) {
+      dismissPresentation(topmost.node)
+      return false
+    }
     var actionsByID: [InteractionID: @MainActor () -> Void] = [:]
-    let target = buildTapOnlyHitTarget(for: root, actions: &actionsByID)
+    let target = buildTapOnlyHitTarget(for: topmost?.content ?? root, actions: &actionsByID)
     let tree = HitTestTree(roots: [target])
     guard let hitID = tree.hitTest(point), let action = actionsByID[hitID] else {
       return false
@@ -87,6 +81,7 @@ extension ViewGraph {
 
   /// Dispatches a scroll delta at `point` (in surface content coordinates) to the front-most enabled
   /// `ScrollView` or `List`. Returns `true` if a scrollable view accepted the scroll and its offset changed.
+  /// While a presentation shows content, only the scroll views in it are scrolled.
   @discardableResult
   public func sendScroll(
     surface id: SurfaceID,
@@ -96,7 +91,8 @@ extension ViewGraph {
   ) -> Bool {
     guard let entry = surfaces[id], let root = entry.rootNode else { return false }
     var scrollNodesByID: [InteractionID: Node] = [:]
-    let target = buildScrollHitTarget(for: root, scrollNodes: &scrollNodesByID)
+    let topmost = activePresentations(in: root).last
+    let target = buildScrollHitTarget(for: topmost?.content ?? root, scrollNodes: &scrollNodesByID)
     let tree = HitTestTree(roots: [target])
     guard let hitID = tree.hitTest(point), let scrollNode = scrollNodesByID[hitID],
       let axes = scrollNode.scrollAxes
@@ -117,6 +113,118 @@ extension ViewGraph {
   }
 
   // MARK: - Internal Tree Builders
+
+  /// The layout tree built under a node, as the one `LayoutNode` standing for all of it, with what building it
+  /// collected for `applyLayoutFrames` and `materializeAndLayoutVirtualLists`.
+  private struct ContentLayoutTree {
+    let content: LayoutNode
+    let bindings: [(Node, LayoutNode)]
+    let transparentNodes: [Node]
+    let listBindings: [(Node, LayoutNode, VirtualListNodeSpec)]
+  }
+
+  /// The layout tree under `root`: its nodes as `buildLayoutNodes` makes them, one `LayoutNode` when there is one, a
+  /// centered `ZStackLayout` over them when there are several and an empty fixed one when there are none.
+  private func makeContentTree(for root: Node) -> ContentLayoutTree {
+    var bindings: [(Node, LayoutNode)] = []
+    var transparentNodes: [Node] = []
+    var listBindings: [(Node, LayoutNode, VirtualListNodeSpec)] = []
+    let built = buildLayoutNodes(
+      for: root,
+      inheritedPriority: 0,
+      bindings: &bindings,
+      transparentNodes: &transparentNodes,
+      listBindings: &listBindings)
+    let content: LayoutNode
+    if built.count == 1 {
+      content = built[0]
+    } else if built.isEmpty {
+      content = LayoutNode.fixed(width: 0, height: 0)
+    } else {
+      content = LayoutNode(layout: ZStackLayout(alignment: .center), children: built)
+    }
+    return ContentLayoutTree(
+      content: content,
+      bindings: bindings,
+      transparentNodes: transparentNodes,
+      listBindings: listBindings)
+  }
+
+  /// Lays out the content of every presentation showing content at or under `root`, one after another in traversal
+  /// order and in surface coordinates, after the surface's own content and before it the content of every
+  /// presentation before it, so that each is over what it presents on and a popover's anchor is laid out first.
+  ///
+  /// Each content is as large as its ideal size where that fits the surface inset by
+  /// `PresentationMetrics.surfaceInset`, and is proposed that space otherwise. A sheet's card is centered on the
+  /// surface; a popover is placed by `computePopoverFrame` beside the frame of the node presenting it. The list rows
+  /// mounted here are laid out here too, and a presentation one of them shows is laid out after, so the loop ends
+  /// when every presentation found has been laid out.
+  private func layoutPresentations(
+    in entry: SurfaceEntry, root: Node, surfaceBounds: Rect
+  ) {
+    let inset = PresentationMetrics.surfaceInset
+    let available = Size(
+      width: max(0, surfaceBounds.width - inset * 2),
+      height: max(0, surfaceBounds.height - inset * 2))
+    var laidOut: Set<NodeID> = []
+    while let presentation = activePresentations(in: root).first(where: {
+      !laidOut.contains($0.node.id)
+    }) {
+      laidOut.insert(presentation.node.id)
+      let tree = makeContentTree(for: presentation.content)
+      let ideal = tree.content.measure(proposal: .unspecified)
+      let proposal: ProposedViewSize
+      if ideal.width <= available.width, ideal.height <= available.height {
+        proposal = .unspecified
+      } else {
+        proposal = ProposedViewSize(available)
+      }
+      let size = tree.content.measure(proposal: proposal)
+      let frame: Rect
+      switch presentation.spec.kind {
+      case .sheet:
+        frame = computeSheetFrame(cardSize: size, in: surfaceBounds, inset: inset)
+      case .popover(let edge):
+        frame = computePopoverFrame(
+          popoverSize: size,
+          anchorFrame: presentation.node.frame,
+          edge: edge,
+          surfaceBounds: surfaceBounds,
+          spacing: PresentationMetrics.popoverSpacing,
+          inset: inset)
+      }
+      tree.content.place(
+        at: Point(x: frame.x, y: frame.y),
+        anchor: .topLeading,
+        proposal: proposal,
+        parentStackOrientation: nil)
+      lastLayoutMeasurementCount += tree.content.totalMeasurementCount
+      applyLayoutFrames(bindings: tree.bindings, transparentNodes: tree.transparentNodes)
+      materializeAndLayoutVirtualLists(tree.listBindings)
+    }
+  }
+
+  /// Draws what `presentation` shows over `surfaceBounds`: a sheet's scrim over all of it, the plain card around
+  /// content that brings no chrome of its own, clipped to the card, and the content.
+  private func emitDrawOps(
+    of presentation: ActivePresentation,
+    over surfaceBounds: Rect,
+    in entry: SurfaceEntry,
+    into ops: inout [DrawOp]
+  ) {
+    if case .sheet = presentation.spec.kind {
+      ops.append(.fillRect(surfaceBounds, PresentationMetrics.sheetScrim))
+    }
+    let card = presentation.content.frame
+    let drawsCard = presentation.spec.drawsPlainCard && card.width > 0 && card.height > 0
+    if drawsCard {
+      ops.append(contentsOf: PlainPresentationCard.drawOpsBehindContent(in: card))
+    }
+    emitDrawOps(from: presentation.content, in: entry, into: &ops)
+    if drawsCard {
+      ops.append(contentsOf: PlainPresentationCard.drawOpsOverContent(in: card))
+    }
+  }
 
   private func applyLayoutFrames(
     bindings: [(Node, LayoutNode)],
