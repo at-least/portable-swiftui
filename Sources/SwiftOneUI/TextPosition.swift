@@ -148,6 +148,56 @@ public struct TextPosition: Hashable, Comparable, Sendable {
   }
 }
 
+extension String {
+  /// The caret stop at or before UTF-8 byte `byteOffset`, which is from 0 to `utf8.count`: the start of the character
+  /// that holds the byte, or the boundary at it.
+  func caretStop(atOrBeforeUTF8 byteOffset: Int) -> String.Index {
+    guard byteOffset >= 0, byteOffset <= utf8.count else {
+      fatalError(
+        "SwiftOneUI: UTF-8 byte offset \(byteOffset) is outside the text, which has \(utf8.count)")
+    }
+    var index = scalarBoundary(atOrBeforeUTF8: byteOffset)
+    while String.Index(index, within: self) == nil {
+      index = unicodeScalars.index(before: index)
+    }
+    return index
+  }
+
+  /// The caret stop at or after UTF-8 byte `byteOffset`, which is from 0 to `utf8.count`: the end of the character that
+  /// holds the byte, or the boundary at it.
+  func caretStop(atOrAfterUTF8 byteOffset: Int) -> String.Index {
+    guard byteOffset >= 0, byteOffset <= utf8.count else {
+      fatalError(
+        "SwiftOneUI: UTF-8 byte offset \(byteOffset) is outside the text, which has \(utf8.count)")
+    }
+    var index = scalarBoundary(atOrAfterUTF8: byteOffset)
+    while String.Index(index, within: self) == nil {
+      index = unicodeScalars.index(after: index)
+    }
+    return index
+  }
+
+  /// The boundary between two scalars at or before the byte: the first byte of the scalar that holds the byte, when the
+  /// byte is inside its encoding. A `String.Index` of the UTF-8 view moves by bytes, so it is the one stepped backward.
+  private func scalarBoundary(atOrBeforeUTF8 byteOffset: Int) -> String.Index {
+    var index = utf8.index(utf8.startIndex, offsetBy: byteOffset)
+    while String.Index(index, within: unicodeScalars) == nil {
+      index = utf8.index(before: index)
+    }
+    return index
+  }
+
+  /// The boundary between two scalars at or after the byte: the first byte after the scalar that holds the byte, when
+  /// the byte is inside its encoding.
+  private func scalarBoundary(atOrAfterUTF8 byteOffset: Int) -> String.Index {
+    var index = utf8.index(utf8.startIndex, offsetBy: byteOffset)
+    while String.Index(index, within: unicodeScalars) == nil {
+      index = utf8.index(after: index)
+    }
+    return index
+  }
+}
+
 /// What stands between two positions of one text.
 public struct TextRange: Hashable, Sendable {
   public let start: TextPosition

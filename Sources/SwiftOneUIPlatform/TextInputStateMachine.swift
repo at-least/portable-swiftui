@@ -24,6 +24,9 @@ public struct TextInputStateMachine: Hashable, Sendable {
   public private(set) var commitCount: UInt32 = 0
   public private(set) var hasActivePreedit = false
   public private(set) var cursorRectangle: Rect?
+  /// The purpose and the surrounding text of the last committed state, kept so that `enter` can send them again.
+  public private(set) var lastPurpose: TextInputPurpose = .normal
+  public private(set) var lastSurroundingText: TextInputSurroundingText?
 
   private var pendingPreedit: PendingPreedit?
   private var hasPendingPreedit = false
@@ -38,7 +41,8 @@ public struct TextInputStateMachine: Hashable, Sendable {
     clearPending()
   }
 
-  /// Leaving focus clears any active preedit and resets pending state per `zwp_text_input_v3.leave`.
+  /// Leaving focus clears any active preedit and resets pending state per `zwp_text_input_v3.leave`. The enabled state
+  /// stays, so that the next `enter` sends it again.
   public mutating func leave() -> [WindowEvent] {
     isFocused = false
     clearPending()
@@ -57,9 +61,22 @@ public struct TextInputStateMachine: Hashable, Sendable {
     }
   }
 
-  public mutating func recordCommitRequest(cursorRectangle: Rect?) {
+  /// Records a `commit` request: the compositor answers with that count as the serial. `cursorRectangle`, `purpose` and
+  /// `surroundingText` are the state sent with it; `purpose` and `surroundingText` are left as they were when `nil`,
+  /// and `surroundingText` of `.some(nil)` is a state that sends none, as for a password.
+  public mutating func recordCommitRequest(
+    cursorRectangle: Rect?,
+    purpose: TextInputPurpose? = nil,
+    surroundingText: TextInputSurroundingText?? = nil
+  ) {
     if let cursorRectangle {
       self.cursorRectangle = cursorRectangle
+    }
+    if let purpose {
+      lastPurpose = purpose
+    }
+    if let surroundingText {
+      lastSurroundingText = surroundingText
     }
     commitCount &+= 1
   }
@@ -82,13 +99,27 @@ public struct TextInputStateMachine: Hashable, Sendable {
     pendingDeleteAfter = after
   }
 
-  /// Applies the double-buffered batch atomically on `zwp_text_input_v3.done(serial)` in protocol order:
-  /// 1. Replace existing preedit if cleared or before committing.
-  /// 2. Emit `commit_string` if present.
-  /// 3. Emit new `preedit_string` (or empty preedit if previously active and cleared).
+  /// Applies the double-buffered batch atomically on `zwp_text_input_v3.done(serial)` in the protocol's order:
+  /// 1. Emit `delete_surrounding_text` before the commit, but only when `serial` is the count of commits sent: the
+  ///    input method saw the text of that state and no later one, where a stale deletion could remove other text.
+  /// 2. Replace existing preedit if cleared or before committing.
+  /// 3. Emit `commit_string` if present.
+  /// 4. Emit new `preedit_string` (or empty preedit if previously active and cleared).
+  ///
+  /// What the user typed, the commit and the preedit, is applied whatever the serial says.
   public mutating func done(serial: UInt32) -> [WindowEvent] {
-    _ = serial
     var events: [WindowEvent] = []
+
+    if pendingDeleteBefore > 0 || pendingDeleteAfter > 0 {
+      if serial == commitCount {
+        events.append(
+          .textDeleteSurrounding(
+            beforeUTF8: Int(pendingDeleteBefore), afterUTF8: Int(pendingDeleteAfter)))
+      } else {
+        printNote(
+          "ignoring stale delete_surrounding_text (serial \(serial) != commitCount \(commitCount))")
+      }
+    }
 
     if let committed = pendingCommit, !committed.isEmpty {
       if hasActivePreedit {

@@ -48,11 +48,15 @@
       surrogateAssembler.reset()
     }
 
-    /// Extracts committed and preedit text events from `WM_IME_COMPOSITION`.
+    /// Extracts committed and preedit text events from `WM_IME_COMPOSITION`. A `lParam` of no `GCS_*` flag is the
+    /// input method ending its composition (Escape or a cancel): the preedit ends.
     @unsafe
     func imeCompositionEvents(himc: HIMC?, lParam: LPARAM) -> [WindowEvent] {
-      guard let himc = unsafe himc else { return [] }
       let flags = UInt32(truncatingIfNeeded: lParam)
+      if flags == 0 {
+        return [.textComposing("", selection: nil)]
+      }
+      guard let himc = unsafe himc else { return [] }
       var events: [WindowEvent] = []
 
       if (flags & UInt32(GCS_RESULTSTR)) != 0,
@@ -66,13 +70,17 @@
         if let composition = unsafe readImmString(himc: himc, index: DWORD(GCS_COMPSTR)),
           !composition.isEmpty
         {
-          let selection: TextRange?
-          if (flags & UInt32(GCS_CURSORPOS)) != 0 {
-            let cursorPos = unsafe ImmGetCompositionStringW(himc, DWORD(GCS_CURSORPOS), nil, 0)
-            selection = Self.selectionRange(utf16Cursor: cursorPos, in: composition)
-          } else {
-            selection = nil
+          // The attributes say which characters the input method is converting, one per UTF-16 code unit.
+          var attributes: [UInt8] = []
+          if (flags & UInt32(GCS_COMPATTR)) != 0 {
+            attributes = unsafe readImmBytes(himc: himc, index: DWORD(GCS_COMPATTR))
           }
+          var cursorPosition: Int32?
+          if (flags & UInt32(GCS_CURSORPOS)) != 0 {
+            cursorPosition = unsafe ImmGetCompositionStringW(himc, DWORD(GCS_CURSORPOS), nil, 0)
+          }
+          let selection = Win32ImeMapping.compositionSelection(
+            attributes: attributes, utf16Cursor: cursorPosition, in: composition)
           events.append(.textComposing(composition, selection: selection))
         } else {
           events.append(.textComposing("", selection: nil))
@@ -80,18 +88,6 @@
       }
 
       return events
-    }
-
-    /// Converts an IMM32 `GCS_CURSORPOS` UTF-16 code-unit offset into a collapsed `TextRange`.
-    static func selectionRange(utf16Cursor: Int32, in text: String) -> TextRange? {
-      guard utf16Cursor >= 0 else { return nil }
-      do {
-        let position = try TextPosition(UTF16Offset(Int(utf16Cursor)), in: text)
-        return TextRange(position, position)
-      } catch {
-        printNote("ignoring invalid IMM32 composition cursor offset: \(error)")
-        return nil
-      }
     }
 
     private func isKeyDown(_ virtualKey: Int32) -> Bool {
@@ -113,6 +109,19 @@
       guard copied >= 0 else { return nil }
       let copiedUnits = min(unitCount, Int(copied) / MemoryLayout<WCHAR>.size)
       return String(decoding: units.prefix(copiedUnits), as: UTF16.self)
+    }
+
+    /// Reads an IMM32 byte buffer, `GCS_COMPATTR`'s, bounded by `maxImmStringBytes`; empty when there is none.
+    @unsafe
+    private func readImmBytes(himc: HIMC, index: DWORD) -> [UInt8] {
+      let byteCount = unsafe ImmGetCompositionStringW(himc, index, nil, 0)
+      guard byteCount > 0 else { return [] }
+      var bytes = [UInt8](repeating: 0, count: min(Int(byteCount), Self.maxImmStringBytes))
+      let copied = bytes.withUnsafeMutableBytes { raw -> LONG in
+        unsafe ImmGetCompositionStringW(himc, index, raw.baseAddress, DWORD(raw.count))
+      }
+      guard copied >= 0 else { return [] }
+      return Array(bytes.prefix(Int(copied)))
     }
   }
 #endif

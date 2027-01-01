@@ -265,7 +265,8 @@ public final class ViewGraph {
     flushPendingAppearActions()
   }
 
-  /// Updates the root `EnvironmentValues` for a surface, marking its root dirty for the next `update()`.
+  /// Updates the root `EnvironmentValues` for a surface, marking its root dirty for the next `update()`. The focused
+  /// text input is told by `handleTextInputEnded()` when the surface stops appearing active.
   public func updateSurfaceEnvironment(
     _ id: SurfaceID,
     _ transform: @MainActor (inout EnvironmentValues) -> Void
@@ -277,8 +278,12 @@ public final class ViewGraph {
     var updated = entry.environment
     transform(&updated)
     guard updated.differs(from: entry.environment) else { return }
+    let wasActive = entry.environment.appearsActive
     entry.environment = updated
     entry.focusManager.windowAppearsActive = updated.appearsActive
+    if wasActive, !updated.appearsActive {
+      notifyTextInputFocusEnded(for: entry.focusManager.focusedID, in: entry)
+    }
     if let root = entry.rootNode {
       markDirty(root)
     }

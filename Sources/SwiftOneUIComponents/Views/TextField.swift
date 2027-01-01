@@ -11,6 +11,7 @@ public struct TextField: CustomPrimitiveView {
   @State private var engine = TextEditEngine(mode: .singleLine)
   @State private var measurerBox = TextMeasurerBox()
   @State private var isSelectingByDrag = false
+  @State private var imeResetToken: UInt64 = 0
 
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
@@ -29,6 +30,27 @@ public struct TextField: CustomPrimitiveView {
 
   public var isFocusable: Bool { true }
   public var acceptsTextInput: Bool { true }
+  public var textInputPurpose: TextInputPurpose { .normal }
+
+  public func textInputSurroundingText() -> TextInputSurroundingText? {
+    syncedEngine().surroundingText()
+  }
+
+  public var textInputResetToken: UInt64 { imeResetToken }
+
+  public func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool {
+    var updated = syncedEngine()
+    let deleted = updated.deleteSurroundingText(beforeUTF8: beforeUTF8, afterUTF8: afterUTF8)
+    commitEngine(updated)
+    return deleted
+  }
+
+  public func handleTextInputEnded() {
+    var updated = engine
+    guard updated.hasPreedit else { return }
+    updated.cancelPreedit()
+    engine = updated
+  }
 
   public func sizeThatFits(
     _ proposal: ProposedViewSize,
@@ -89,6 +111,7 @@ public struct TextField: CustomPrimitiveView {
       var updated = syncedEngine()
       if updated.hasPreedit {
         updated.cancelPreedit()
+        imeResetToken &+= 1
       }
       let rendered = renderEngine(
         updated,
@@ -155,6 +178,11 @@ public struct TextField: CustomPrimitiveView {
     let hasPrimaryShortcut = modifiers.contains(.command) || modifiers.contains(.control)
     let hasWordModifier = modifiers.contains(.option) || modifiers.contains(.control)
     let hasShift = modifiers.contains(.shift)
+    // Every key handled below that touches the engine ends a composition; the input method is told to reset then.
+    let hadPreedit = updated.hasPreedit
+    func endedComposition() {
+      if hadPreedit { imeResetToken &+= 1 }
+    }
 
     switch key {
     case .left:
@@ -162,6 +190,7 @@ public struct TextField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineStart : (hasWordModifier ? .wordLeft : .left)
       updated.move(movement, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .right:
@@ -169,26 +198,31 @@ public struct TextField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineEnd : (hasWordModifier ? .wordRight : .right)
       updated.move(movement, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .home:
       updated.move(.lineStart, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .end:
       updated.move(.lineEnd, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .up:
       updated.move(.up, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .down:
       updated.move(.down, extendingSelection: hasShift)
       engine = updated
+      endedComposition()
       return true
 
     case .backspace:
@@ -196,6 +230,7 @@ public struct TextField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineStart : (hasWordModifier ? .wordBackward : .backward)
       updated.delete(deletion)
       commitEngine(updated)
+      endedComposition()
       return true
 
     case .delete:
@@ -203,20 +238,26 @@ public struct TextField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineEnd : (hasWordModifier ? .wordForward : .forward)
       updated.delete(deletion)
       commitEngine(updated)
+      endedComposition()
       return true
 
     case .a where hasPrimaryShortcut:
       updated.selectAll()
       engine = updated
+      endedComposition()
       return true
 
     case .z where hasPrimaryShortcut:
-      if hasShift {
+      // Undo during a composition ends the composition alone: the committed text under it is not undone.
+      if updated.hasPreedit {
+        updated.cancelPreedit()
+      } else if hasShift {
         updated.redo()
       } else {
         updated.undo()
       }
       commitEngine(updated)
+      endedComposition()
       return true
 
     case .enter:
@@ -224,6 +265,7 @@ public struct TextField: CustomPrimitiveView {
         updated.cancelPreedit()
         engine = updated
       }
+      endedComposition()
       onSubmit?()
       return true
 
@@ -231,6 +273,7 @@ public struct TextField: CustomPrimitiveView {
       guard updated.hasPreedit else { return false }
       updated.cancelPreedit()
       engine = updated
+      endedComposition()
       return true
 
     default:

@@ -88,6 +88,9 @@ public enum WindowEvent: Hashable, Sendable {
   /// What an input method shows and has not committed; empty once it ends. `selection` is inside `text`, and nil where
   /// the input method gives none.
   case textComposing(String, selection: TextRange?)
+  /// An input method asks to delete `beforeUTF8` bytes of committed text before the selection and `afterUTF8` after
+  /// it, in place of what it is about to commit.
+  case textDeleteSurrounding(beforeUTF8: Int, afterUTF8: Int)
   case pointerMoved(Point)
   case pointerDown(Point, button: PointerButton, clickCount: Int)
   /// Moved with the primary button held down.

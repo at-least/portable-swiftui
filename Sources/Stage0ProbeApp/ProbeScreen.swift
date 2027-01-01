@@ -44,6 +44,8 @@ final class ProbeScreen {
       break
     case .textCommitted(let text): try editor.insert(text)
     case .textComposing(let text, let selection): try editor.setPreedit(text, selection: selection)
+    // `LineEditor`, the Stage 0 probe's editor, cannot delete around its selection, and no input method asks it to.
+    case .textDeleteSurrounding: break
     case .pointerDown(let point, button: .primary, clickCount: _):
       try moveCaret(to: point, extendingSelection: false)
     case .pointerDown: break

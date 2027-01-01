@@ -11,6 +11,14 @@ private final class TextRoutingLog {
   var cutPayload: String? = "cut"
   var caretOffset = Point(x: 12, y: 4)
   var caretSize = Size(width: 2, height: 16)
+  var purpose: TextInputPurpose = .normal
+  var surrounding: TextInputSurroundingText?
+  var resetToken: UInt64 = 0
+  var deleteRequests: [(beforeUTF8: Int, afterUTF8: Int)] = []
+  var deleteResult = true
+  var textInputEndedCount = 0
+  /// Receives every text-input event of the log's primitive in order, to see which came first.
+  var order: [String] = []
 }
 
 @MainActor
@@ -57,6 +65,10 @@ private struct TestTextInputPrimitive: CustomPrimitiveView {
     return true
   }
 
+  func handlePointer(_ action: PointerAction, in frame: Rect) {
+    if case .pressed = action { log.order.append("pressed") }
+  }
+
   func handleTextCommitted(_ text: String) -> Bool {
     log.committedTexts.append(text)
     return true
@@ -92,6 +104,23 @@ private struct TestTextInputPrimitive: CustomPrimitiveView {
       y: frame.y + log.caretOffset.y,
       width: log.caretSize.width,
       height: log.caretSize.height)
+  }
+
+  var textInputPurpose: TextInputPurpose { log.purpose }
+
+  func textInputSurroundingText() -> TextInputSurroundingText? { log.surrounding }
+
+  var textInputResetToken: UInt64 { log.resetToken }
+
+  func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool {
+    log.order.append("delete")
+    log.deleteRequests.append((beforeUTF8, afterUTF8))
+    return log.deleteResult
+  }
+
+  func handleTextInputEnded() {
+    log.order.append("ended")
+    log.textInputEndedCount += 1
   }
 }
 
@@ -416,5 +445,197 @@ struct Stage3TextRoutingTests {
     // Removing the surface returns nil.
     graph.removeSurface(surface)
     #expect(graph.activeTextInputCaretRect(for: surface) == nil)
+  }
+
+  @Test
+  func
+    `activeTextInputSession reports the focused field, its purpose, surrounding text and reset count`()
+    throws
+  {
+    let nameLog = TextRoutingLog()
+    let secretLog = TextRoutingLog()
+    secretLog.purpose = .password
+    secretLog.surrounding = TextInputSurroundingText(
+      text: "TopS3cr3t", cursorUTF8: 9, anchorUTF8: 0)
+    secretLog.resetToken = 4
+    let searchLog = TextRoutingLog()
+    searchLog.purpose = .search
+    searchLog.surrounding = TextInputSurroundingText(text: "query", cursorUTF8: 5, anchorUTF8: 0)
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 8) {
+        TestTextInputPrimitive(label: "Name", width: 120, height: 28, log: nameLog)
+        TestTextInputPrimitive(label: "Password", width: 120, height: 28, log: secretLog)
+        TestTextInputPrimitive(label: "Search", width: 120, height: 28, log: searchLog)
+      }
+    )
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 120))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let nameBounds = try #require(findNode(label: "Name", in: tree)?.info.bounds)
+    let expectedNameCaret = Rect(
+      x: nameBounds.x + 12, y: nameBounds.y + 4, width: 2, height: 16)
+
+    // Unfocused: no session, and the caret rect is the session's.
+    #expect(graph.activeTextInputSession(for: surface) == nil)
+
+    #expect(graph.sendKey(surface: surface, .tab))
+    let focused = try #require(graph.focusedID(for: surface))
+    let session = try #require(graph.activeTextInputSession(for: surface))
+    #expect(session.focusID == focused)
+    #expect(session.caretRect == expectedNameCaret)
+    #expect(graph.activeTextInputCaretRect(for: surface) == session.caretRect)
+    #expect(session.purpose == .normal)
+    #expect(session.surroundingText == nil)
+    #expect(session.resetToken == 0)
+
+    // A password field's surrounding text never reaches the input method; its purpose and reset count do.
+    #expect(graph.sendKey(surface: surface, .tab))
+    let secret = try #require(graph.activeTextInputSession(for: surface))
+    #expect(secret.focusID != session.focusID)
+    #expect(secret.purpose == .password)
+    #expect(secret.surroundingText == nil)
+    #expect(secret.resetToken == 4)
+
+    // A search field's surrounding text goes as the field gave it.
+    #expect(graph.sendKey(surface: surface, .tab))
+    let search = try #require(graph.activeTextInputSession(for: surface))
+    #expect(search.purpose == .search)
+    #expect(search.surroundingText == searchLog.surrounding)
+    #expect(search.resetToken == 0)
+
+    // An inactive window ends the session while focus stays.
+    graph.updateSurfaceEnvironment(surface) { $0.appearsActive = false }
+    #expect(graph.activeTextInputSession(for: surface) == nil)
+    #expect(graph.focusedID(for: surface) != nil)
+  }
+
+  @Test func `sendDeleteSurroundingText routes to the focused text input only`() throws {
+    let log = TextRoutingLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 8) {
+        TestTextInputPrimitive(label: "Editor", width: 120, height: 28, log: log)
+        TestLegacyButtonPrimitive(label: "Apply")
+      }
+    )
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 120))
+
+    // Nothing focused: refused.
+    #expect(!graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 3, afterUTF8: 0))
+    #expect(log.deleteRequests.isEmpty)
+
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 3, afterUTF8: 0))
+    #expect(graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 0, afterUTF8: 6))
+    let requests = log.deleteRequests
+    #expect(requests.count == 2)
+    let first = try #require(requests.first)
+    #expect(first.beforeUTF8 == 3)
+    #expect(first.afterUTF8 == 0)
+    let second = try #require(requests.count > 1 ? requests[1] : nil)
+    #expect(second.beforeUTF8 == 0)
+    #expect(second.afterUTF8 == 6)
+
+    // The field's answer is the call's.
+    log.deleteResult = false
+    #expect(!graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 1, afterUTF8: 1))
+    #expect(log.deleteRequests.count == 3)
+
+    // A focused control that takes no text input is not asked.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(!graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 1, afterUTF8: 1))
+    #expect(log.deleteRequests.count == 3)
+
+    // A disabled surface has nothing to ask: focus is cleared once the field is reconciled as disabled.
+    graph.updateSurfaceEnvironment(surface) { $0.isEnabled = false }
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 120))
+    #expect(graph.focusedID(for: surface) == nil)
+    #expect(!graph.sendDeleteSurroundingText(surface: surface, beforeUTF8: 1, afterUTF8: 1))
+    #expect(log.deleteRequests.count == 3)
+  }
+
+  @Test
+  func
+    `handleTextInputEnded fires when focus leaves a text input by Tab, pointer, program or inactivity`()
+    throws
+  {
+    let firstLog = TextRoutingLog()
+    let secondLog = TextRoutingLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 8) {
+        TestTextInputPrimitive(label: "First", width: 120, height: 28, log: firstLog)
+        TestTextInputPrimitive(label: "Second", width: 120, height: 28, log: secondLog)
+      }
+    )
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 120))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let firstBounds = try #require(findNode(label: "First", in: tree)?.info.bounds)
+    let secondBounds = try #require(findNode(label: "Second", in: tree)?.info.bounds)
+    let emptyPoint = Point(x: 230, y: 110)
+
+    func click(_ bounds: Rect, at timestamp: Double) {
+      _ = graph.sendPointerEvent(
+        surface: surface,
+        .down(button: .primary, position: center(of: bounds), timestamp: timestamp))
+      _ = graph.sendPointerEvent(
+        surface: surface,
+        .up(button: .primary, position: center(of: bounds), timestamp: timestamp + 0.05))
+    }
+
+    // The graph's identifiers of the two fields, read from what it focuses on a click of each.
+    click(firstBounds, at: 0)
+    let firstID = try #require(graph.focusedID(for: surface))
+    click(secondBounds, at: 1)
+    let secondID = try #require(graph.focusedID(for: surface))
+    #expect(firstID != secondID)
+    // The click on Second told First before it pressed Second.
+    #expect(firstLog.textInputEndedCount == 1)
+    #expect(secondLog.textInputEndedCount == 0)
+    // The first click's press is the only pointer event First has had before it was told.
+    #expect(secondLog.order == ["pressed"])
+    #expect(firstLog.order == ["pressed", "ended"])
+
+    // Tab from Second wraps to First and tells Second; Tab back tells First.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(secondLog.textInputEndedCount == 1)
+    #expect(firstLog.textInputEndedCount == 1)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(firstLog.textInputEndedCount == 2)
+    #expect(secondLog.textInputEndedCount == 1)
+
+    // Pressing the focused field itself changes no focus and tells nothing.
+    click(secondBounds, at: 2)
+    #expect(firstLog.textInputEndedCount == 2)
+    #expect(secondLog.textInputEndedCount == 1)
+    #expect(secondLog.order == ["pressed", "ended", "pressed"])
+
+    // A pointer press on the empty background clears focus and tells the field that had it.
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: emptyPoint, timestamp: 3))
+    #expect(graph.focusedID(for: surface) == nil)
+    #expect(secondLog.textInputEndedCount == 2)
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: emptyPoint, timestamp: 3.05))
+
+    // Programmatic focus and clearFocus tell the field that loses focus; no change, no telling.
+    #expect(graph.focusNode(surface: surface, id: firstID))
+    #expect(firstLog.textInputEndedCount == 2)
+    #expect(graph.focusNode(surface: surface, id: firstID))
+    #expect(firstLog.textInputEndedCount == 2)
+    #expect(graph.focusNode(surface: surface, id: secondID))
+    #expect(firstLog.textInputEndedCount == 3)
+    graph.clearFocus(surface: surface)
+    #expect(secondLog.textInputEndedCount == 3)
+    graph.clearFocus(surface: surface)
+    #expect(secondLog.textInputEndedCount == 3)
+
+    // The window going inactive tells the focused field; coming back, or staying as it is, tells nothing.
+    #expect(graph.focusNode(surface: surface, id: secondID))
+    graph.updateSurfaceEnvironment(surface) { $0.appearsActive = false }
+    #expect(secondLog.textInputEndedCount == 4)
+    graph.updateSurfaceEnvironment(surface) { $0.appearsActive = true }
+    #expect(secondLog.textInputEndedCount == 4)
+    #expect(graph.focusedID(for: surface) == secondID)
   }
 }

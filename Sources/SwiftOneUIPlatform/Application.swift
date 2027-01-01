@@ -40,7 +40,14 @@ public final class Application {
 
     private weak var pointerWindow: Window?
     private weak var keyboardWindow: Window?
-    private weak var textInputWindow: Window?
+    /// The window whose focused text input wants the input method, and what it wants of it: sent once the input method
+    /// enters that window's surface, and sent again at each further `enter`.
+    private weak var desiredTextInputWindow: Window?
+    private var desiredTextInputCursorRect = SwiftOneUI.Rect(x: 0, y: 0, width: 1, height: 1)
+    private var desiredTextInputPurpose: TextInputPurpose = .normal
+    private var desiredTextInputSurroundingText: TextInputSurroundingText?
+    /// The window whose surface the input method has entered; the one `done` events are delivered to.
+    private weak var enteredTextInputWindow: Window?
     private var lastPointerEnterSerial: UInt32 = 0
     private var lastInputSerial: UInt32 = 0
     private var pendingScrollX: Double = 0
@@ -356,7 +363,7 @@ public final class Application {
       case .textInputBatch(let preedit, let commit):
         if !textInputState.isFocused {
           textInputState.enter()
-          textInputWindow = window
+          enteredTextInputWindow = window
         }
         if let preedit {
           textInputState.receivePreedit(
@@ -679,6 +686,7 @@ public final class Application {
       _ = serial
       _ = unsafe surface
       keyboard.disarmRepeat()
+      keyboard.resetCompose()
       keyboardWindow = nil
     }
 
@@ -706,61 +714,143 @@ public final class Application {
 
     // MARK: - Text Input v3 (CJK IME)
 
-    func enableTextInput(for window: Window, cursorRect: SwiftOneUI.Rect) {
-      textInputWindow = window
+    /// The focused text input of `window` wants the input method at `cursorRect`, in logical surface coordinates. The
+    /// wish is kept for the next `enter` when the input method is not in `window`'s surface now.
+    func enableTextInput(
+      for window: Window, cursorRect: SwiftOneUI.Rect, purpose: TextInputPurpose,
+      surroundingText: TextInputSurroundingText?
+    ) {
+      desiredTextInputWindow = window
+      desiredTextInputCursorRect = cursorRect
+      desiredTextInputPurpose = purpose
+      desiredTextInputSurroundingText = surroundingText
       textInputState.setEnabled(true)
-      textInputState.recordCommitRequest(cursorRectangle: cursorRect)
-      guard let ti = unsafe textInput else { return }
-      unsafe zwp_text_input_v3_enable(ti)
-      unsafe zwp_text_input_v3_set_cursor_rectangle(
-        ti, Int32(cursorRect.x), Int32(cursorRect.y), Int32(cursorRect.width),
-        Int32(cursorRect.height))
-      unsafe zwp_text_input_v3_commit(ti)
+      guard let ti = unsafe textInput, enteredTextInputWindow === window else { return }
+      unsafe commitWaylandTextInputState(
+        ti: ti, enable: true, cursorRect: cursorRect, purpose: purpose,
+        surroundingText: surroundingText)
     }
 
-    func updateTextInputCursor(for window: Window, cursorRect: SwiftOneUI.Rect) {
-      guard textInputWindow === window || textInputWindow == nil else { return }
-      textInputState.recordCommitRequest(cursorRectangle: cursorRect)
-      guard let ti = unsafe textInput, textInputState.isEnabled else { return }
-      unsafe zwp_text_input_v3_set_cursor_rectangle(
-        ti, Int32(cursorRect.x), Int32(cursorRect.y), Int32(cursorRect.width),
-        Int32(cursorRect.height))
-      unsafe zwp_text_input_v3_commit(ti)
+    /// The focused text input of `window` moved its caret or changed its surrounding text.
+    func updateTextInput(
+      for window: Window, cursorRect: SwiftOneUI.Rect, purpose: TextInputPurpose,
+      surroundingText: TextInputSurroundingText?
+    ) {
+      guard desiredTextInputWindow === window || desiredTextInputWindow == nil else { return }
+      desiredTextInputCursorRect = cursorRect
+      desiredTextInputPurpose = purpose
+      desiredTextInputSurroundingText = surroundingText
+      guard let ti = unsafe textInput, enteredTextInputWindow === window, textInputState.isEnabled
+      else {
+        return
+      }
+      unsafe commitWaylandTextInputState(
+        ti: ti, enable: false, cursorRect: cursorRect, purpose: purpose,
+        surroundingText: surroundingText)
     }
 
-    func disableTextInput(for window: Window) {
-      guard textInputWindow === window else { return }
-      textInputState.setEnabled(false)
-      textInputState.recordCommitRequest(cursorRectangle: nil)
-      textInputWindow = nil
-      guard let ti = unsafe textInput else { return }
+    /// Another text input of `window` took the session, or the input method is to drop what it holds: the state is
+    /// disabled and committed, then enabled and committed again with the new state.
+    func resetTextInput(
+      for window: Window, cursorRect: SwiftOneUI.Rect, purpose: TextInputPurpose,
+      surroundingText: TextInputSurroundingText?
+    ) {
+      desiredTextInputWindow = window
+      desiredTextInputCursorRect = cursorRect
+      desiredTextInputPurpose = purpose
+      desiredTextInputSurroundingText = surroundingText
+      textInputState.setEnabled(true)
+      guard let ti = unsafe textInput, enteredTextInputWindow === window else { return }
       unsafe zwp_text_input_v3_disable(ti)
       unsafe zwp_text_input_v3_commit(ti)
+      textInputState.recordCommitRequest(cursorRectangle: nil)
+      unsafe commitWaylandTextInputState(
+        ti: ti, enable: true, cursorRect: cursorRect, purpose: purpose,
+        surroundingText: surroundingText)
     }
 
+    /// `window` has no focused text input any more.
+    func disableTextInput(for window: Window) {
+      guard desiredTextInputWindow === window else { return }
+      desiredTextInputWindow = nil
+      textInputState.setEnabled(false)
+      guard let ti = unsafe textInput, enteredTextInputWindow === window else { return }
+      unsafe zwp_text_input_v3_disable(ti)
+      unsafe zwp_text_input_v3_commit(ti)
+      textInputState.recordCommitRequest(cursorRectangle: nil)
+    }
+
+    /// Sends the state of a text input as one `zwp_text_input_v3` double-buffered commit: `enable` when asked, the
+    /// content type by `purpose`, the surrounding text unless the purpose is `.password`, and the cursor rectangle.
+    @unsafe
+    private func commitWaylandTextInputState(
+      ti: OpaquePointer,
+      enable: Bool,
+      cursorRect: SwiftOneUI.Rect,
+      purpose: TextInputPurpose,
+      surroundingText: TextInputSurroundingText?
+    ) {
+      if enable {
+        unsafe zwp_text_input_v3_enable(ti)
+      }
+      let hint: UInt32
+      let purposeCode: UInt32
+      switch purpose {
+      case .normal, .search:
+        hint = ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE.rawValue
+        purposeCode = ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL.rawValue
+      case .password:
+        hint =
+          ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA.rawValue
+          | ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT.rawValue
+        purposeCode = ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD.rawValue
+      }
+      unsafe zwp_text_input_v3_set_content_type(ti, hint, purposeCode)
+      if purpose != .password, let surrounding = surroundingText {
+        surrounding.text.withCString { cStr in
+          unsafe zwp_text_input_v3_set_surrounding_text(
+            ti, cStr, Int32(surrounding.cursorUTF8), Int32(surrounding.anchorUTF8))
+        }
+        unsafe zwp_text_input_v3_set_text_change_cause(
+          ti, ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER.rawValue)
+      }
+      unsafe zwp_text_input_v3_set_cursor_rectangle(
+        ti, Int32(cursorRect.x.rounded()), Int32(cursorRect.y.rounded()),
+        max(1, Int32(cursorRect.width.rounded())), max(1, Int32(cursorRect.height.rounded())))
+      unsafe zwp_text_input_v3_commit(ti)
+      textInputState.recordCommitRequest(
+        cursorRectangle: cursorRect,
+        purpose: purpose,
+        surroundingText: .some(purpose == .password ? nil : surroundingText))
+    }
+
+    /// The input method entered `surface`: the wish of that surface's window is sent now, when there is one.
     @unsafe
     func onTextInputEnter(surface: OpaquePointer?) {
-      textInputWindow = unsafe window(forSurface: surface)
+      enteredTextInputWindow = unsafe window(forSurface: surface)
       textInputState.enter()
-      if textInputState.isEnabled, let rect = textInputState.cursorRectangle,
-        let ti = unsafe textInput
-      {
-        unsafe zwp_text_input_v3_enable(ti)
-        unsafe zwp_text_input_v3_set_cursor_rectangle(
-          ti, Int32(rect.x), Int32(rect.y), Int32(rect.width), Int32(rect.height))
-        unsafe zwp_text_input_v3_commit(ti)
-        textInputState.recordCommitRequest(cursorRectangle: rect)
+      guard let entered = enteredTextInputWindow, desiredTextInputWindow === entered,
+        textInputState.isEnabled, let ti = unsafe textInput
+      else {
+        return
       }
+      unsafe commitWaylandTextInputState(
+        ti: ti,
+        enable: true,
+        cursorRect: desiredTextInputCursorRect,
+        purpose: desiredTextInputPurpose,
+        surroundingText: desiredTextInputSurroundingText)
     }
 
+    /// The input method left `surface`. The window's wish stays, so that the next `enter` sends it again.
     @unsafe
     func onTextInputLeave(surface: OpaquePointer?) {
       _ = unsafe surface
       let events = textInputState.leave()
-      if let target = textInputWindow {
+      if let target = enteredTextInputWindow {
         for event in events { target.dispatchEvent(event) }
       }
-      textInputWindow = nil
+      enteredTextInputWindow = nil
     }
 
     func onTextInputPreedit(text: String?, cursorBegin: Int32, cursorEnd: Int32) {
@@ -777,7 +867,7 @@ public final class Application {
 
     func onTextInputDone(serial: UInt32) {
       let events = textInputState.done(serial: serial)
-      if let target = textInputWindow {
+      if let target = enteredTextInputWindow {
         for event in events { target.dispatchEvent(event) }
       }
     }

@@ -161,4 +161,161 @@ struct Win32MappingTests {
     #expect(VulkanInterposer.preferredWin32SurfaceFormats([rgba, bgraSrgb]) == [rgba, bgraSrgb])
     #expect(VulkanInterposer.preferredWin32SurfaceFormats([rgba]) == [rgba])
   }
+
+  @Test func strippedSetContextLParamClearsOnlyTheShowUICompositionWindowFlag() {
+    let show = Win32ImeMapping.iscShowUICompositionWindow
+    #expect(show == 0x8000_0000)
+
+    // The flag alone, set or not.
+    #expect(Win32ImeMapping.strippedSetContextLParam(show) == 0)
+    #expect(Win32ImeMapping.strippedSetContextLParam(0) == 0)
+
+    // The other ISC_* bits of the high word and the low word stay: they say which parts of the UI to show.
+    let otherFlags: Int64 = 0x0001_0000 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000
+    #expect(Win32ImeMapping.strippedSetContextLParam(show | otherFlags) == otherFlags)
+    #expect(Win32ImeMapping.strippedSetContextLParam(otherFlags) == otherFlags)
+    let lowWord: Int64 = 0x0000_0005
+    #expect(
+      Win32ImeMapping.strippedSetContextLParam(show | otherFlags | lowWord)
+        == (otherFlags | lowWord))
+
+    // Bits above the flag's are kept too: the flag is bit 31, not the sign.
+    let upper: Int64 = 0x0000_0100_0000_0000
+    #expect(Win32ImeMapping.strippedSetContextLParam(upper | show) == upper)
+  }
+
+  @Test func candidateExcludeRectScalesTheCaretToPixels() {
+    let caret = SwiftOneUI.Rect(x: 40, y: 100, width: 2, height: 18)
+
+    // 1x: the points as pixels.
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: caret, scale: 1)
+        == (left: 40, top: 100, right: 42, bottom: 118))
+    // 1.5x.
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: caret, scale: 1.5)
+        == (left: 60, top: 150, right: 63, bottom: 177))
+    // 2x.
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: caret, scale: 2)
+        == (left: 80, top: 200, right: 84, bottom: 236))
+
+    // Half a pixel rounds away from zero, on each edge by itself.
+    let half = SwiftOneUI.Rect(x: 40.5, y: 100.25, width: 1.5, height: 18.5)
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: half, scale: 1.5)
+        == (left: 61, top: 150, right: 63, bottom: 178))
+
+    // A caret with no width or height still excludes one pixel.
+    let empty = SwiftOneUI.Rect(x: 10, y: 20, width: 0, height: 0)
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: empty, scale: 2)
+        == (left: 20, top: 40, right: 21, bottom: 41))
+
+    // A scale below a quarter is taken as a quarter, so a pixel never rounds to nothing.
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: empty, scale: 0)
+        == (left: 3, top: 5, right: 4, bottom: 6))
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: empty, scale: -1)
+        == (left: 3, top: 5, right: 4, bottom: 6))
+
+    // The rectangle is as wide and tall as the scaled caret.
+    let wide = SwiftOneUI.Rect(x: 0, y: 0, width: 100.4, height: 30.6)
+    #expect(
+      Win32ImeMapping.candidateExcludeRect(caretInSurface: wide, scale: 1.25)
+        == (left: 0, top: 0, right: 126, bottom: 38))
+  }
+
+  @Test func compositionSelectionTakesTheFirstRunOfTargetCharacters() throws {
+    // "你好世界": one UTF-16 unit each. The attribute bytes are 0x00 ATTR_INPUT, 0x02 ATTR_CONVERTED, and the two
+    // the selection is made of: 0x01 ATTR_TARGET_CONVERTED and 0x03 ATTR_TARGET_NOTCONVERTED.
+    let text = "你好世界"
+    let converted = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x02, 0x01, 0x00], utf16Cursor: 3, in: text))
+    let expected = TextRange(
+      try TextPosition(UTF16Offset(2), in: text), try TextPosition(UTF16Offset(3), in: text))
+    #expect(converted == expected)
+
+    // ATTR_TARGET_NOTCONVERTED marks the characters whose reading is still being chosen.
+    let notConverted = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x00, 0x03, 0x03], utf16Cursor: 3, in: text))
+    #expect(
+      notConverted
+        == TextRange(
+          try TextPosition(UTF16Offset(1), in: text), try TextPosition(UTF16Offset(3), in: text)))
+
+    // A run of mixed target bytes, and one that does not start at the beginning.
+    let mixed = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x01, 0x03, 0x00, 0x01], utf16Cursor: 0, in: text))
+    #expect(
+      mixed
+        == TextRange(
+          try TextPosition(UTF16Offset(1), in: text), try TextPosition(UTF16Offset(3), in: text)))
+
+    // No target byte: the collapsed caret at the cursor position.
+    let fallback = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x02, 0x02, 0x02], utf16Cursor: 2, in: text))
+    let caret = try TextPosition(UTF16Offset(2), in: text)
+    #expect(fallback == TextRange(caret, caret))
+    let noAttributes = try #require(
+      Win32ImeMapping.compositionSelection(attributes: [], utf16Cursor: 4, in: text))
+    #expect(noAttributes == TextRange(TextPosition(endOf: text), TextPosition(endOf: text)))
+
+    // No target byte and no usable cursor: nothing.
+    #expect(
+      Win32ImeMapping.compositionSelection(attributes: [0x02], utf16Cursor: nil, in: text) == nil)
+    #expect(
+      Win32ImeMapping.compositionSelection(attributes: [0x02], utf16Cursor: -1, in: text) == nil)
+  }
+
+  @Test func compositionSelectionRoundsSurrogatePairsAndOffcutsToWholeCharacters() throws {
+    // "𠮷好": "𠮷" is two UTF-16 units; the attributes have one byte per unit.
+    let text = "𠮷好"
+    let whole = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x01, 0x01, 0x02], utf16Cursor: 2, in: text))
+    #expect(
+      whole
+        == TextRange(
+          try TextPosition(UTF16Offset(0), in: text), try TextPosition(UTF16Offset(2), in: text)))
+
+    // A run that ends inside the surrogate pair takes the whole character.
+    let insidePair = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x01, 0x02, 0x02], utf16Cursor: 0, in: text))
+    #expect(
+      insidePair
+        == TextRange(
+          try TextPosition(UTF16Offset(0), in: text), try TextPosition(UTF16Offset(2), in: text)))
+
+    // A cursor inside the pair rounds up to after it; one past the end stops at the end.
+    let cursorInPair = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x02, 0x02], utf16Cursor: 1, in: text))
+    let afterPair = try TextPosition(UTF16Offset(2), in: text)
+    #expect(cursorInPair == TextRange(afterPair, afterPair))
+    let pastEnd = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x02, 0x02], utf16Cursor: 99, in: text))
+    let end = TextPosition(endOf: text)
+    #expect(pastEnd == TextRange(end, end))
+
+    // Attributes longer than the text are read only as far as the text; a target run past its end is empty.
+    #expect(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x02, 0x02, 0x02, 0x01, 0x01], utf16Cursor: nil, in: text) == nil)
+
+    // A combining sequence is one character: a run that ends between its scalars takes the whole character.
+    let combining = "e\u{301}f"
+    let combined = try #require(
+      Win32ImeMapping.compositionSelection(
+        attributes: [0x01, 0x02, 0x02], utf16Cursor: 3, in: combining))
+    let afterE = try TextPosition(UTF16Offset(2), in: combining)
+    #expect(combined == TextRange(.start, afterE))
+  }
 }

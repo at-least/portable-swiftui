@@ -22,8 +22,8 @@ public final class ViewWindowHost {
   private let clockOrigin = ContinuousClock.now
   private var animationTask: Task<Void, Never>?
   private var isClosed = false
-  private var isTextInputStarted = false
-  private var lastReportedCaret: Rect?
+  /// The session last sent to the window, or `nil` when none is started.
+  private var lastTextInputSession: TextInputSession?
 
   init<Content: View>(
     application: Application,
@@ -80,7 +80,7 @@ public final class ViewWindowHost {
       isClosed = true
       animationTask?.cancel()
       animationTask = nil
-      stopTextInputIfStarted()
+      applyTextInputSync(session: nil)
       graph.removeSurface(surfaceID)
       application.close(window)
       if stopOnClose {
@@ -103,10 +103,11 @@ public final class ViewWindowHost {
     driveAnimationsIfNeeded()
   }
 
-  /// Synchronizes the platform IME session and candidate-window caret rectangle with `graph`.
+  /// Synchronizes the platform IME session and candidate-window caret rectangle with the focused text input of
+  /// `graph`.
   public func syncTextInput() {
     guard !isClosed else { return }
-    applyTextInputSync(caret: graph.activeTextInputCaretRect(for: surfaceID))
+    applyTextInputSync(session: graph.activeTextInputSession(for: surfaceID))
   }
 
   /// Starts a single `@MainActor` animation tick task (~60 Hz) while `surfaceID` has active tracks.
@@ -207,6 +208,10 @@ public final class ViewWindowHost {
     case .textComposing(let text, let selection):
       return graph.sendTextComposing(surface: surfaceID, text, selection: selection)
 
+    case .textDeleteSurrounding(let beforeUTF8, let afterUTF8):
+      return graph.sendDeleteSurroundingText(
+        surface: surfaceID, beforeUTF8: beforeUTF8, afterUTF8: afterUTF8)
+
     case .scroll(let deltaX, let deltaY, at: let point):
       return graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point)
 
@@ -215,29 +220,38 @@ public final class ViewWindowHost {
     }
   }
 
-  /// Updates IME session state for `nextCaret`, invoking `start`, `updateCaret`, or `stop` only on
-  /// state transitions.
+  /// Brings the platform's input method in step with `nextSession`, the session of the focused text input, against
+  /// `lastSession`, the one last sent: a session that appeared is started; one that vanished is stopped; one whose
+  /// field, purpose or reset count changed replaces the last, so the input method drops what it held; one that merely
+  /// moved its caret or changed its surrounding text is updated; an unchanged one sends nothing.
   static func syncTextInput(
-    caret nextCaret: Rect?,
-    isStarted: inout Bool,
-    lastReportedCaret: inout Rect?,
-    start: (Rect) throws -> Void,
-    updateCaret: (Rect) throws -> Void,
+    session nextSession: TextInputSession?,
+    lastSession: inout TextInputSession?,
+    start: (TextInputSession) throws -> Void,
+    update: (TextInputSession) throws -> Void,
+    reset: (TextInputSession) throws -> Void,
     stop: () throws -> Void
   ) rethrows {
-    if let nextCaret {
-      if !isStarted {
-        try start(nextCaret)
-        isStarted = true
-        lastReportedCaret = nextCaret
-      } else if lastReportedCaret != nextCaret {
-        try updateCaret(nextCaret)
-        lastReportedCaret = nextCaret
+    guard let next = nextSession else {
+      if lastSession != nil {
+        try stop()
+        lastSession = nil
       }
-    } else if isStarted {
-      try stop()
-      isStarted = false
-      lastReportedCaret = nil
+      return
+    }
+    guard let previous = lastSession else {
+      try start(next)
+      lastSession = next
+      return
+    }
+    if previous.focusID != next.focusID || previous.purpose != next.purpose
+      || previous.resetToken != next.resetToken
+    {
+      try reset(next)
+      lastSession = next
+    } else if previous != next {
+      try update(next)
+      lastSession = next
     }
   }
 
@@ -267,18 +281,16 @@ public final class ViewWindowHost {
     return ticks
   }
 
-  private func stopTextInputIfStarted() {
-    applyTextInputSync(caret: nil)
-  }
-
-  private func applyTextInputSync(caret nextCaret: Rect?) {
+  /// Sends `nextSession` to the window through `syncTextInput(session:lastSession:start:update:reset:stop:)`,
+  /// recording a failure for the event loop in its place: a failure on Linux stops the application there.
+  private func applyTextInputSync(session nextSession: TextInputSession?) {
     do {
       try Self.syncTextInput(
-        caret: nextCaret,
-        isStarted: &isTextInputStarted,
-        lastReportedCaret: &lastReportedCaret,
-        start: { try window.startTextInput(caret: $0) },
-        updateCaret: { try window.setTextInputCaret($0) },
+        session: nextSession,
+        lastSession: &lastTextInputSession,
+        start: { try window.startTextInput(session: $0) },
+        update: { try window.updateTextInput(session: $0) },
+        reset: { try window.resetTextInput(session: $0) },
         stop: { try window.stopTextInput() })
     } catch {
       #if os(Linux)

@@ -14,6 +14,7 @@ public struct SecureField: CustomPrimitiveView {
   @State private var model = SecureFieldModel()
   @State private var measurerBox = TextMeasurerBox()
   @State private var isSelectingByDrag = false
+  @State private var imeResetToken: UInt64 = 0
 
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
@@ -32,6 +33,21 @@ public struct SecureField: CustomPrimitiveView {
 
   public var isFocusable: Bool { true }
   public var acceptsTextInput: Bool { true }
+
+  /// The input method is told to hide and never learn what is typed, and is given no surrounding text: a password
+  /// never leaves this field before it is submitted.
+  public var textInputPurpose: TextInputPurpose { .password }
+
+  public func textInputSurroundingText() -> TextInputSurroundingText? { nil }
+
+  public var textInputResetToken: UInt64 { imeResetToken }
+
+  public func handleTextInputEnded() {
+    var updated = model
+    guard updated.hasPreedit else { return }
+    updated.cancelPreedit()
+    model = updated
+  }
 
   public func sizeThatFits(
     _ proposal: ProposedViewSize,
@@ -92,6 +108,7 @@ public struct SecureField: CustomPrimitiveView {
       var updated = syncedModel()
       if updated.hasPreedit {
         updated.cancelPreedit()
+        imeResetToken &+= 1
       }
       let rendered = renderModel(
         updated,
@@ -150,6 +167,11 @@ public struct SecureField: CustomPrimitiveView {
     let hasPrimaryShortcut = modifiers.contains(.command) || modifiers.contains(.control)
     let hasWordModifier = modifiers.contains(.option) || modifiers.contains(.control)
     let hasShift = modifiers.contains(.shift)
+    // Every key handled below that touches the model ends a composition; the input method is told to reset then.
+    let hadPreedit = updated.hasPreedit
+    func endedComposition() {
+      if hadPreedit { imeResetToken &+= 1 }
+    }
 
     switch key {
     case .left:
@@ -157,6 +179,7 @@ public struct SecureField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineStart : (hasWordModifier ? .wordLeft : .left)
       updated.move(movement, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .right:
@@ -164,26 +187,31 @@ public struct SecureField: CustomPrimitiveView {
         modifiers.contains(.command) ? .lineEnd : (hasWordModifier ? .wordRight : .right)
       updated.move(movement, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .home:
       updated.move(.lineStart, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .end:
       updated.move(.lineEnd, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .up:
       updated.move(.up, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .down:
       updated.move(.down, extendingSelection: hasShift)
       model = updated
+      endedComposition()
       return true
 
     case .backspace:
@@ -191,6 +219,7 @@ public struct SecureField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineStart : (hasWordModifier ? .wordBackward : .backward)
       updated.delete(deletion)
       commitModel(updated)
+      endedComposition()
       return true
 
     case .delete:
@@ -198,20 +227,26 @@ public struct SecureField: CustomPrimitiveView {
         modifiers.contains(.command) ? .toLineEnd : (hasWordModifier ? .wordForward : .forward)
       updated.delete(deletion)
       commitModel(updated)
+      endedComposition()
       return true
 
     case .a where hasPrimaryShortcut:
       updated.selectAll()
       model = updated
+      endedComposition()
       return true
 
     case .z where hasPrimaryShortcut:
-      if hasShift {
+      // Undo during a composition ends the composition alone: the committed text under it is not undone.
+      if updated.hasPreedit {
+        updated.cancelPreedit()
+      } else if hasShift {
         updated.redo()
       } else {
         updated.undo()
       }
       commitModel(updated)
+      endedComposition()
       return true
 
     case .enter:
@@ -219,6 +254,7 @@ public struct SecureField: CustomPrimitiveView {
         updated.cancelPreedit()
         model = updated
       }
+      endedComposition()
       onSubmit?()
       return true
 
@@ -226,6 +262,7 @@ public struct SecureField: CustomPrimitiveView {
       guard updated.hasPreedit else { return false }
       updated.cancelPreedit()
       model = updated
+      endedComposition()
       return true
 
     default:

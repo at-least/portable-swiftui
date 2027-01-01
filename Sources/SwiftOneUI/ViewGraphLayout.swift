@@ -174,62 +174,186 @@ extension ViewGraph {
       index += 1
 
       let viewport = listLayoutNode.frame
-      let clampedY = spec.layout.clampedOffset(
-        listNode.scrollOffset.y, viewportHeight: viewport.height)
-      listNode.scrollOffset = Point(x: 0, y: clampedY)
-      listNode.lastScrollContentSize = Size(
-        width: viewport.width, height: spec.layout.contentHeight)
-
-      let visibleRange = spec.layout.visibleRange(
-        viewportOffset: clampedY, viewportHeight: viewport.height)
-      let rowIndices = spec.materializeRows(
-        visibleRange, listNode, self, listNode.lastEnvironment)
-      let rowNodes = listNode.children
-
-      for (childOffset, rowNode) in rowNodes.enumerated() where childOffset < rowIndices.count {
-        let rowIndex = rowIndices[childOffset]
-        let rowRect = spec.layout.rowRect(at: rowIndex, width: viewport.width)
-        let placedRect = Rect(
-          x: viewport.x + rowRect.x,
-          y: viewport.y + rowRect.y - clampedY,
-          width: rowRect.width,
-          height: rowRect.height)
-
-        var rowBindings: [(Node, LayoutNode)] = []
-        var rowTransparent: [Node] = []
-        var nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)] = []
-        let builtRow = buildLayoutNodes(
-          for: rowNode,
-          inheritedPriority: 0,
-          bindings: &rowBindings,
-          transparentNodes: &rowTransparent,
-          listBindings: &nestedLists)
-
-        let rowContentNode: LayoutNode
-        if builtRow.count == 1 {
-          rowContentNode = builtRow[0]
-        } else if builtRow.isEmpty {
-          rowContentNode = LayoutNode.fixed(width: 0, height: 0)
-        } else {
-          rowContentNode = LayoutNode(
-            layout: ZStackLayout(alignment: .leading),
-            children: builtRow)
-        }
-
-        let rowFrameNode = LayoutNode(
-          layout: FrameLayout(
-            width: placedRect.width,
-            height: placedRect.height,
-            alignment: .leading),
-          children: [rowContentNode])
-        rowFrameNode.layout(in: placedRect)
-        lastLayoutMeasurementCount += rowFrameNode.totalMeasurementCount
-
-        applyLayoutFrames(bindings: rowBindings, transparentNodes: rowTransparent)
-        queue.append(contentsOf: nestedLists)
+      let nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)]
+      switch spec.geometry {
+      case .fixed(let layout):
+        nestedLists = layoutFixedHeightRows(
+          of: listNode, layout: layout, materializeRows: spec.materializeRows, viewport: viewport)
+      case .variable(let heights):
+        nestedLists = layoutMeasuredHeightRows(
+          of: listNode, heights: heights, materializeRows: spec.materializeRows, viewport: viewport)
       }
+      queue.append(contentsOf: nestedLists)
     }
     flushPendingAppearActions()
+  }
+
+  /// Clamps the scroll offset, mounts the rows of the visible range, and lays each out in a frame `rowHeight` tall.
+  private func layoutFixedHeightRows(
+    of listNode: Node,
+    layout: VirtualListLayout,
+    materializeRows: @MainActor (Range<Int>, Node, ViewGraph, EnvironmentValues) -> [Int],
+    viewport: Rect
+  ) -> [(Node, LayoutNode, VirtualListNodeSpec)] {
+    let clampedY = layout.clampedOffset(listNode.scrollOffset.y, viewportHeight: viewport.height)
+    listNode.scrollOffset = Point(x: 0, y: clampedY)
+    listNode.lastScrollContentSize = Size(width: viewport.width, height: layout.contentHeight)
+
+    let visibleRange = layout.visibleRange(
+      viewportOffset: clampedY, viewportHeight: viewport.height)
+    let rowIndices = materializeRows(visibleRange, listNode, self, listNode.lastEnvironment)
+    let rowNodes = listNode.children
+
+    var nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)] = []
+    for (childOffset, rowNode) in rowNodes.enumerated() where childOffset < rowIndices.count {
+      let rowIndex = rowIndices[childOffset]
+      let rowRect = layout.rowRect(at: rowIndex, width: viewport.width)
+      let placedRect = Rect(
+        x: viewport.x + rowRect.x,
+        y: viewport.y + rowRect.y - clampedY,
+        width: rowRect.width,
+        height: rowRect.height)
+
+      var rowBindings: [(Node, LayoutNode)] = []
+      var rowTransparent: [Node] = []
+      let rowContentNode = buildRowContentNode(
+        for: rowNode,
+        bindings: &rowBindings,
+        transparentNodes: &rowTransparent,
+        listBindings: &nestedLists)
+
+      let rowFrameNode = LayoutNode(
+        layout: FrameLayout(
+          width: placedRect.width,
+          height: placedRect.height,
+          alignment: .leading),
+        children: [rowContentNode])
+      rowFrameNode.layout(in: placedRect)
+      lastLayoutMeasurementCount += rowFrameNode.totalMeasurementCount
+
+      applyLayoutFrames(bindings: rowBindings, transparentNodes: rowTransparent)
+    }
+    return nestedLists
+  }
+
+  /// Mounts the rows of the visible range, measures each at the list's width, records the heights, and lays the
+  /// rows out one under another from the first one's top, `spacing` apart. The measurements move the content above
+  /// the viewport wherever a row measured differs from its estimate, so the scroll offset follows, within the
+  /// content's bounds, to keep the row at the viewport's top edge where it was; the rows the measurements then show
+  /// the viewport needs are mounted and measured in one more round, and a viewport still not filled after that
+  /// waits for the next layout.
+  private func layoutMeasuredHeightRows(
+    of listNode: Node,
+    heights: StateStorage<VariableHeightVirtualListLayout>,
+    materializeRows: @MainActor (Range<Int>, Node, ViewGraph, EnvironmentValues) -> [Int],
+    viewport: Rect
+  ) -> [(Node, LayoutNode, VirtualListNodeSpec)] {
+    var layout = heights.value
+    var offset = layout.clampedOffset(listNode.scrollOffset.y, viewportHeight: viewport.height)
+    let proposal = ProposedViewSize(width: layout.rowWidth(for: viewport.width), height: nil)
+
+    // The first row reaching below the viewport's top edge, and where its top is before anything is measured.
+    let anchorIndex = layout.firstRowIndex(withBottomBelow: offset)
+    let anchorTop = anchorIndex.map { layout.rowTop(at: $0) }
+
+    var measuredRows: [Int: MeasuredRow] = [:]
+    var range = layout.visibleRange(viewportOffset: offset, viewportHeight: viewport.height)
+    var rowIndices = materializeRows(range, listNode, self, listNode.lastEnvironment)
+    measureRows(
+      rowIndices, of: listNode, into: &measuredRows, layout: &layout, proposal: proposal)
+    if let anchorIndex, let anchorTop {
+      offset += layout.rowTop(at: anchorIndex) - anchorTop
+    }
+    offset = layout.clampedOffset(offset, viewportHeight: viewport.height)
+
+    let filledRange = layout.visibleRange(viewportOffset: offset, viewportHeight: viewport.height)
+    if filledRange != range {
+      range = filledRange
+      rowIndices = materializeRows(range, listNode, self, listNode.lastEnvironment)
+      measureRows(
+        rowIndices, of: listNode, into: &measuredRows, layout: &layout, proposal: proposal)
+      offset = layout.clampedOffset(offset, viewportHeight: viewport.height)
+    }
+
+    listNode.scrollOffset = Point(x: 0, y: offset)
+    listNode.lastScrollContentSize = Size(width: viewport.width, height: layout.contentHeight)
+    // Written to the storage's value directly, not through set(_:), which would mark the node dirty for a rebuild:
+    // the heights measured in this pass are placed by this pass.
+    heights.value = layout
+
+    var nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)] = []
+    let rowNodes = listNode.children
+    guard let firstRowIndex = range.first else { return nestedLists }
+    var top = layout.rowTop(at: firstRowIndex)
+    for childOffset in rowNodes.indices where childOffset < rowIndices.count {
+      let rowIndex = rowIndices[childOffset]
+      guard let row = measuredRows[rowIndex] else {
+        fatalError(
+          "SwiftOneUI: row \(rowIndex) of a List that measures its rows was mounted after the layout pass measured its rows."
+        )
+      }
+      // Measured at `proposal` above; placing at the same proposal reads that measurement from the cache.
+      row.content.place(
+        at: Point(x: viewport.x + layout.contentInsets.leading, y: viewport.y + top - offset),
+        anchor: .topLeading,
+        proposal: proposal,
+        parentStackOrientation: nil)
+      applyLayoutFrames(bindings: row.bindings, transparentNodes: row.transparent)
+      nestedLists.append(contentsOf: row.nestedLists)
+      top += layout.rowHeight(at: rowIndex) + layout.spacing
+    }
+    return nestedLists
+  }
+
+  /// Measures, at `proposal`, every mounted row of `rowIndices` this pass has not measured yet, records its height
+  /// in `layout` and keeps what lays it out under its index. Measuring counts here; placing later at the same
+  /// proposal is served by the proposal cache.
+  private func measureRows(
+    _ rowIndices: [Int],
+    of listNode: Node,
+    into measuredRows: inout [Int: MeasuredRow],
+    layout: inout VariableHeightVirtualListLayout,
+    proposal: ProposedViewSize
+  ) {
+    let rowNodes = listNode.children
+    for (childOffset, rowNode) in rowNodes.enumerated() where childOffset < rowIndices.count {
+      let rowIndex = rowIndices[childOffset]
+      guard measuredRows[rowIndex] == nil else { continue }
+      var bindings: [(Node, LayoutNode)] = []
+      var transparent: [Node] = []
+      var nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)] = []
+      let content = buildRowContentNode(
+        for: rowNode, bindings: &bindings, transparentNodes: &transparent,
+        listBindings: &nestedLists)
+      layout.recordMeasuredHeight(content.measure(proposal: proposal).height, for: rowIndex)
+      lastLayoutMeasurementCount += content.totalMeasurementCount
+      measuredRows[rowIndex] = MeasuredRow(
+        content: content, bindings: bindings, transparent: transparent, nestedLists: nestedLists)
+    }
+  }
+
+  /// The layout node standing for a mounted row's content: the row's own when it has one, a `ZStackLayout`
+  /// aligned leading over its children when it has several, or an empty fixed one.
+  private func buildRowContentNode(
+    for rowNode: Node,
+    bindings: inout [(Node, LayoutNode)],
+    transparentNodes: inout [Node],
+    listBindings: inout [(Node, LayoutNode, VirtualListNodeSpec)]
+  ) -> LayoutNode {
+    let builtRow = buildLayoutNodes(
+      for: rowNode,
+      inheritedPriority: 0,
+      bindings: &bindings,
+      transparentNodes: &transparentNodes,
+      listBindings: &listBindings)
+
+    if builtRow.count == 1 {
+      return builtRow[0]
+    }
+    if builtRow.isEmpty {
+      return LayoutNode.fixed(width: 0, height: 0)
+    }
+    return LayoutNode(layout: ZStackLayout(alignment: .leading), children: builtRow)
   }
 
   private func buildLayoutNodes(
@@ -296,7 +420,7 @@ extension ViewGraph {
 
     case .virtualList(let spec):
       let listNode = LayoutNode(
-        layout: VirtualListContainerLayout(virtualLayout: spec.layout),
+        layout: VirtualListContainerLayout(contentHeight: spec.geometry.contentHeight),
         priority: effectivePriority)
       bindings.append((node, listNode))
       listBindings.append((node, listNode, spec))
@@ -449,4 +573,13 @@ extension ViewGraph {
       return children
     }
   }
+}
+
+/// A row of a `List` that measures its rows, as measured and built in one layout pass: `content` is laid out at
+/// its index's turn, and `bindings`, `transparent` and `nestedLists` are what `buildLayoutNodes` collected for it.
+private struct MeasuredRow {
+  let content: LayoutNode
+  let bindings: [(Node, LayoutNode)]
+  let transparent: [Node]
+  let nestedLists: [(Node, LayoutNode, VirtualListNodeSpec)]
 }

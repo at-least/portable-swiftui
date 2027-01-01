@@ -391,6 +391,162 @@ import Testing
     #expect(engine.displayedText == "🙂")
   }
 
+  // MARK: - Input Method Surrounding Text
+
+  @Test
+  func
+    `deleteSurroundingText removes whole characters before and after the selection as one undo entry`()
+    throws
+  {
+    // ASCII: 6 bytes before the caret at the end.
+    var ascii = TextEditEngine(text: "greet world")
+    #expect(ascii.deleteSurroundingText(beforeUTF8: 6, afterUTF8: 0) == true)
+    #expect(ascii.text == "greet")
+    #expect(ascii.caret == TextPosition(endOf: "greet"))
+    #expect(ascii.undoHistory.undoCount == 1)
+    #expect(ascii.undo() == true)
+    #expect(ascii.text == "greet world")
+    #expect(ascii.caret == TextPosition(endOf: "greet world"))
+
+    // Both sides of a selection: the selection goes with them.
+    var selection = TextEditEngine(text: "abc.def")
+    selection.move(.documentStart)
+    selection.move(.right)
+    selection.move(.right)
+    selection.move(.right, extendingSelection: true)  // "ab[c.]def"
+    selection.move(.right, extendingSelection: true)
+    #expect(selection.selectedText == "c.")
+    #expect(selection.deleteSurroundingText(beforeUTF8: 1, afterUTF8: 1) == true)
+    #expect(selection.text == "aef")
+    #expect(selection.caret.utf8.value == 1)
+    #expect(!selection.hasSelection)
+
+    // The caret stands where the deleted text began, whichever end of the selection the caret was at.
+    var reversed = TextEditEngine(text: "abc.def")
+    reversed.move(.documentEnd)
+    for _ in 0..<2 { reversed.move(.left, extendingSelection: true) }  // "abc.de[f]"
+    #expect(reversed.selectedText == "ef")
+    #expect(reversed.deleteSurroundingText(beforeUTF8: 3, afterUTF8: 2) == true)
+    #expect(reversed.text == "ab")
+    #expect(reversed.caret == TextPosition(endOf: "ab"))
+  }
+
+  @Test func `deleteSurroundingText rounds a byte count outward to whole characters`() {
+    // CJK: each character is 3 bytes; 4 bytes before the end reach into "世", which goes whole.
+    var cjk = TextEditEngine(text: "你好世界")
+    #expect(cjk.deleteSurroundingText(beforeUTF8: 4, afterUTF8: 0) == true)
+    #expect(cjk.text == "你好")
+    #expect(cjk.caret.utf8.value == 6)
+    cjk.undo()
+    #expect(cjk.text == "你好世界")
+    #expect(cjk.deleteSurroundingText(beforeUTF8: 3, afterUTF8: 0) == true)
+    #expect(cjk.text == "你好世")
+
+    // A 4-byte scalar: "𠮷" is 4 bytes, "好" 3; 2 bytes before the end of "𠮷好" reach into "好".
+    var supplementary = TextEditEngine(text: "𠮷好")
+    #expect(supplementary.deleteSurroundingText(beforeUTF8: 2, afterUTF8: 0) == true)
+    #expect(supplementary.text == "𠮷")
+    #expect(supplementary.caret == TextPosition(endOf: "𠮷"))
+
+    // A ZWJ emoji is one character of 18 bytes: 5 bytes before the end of "a👨‍👩‍👧b" take the emoji too.
+    var emoji = TextEditEngine(text: "a👨‍👩‍👧b")
+    #expect(emoji.deleteSurroundingText(beforeUTF8: 5, afterUTF8: 0) == true)
+    #expect(emoji.text == "a")
+
+    // A combining sequence: "e\u{301}" is one character; deleting after the caret between its scalars takes "f".
+    var combining = TextEditEngine(text: "e\u{301}f")
+    combining.move(.documentStart)
+    combining.move(.right)
+    #expect(combining.caret.utf8.value == 3)
+    #expect(combining.deleteSurroundingText(beforeUTF8: 0, afterUTF8: 1) == true)
+    #expect(combining.text == "e\u{301}")
+
+    // Counting from the caret forward rounds up to the end of the character the count reaches into.
+    var forward = TextEditEngine(text: "你好世界")
+    forward.move(.documentStart)
+    #expect(forward.deleteSurroundingText(beforeUTF8: 0, afterUTF8: 4) == true)
+    #expect(forward.text == "世界")
+    #expect(forward.caret == .start)
+  }
+
+  @Test
+  func
+    `deleteSurroundingText clamps its counts, refuses what deletes nothing, and keeps undo clean`()
+  {
+    // Negative counts are zero; both zero deletes nothing and records no undo entry.
+    var engine = TextEditEngine(text: "abc")
+    #expect(engine.deleteSurroundingText(beforeUTF8: -5, afterUTF8: -1) == false)
+    #expect(engine.text == "abc")
+    #expect(!engine.canUndo)
+    #expect(engine.caret == TextPosition(endOf: "abc"))
+
+    // Counts past the ends of the text stop at them.
+    #expect(engine.deleteSurroundingText(beforeUTF8: 1000, afterUTF8: 1000) == true)
+    #expect(engine.text == "")
+    #expect(engine.caret == .start)
+
+    // Empty text deletes nothing.
+    var empty = TextEditEngine()
+    #expect(empty.deleteSurroundingText(beforeUTF8: 3, afterUTF8: 3) == false)
+    #expect(!empty.canUndo)
+
+    // Counting only up to the caret, with nothing after it, deletes up to the start.
+    var head = TextEditEngine(text: "abc")
+    head.move(.documentStart)
+    #expect(head.deleteSurroundingText(beforeUTF8: 2, afterUTF8: 0) == false)
+    #expect(head.text == "abc")
+
+    // One deletion is one undo entry, separate from the typing run before it.
+    var typed = TextEditEngine()
+    for character in "greet world" { typed.insertText(String(character)) }
+    #expect(typed.undoHistory.undoCount == 1)
+    #expect(typed.deleteSurroundingText(beforeUTF8: 6, afterUTF8: 0) == true)
+    #expect(typed.text == "greet")
+    #expect(typed.undoHistory.undoCount == 2)
+    #expect(typed.undo() == true)
+    #expect(typed.text == "greet world")
+    #expect(typed.redo() == true)
+    #expect(typed.text == "greet")
+  }
+
+  @Test
+  func
+    `deleteSurroundingText discards an active preedit and surroundingText describes the committed text`()
+    throws
+  {
+    var engine = TextEditEngine(text: "Greet !")
+    engine.move(.left)  // before "!"
+    try engine.setPreedit("ㄋㄧˇ", cursorScalarOffset: 3)
+    #expect(engine.hasPreedit)
+
+    // The surrounding text is the committed text, never the preedit.
+    let surrounding = engine.surroundingText()
+    #expect(surrounding.text == "Greet !")
+    #expect(surrounding.cursorUTF8 == 6)
+    #expect(surrounding.anchorUTF8 == 6)
+
+    // A selection's anchor and caret are reported in UTF-8 bytes.
+    engine.cancelPreedit()
+    engine.selectAll()
+    let all = engine.surroundingText()
+    #expect(all.cursorUTF8 == 7)
+    #expect(all.anchorUTF8 == 0)
+
+    engine.move(.documentEnd)
+    try engine.setPreedit("ㄋㄧˇ", cursorScalarOffset: 3)
+    #expect(engine.deleteSurroundingText(beforeUTF8: 2, afterUTF8: 0) == true)
+    #expect(!engine.hasPreedit)
+    #expect(engine.text == "Greet")
+    #expect(engine.caret == TextPosition(endOf: "Greet"))
+
+    // The budget of the surrounding text is the caller's.
+    let long = TextEditEngine(text: String(repeating: "你", count: 2000))
+    let small = long.surroundingText(maxUTF8Bytes: 9)
+    #expect(small.text == String(repeating: "你", count: 3))
+    #expect(small.text.utf8.count == 9)
+    #expect(small.cursorUTF8 == 9)
+  }
+
   // MARK: - Engine-Level Undo Coalescing and 1,000-Edit Bounded Capacity
 
   @Test func `typing coalesces and breaks on movement deletion and paste`() {
