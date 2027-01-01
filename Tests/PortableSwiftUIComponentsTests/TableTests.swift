@@ -217,34 +217,42 @@ struct TableTests {
 
     // The chevron is on the primary sorted column alone, pointing up for forward and down for reverse: its two legs
     // start at its point, 1.75 pt above the header's middle for one pointing up and 1.75 pt below it for one pointing
-    // down, after the title.
-    func chevronLegStarts(near title: String) throws -> [Point] {
+    // down, after the title; a leg at 45 degrees runs from the point down and out for one pointing up, and from up
+    // and out to the point for one pointing down, and the leg at -45 degrees the other way round.
+    func chevronLegs(near title: String) throws -> [(
+      vertex: Point, angle: Double, barStartX: Double
+    )] {
       let cell = try header(title).info.bounds
       let ops = graph.drawOps(for: surface)
-      var points: [Point] = []
-      for (index, op) in ops.enumerated() {
-        guard case .translate(let x, let y) = op, index + 1 < ops.count,
-          case .rotate = ops[index + 1]
+      var legs: [(vertex: Point, angle: Double, barStartX: Double)] = []
+      for (index, op) in ops.enumerated() where index + 2 < ops.count {
+        guard case .translate(let x, let y) = op, cell.contains(Point(x: x, y: y)),
+          case .rotate(let angle) = ops[index + 1],
+          case .fillRoundedRect(let rect, _, _) = ops[index + 2]
         else { continue }
-        if cell.contains(Point(x: x, y: y)) {
-          points.append(Point(x: x, y: y))
-        }
+        legs.append((vertex: Point(x: x, y: y), angle: angle, barStartX: rect.x))
       }
-      return points
+      return legs
     }
+    let leg = 3.5 * 2.squareRoot()
     try clickHeader("Name", at: 60, timestamp: 5)
     #expect(try header("Name").info.value == "forward")
-    let forwardLegs = try chevronLegStarts(near: "Name")
+    let forwardLegs = try chevronLegs(near: "Name")
     #expect(forwardLegs.count == 2)
-    #expect(forwardLegs.allSatisfy { $0.y == 14 - 1.75 })
-    #expect(forwardLegs.allSatisfy { $0.x > 6 + 26.4 && $0.x < 120 - 6 })
-    #expect(try chevronLegStarts(near: "Age").isEmpty)
+    #expect(forwardLegs.map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
+    #expect(forwardLegs.map(\.angle) == [45, -45])
+    #expect(forwardLegs.map(\.barStartX) == [0, -leg])
+    #expect(forwardLegs.allSatisfy { $0.vertex.x > 6 + 26.4 && $0.vertex.x < 120 - 6 })
+    #expect(try chevronLegs(near: "Age").isEmpty)
     try clickHeader("Name", at: 60, timestamp: 6)
     #expect(try header("Name").info.value == "reverse")
-    #expect(try chevronLegStarts(near: "Name").allSatisfy { $0.y == 14 + 1.75 })
+    let reverseLegs = try chevronLegs(near: "Name")
+    #expect(reverseLegs.map(\.vertex.y) == [14 + 1.75, 14 + 1.75])
+    #expect(reverseLegs.map(\.angle) == [45, -45])
+    #expect(reverseLegs.map(\.barStartX) == [-leg, 0])
     try clickHeader("Age", at: 190, timestamp: 7)
-    #expect(try chevronLegStarts(near: "Name").isEmpty)
-    #expect(try chevronLegStarts(near: "Age").allSatisfy { $0.y == 14 - 1.75 })
+    #expect(try chevronLegs(near: "Name").isEmpty)
+    #expect(try chevronLegs(near: "Age").map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
 
     // The table does not sort its rows: they stay in the order of the data, whichever column is sorted.
     let tree = graph.accessibilityTree(for: surface)
