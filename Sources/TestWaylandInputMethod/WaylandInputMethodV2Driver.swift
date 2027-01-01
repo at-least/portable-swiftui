@@ -309,7 +309,7 @@ public struct InputMethodV2Error: Error, CustomStringConvertible, Sendable {
     /// Gives the popup a buffer of one transparent pixel and commits it, so the compositor maps the popup.
     private func commitPopupBuffer() throws {
       guard let shm = unsafe shm, let surface = unsafe surface else { return }
-      let descriptor = unsafe swift_test_memfd_create("swift-one-ui-input-method-popup")
+      let descriptor = unsafe swift_test_memfd_create("portable-swiftui-input-method-popup")
       guard descriptor >= 0 else { throw systemError("memfd_create") }
       defer { close(descriptor) }
       var pixel = Self.popupPixel

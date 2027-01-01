@@ -1,5 +1,5 @@
 import Foundation
-public import SwiftOneUIImpeller
+public import PortableSwiftUIImpeller
 
 /// The fonts in this repository, which scripts/make-test-fonts.sh cut from the Noto fonts. A test that draws text with
 /// them alone draws the same on every machine.

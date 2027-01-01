@@ -1,6 +1,6 @@
-# swift-one-ui
+# portable-swiftui
 
-Agents write swift-one-ui entirely, and it is fully optimized for agent vibe coding and debugging. This README is the only file written for people; every other document, comment and line of code is written for the agents that read and change them.
+Agents write portable-swiftui entirely, and it is fully optimized for agent vibe coding and debugging. This README is the only file written for people; every other document, comment and line of code is written for the agents that read and change them.
 
 ## What it is
 
@@ -12,9 +12,9 @@ Name the package as a dependency, then run SwiftPM through the script that comes
 
 ```
 swift package resolve
-.build/checkouts/swift-one-ui/scripts/with-impeller.sh swift run
+.build/checkouts/portable-swiftui/scripts/with-impeller.sh swift run
 ```
 
 ## Status
 
-**Stages 0–3, Windows bring-up CI, and the patched `at-least/impeller-natives` release are complete.** `SwiftOneUIPlatform` drives modern Wayland windows on Linux (under headless `weston` + `lavapipe`) and native Win32 windows on Windows (`WM_NCCALCSIZE` Sequoia CSD, DirectWrite, `IFileOpenDialog`, IMM32 IME, clipboard). Both Linux (`gate`) and Windows (`windows-2022` with Swift `6.4.3`, DirectWrite, and Mesa `lavapipe`) run on GitHub Actions. `scripts/fetch-impeller.sh` pins our patched `at-least/impeller-natives` release adding letter spacing (`.tracking(_:)`), `Paragraph.rects(forRange:)`, direct swapchain resizing, bounded acquire timeouts, offscreen memory cleanup, and nullable `on_release`. [PLAN.md](PLAN.md) holds the architecture and measured probes; [AGENTS.md](AGENTS.md) holds the design decisions.
+**Stages 0–3, Windows bring-up CI, and the patched `at-least/impeller-natives` release are complete.** `PortableSwiftUIPlatform` drives modern Wayland windows on Linux (under headless `weston` + `lavapipe`) and native Win32 windows on Windows (`WM_NCCALCSIZE` Sequoia CSD, DirectWrite, `IFileOpenDialog`, IMM32 IME, clipboard). Both Linux (`gate`) and Windows (`windows-2022` with Swift `6.4.3`, DirectWrite, and Mesa `lavapipe`) run on GitHub Actions. `scripts/fetch-impeller.sh` pins our patched `at-least/impeller-natives` release adding letter spacing (`.tracking(_:)`), `Paragraph.rects(forRange:)`, direct swapchain resizing, bounded acquire timeouts, offscreen memory cleanup, and nullable `on_release`. [PLAN.md](PLAN.md) holds the architecture and measured probes; [AGENTS.md](AGENTS.md) holds the design decisions.

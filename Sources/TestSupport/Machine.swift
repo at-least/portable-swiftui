@@ -18,6 +18,6 @@ public enum Machine: Sendable {
   #elseif os(Windows)
     public static let platformName = "windows"
   #else
-    #error("swift-one-ui supports Linux and Windows only")
+    #error("portable-swiftui supports Linux and Windows only")
   #endif
 }

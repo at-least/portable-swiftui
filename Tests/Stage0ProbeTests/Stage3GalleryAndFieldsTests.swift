@@ -1,11 +1,11 @@
-import SwiftOneUI
-import SwiftOneUIComponents
-import SwiftOneUIGallery
-import SwiftOneUIImpeller
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import PortableSwiftUIGallery
+import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
-/// Tier 3 verification of `SwiftOneUIGallery` (Light/Dark golden PNGs) and Stage 3 Wayland text fields/IME probe.
+/// Tier 3 verification of `PortableSwiftUIGallery` (Light/Dark golden PNGs) and Stage 3 Wayland text fields/IME probe.
 @MainActor
 @Suite(.serialized)
 struct Stage3GalleryAndFieldsTests {

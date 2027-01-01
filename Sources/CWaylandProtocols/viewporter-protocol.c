@@ -65,5 +65,5 @@ WL_EXPORT const struct wl_interface wp_viewport_interface = {
 };
 
 #else
-typedef int swift_one_ui_wayland_protocols_viewporter_unused;
+typedef int portable_swiftui_wayland_protocols_viewporter_unused;
 #endif

@@ -16,7 +16,7 @@ struct ConsumerTests {
     let repository = URL(filePath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    let library = root.appending(path: "swift-one-ui")
+    let library = root.appending(path: "portable-swiftui")
     try files.createDirectory(at: library, withIntermediateDirectories: true)
     for name in ["Package.swift", "Sources", "Tests", "scripts"] {
       try files.copyItem(at: repository.appending(path: name), to: library.appending(path: name))
@@ -43,14 +43,14 @@ struct ConsumerTests {
           .executableTarget(
             name: "Consumer",
             dependencies: [
-              .product(name: "Impeller", package: "swift-one-ui"),
-              .product(name: "SwiftOneUI", package: "swift-one-ui"),
+              .product(name: "Impeller", package: "portable-swiftui"),
+              .product(name: "PortableSwiftUI", package: "portable-swiftui"),
             ])
         ])
       """
     let program = """
       import Impeller
-      import SwiftOneUI
+      import PortableSwiftUI
 
       let builder = try DisplayListBuilder()
       builder.draw(try Paint(Impeller.Color(red: 1, green: 0, blue: 0)))
@@ -63,7 +63,7 @@ struct ConsumerTests {
     let clean = ["-u", "PKG_CONFIG_PATH"]
     _ = try await Command("/usr/bin/env", clean + ["swift", "package", "resolve"], in: root)
       .output(within: .seconds(120))
-    let checkout = root.appending(path: ".build/checkouts/swift-one-ui")
+    let checkout = root.appending(path: ".build/checkouts/portable-swiftui")
     // What this checkout has fetched already, so that a run of the tests needs no network; the script checks its stamp.
     let fetched = repository.appending(path: ".impeller")
     if files.fileExists(atPath: fetched.path) {

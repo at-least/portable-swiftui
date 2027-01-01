@@ -123,5 +123,5 @@ WL_EXPORT const struct wl_interface zwp_input_method_manager_v2_interface = {
 };
 
 #else
-typedef int swift_one_ui_test_input_method_v2_unused;
+typedef int portable_swiftui_test_input_method_v2_unused;
 #endif

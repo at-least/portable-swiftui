@@ -87,5 +87,5 @@ WL_EXPORT const struct wl_interface zwp_text_input_manager_v3_interface = {
 };
 
 #else
-typedef int swift_one_ui_wayland_protocols_text_input_unstable_v3_unused;
+typedef int portable_swiftui_wayland_protocols_text_input_unstable_v3_unused;
 #endif

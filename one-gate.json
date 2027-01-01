@@ -59,24 +59,49 @@
           "fix": "delete the branch and what it alone used: macOS is not a target (AGENTS.md, Platforms)"
         },
         {
-          "check": "no-one-ui-name",
-          "why": "AGENTS.md, Module names: without Swift before it, One UI is Samsung's and a consumer takes the module for it; the pattern's brackets keep this file from refusing itself",
+          "check": "no-legacy-ui-name",
+          "why": "AGENTS.md, Module names: the package and its modules were renamed before v1.0.0, and a line of the name either had before, with One UI in it, names what no longer exists; the pattern's brackets keep this file from refusing itself",
           "refuse-lines": {
-            "pattern": "(^|[^A-Za-z])O[n]eUI",
-            "among": ["Package.swift", "one-gate.json", "README.md", "AGENTS.md", "PLAN.md", "Sources", "Tests"],
-            "endings": [".swift", ".json", ".md"]
+            "pattern": "(?i)(^|[^A-Za-z])O[n]eUI|SwiftO[n]eUI|swift-o[n]e-ui|swift_o[n]e_ui|swifto[n]eui",
+            "among": [
+              "Package.swift",
+              "one-gate.json",
+              "README.md",
+              "AGENTS.md",
+              "PLAN.md",
+              "one-gate.Dockerfile",
+              "debian/packages.txt",
+              "Sources",
+              "Tests",
+              "scripts",
+              ".github"
+            ],
+            "endings": [
+              ".swift",
+              ".json",
+              ".md",
+              ".h",
+              ".c",
+              ".cpp",
+              ".sh",
+              ".yml",
+              ".modulemap",
+              ".xml",
+              ".txt",
+              ".Dockerfile"
+            ]
           },
-          "fix": "write SwiftOneUI… there, as the module, its target, product and folder are named (AGENTS.md, Module names)"
+          "fix": "write PortableSwiftUI or portable-swiftui there instead, as the module, its target, product and folder and the package are named (AGENTS.md, Module names)"
         },
         {
           "check": "core-is-memory-safe",
-          "why": "C is confined to the modules that wrap it, and SwiftOneUI imports none of them",
+          "why": "C is confined to the modules that wrap it, and PortableSwiftUI imports none of them",
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b|^\\s*((public|package|internal|private|fileprivate|@\\w+)\\s+)*import\\s+(?!Observation\\b|Synchronization\\b)\\w+",
-            "among": ["Sources/SwiftOneUI"],
+            "among": ["Sources/PortableSwiftUI"],
             "endings": [".swift"]
           },
-          "fix": "move what needs C, a window, a font or the graphics device into SwiftOneUIImpeller or SwiftOneUIPlatform, and give SwiftOneUI a value"
+          "fix": "move what needs C, a window, a font or the graphics device into PortableSwiftUIImpeller or PortableSwiftUIPlatform, and give PortableSwiftUI a value"
         },
         {
           "check": "unsafe-is-confined",
@@ -84,15 +109,18 @@
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b",
             "among": [
-              "Sources/SwiftOneUIImpeller",
-              "Sources/SwiftOneUIGallery",
+              "Sources/PortableSwiftUIImpeller",
+              "Sources/PortableSwiftUIGallery",
               "Sources/Stage0ProbeApp",
               "Sources/TestSupport"
             ],
             "endings": [".swift"],
-            "except": ["Sources/SwiftOneUIImpeller/SystemFonts.swift", "Sources/Stage0ProbeApp/ProcessFacts.swift"]
+            "except": [
+              "Sources/PortableSwiftUIImpeller/SystemFonts.swift",
+              "Sources/Stage0ProbeApp/ProcessFacts.swift"
+            ]
           },
-          "fix": "move the call into Sources/Impeller or Sources/SwiftOneUIPlatform and give this module a safe function"
+          "fix": "move the call into Sources/Impeller or Sources/PortableSwiftUIPlatform and give this module a safe function"
         },
         {
           "check": "wayland-protocols-in-sync",
@@ -128,7 +156,7 @@
       "steps": [
         {
           "step": "core",
-          "swift-test": { "package": ".", "targets": ["SwiftOneUITests"] },
+          "swift-test": { "package": ".", "targets": ["PortableSwiftUITests"] },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
           "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,
@@ -137,7 +165,7 @@
         },
         {
           "step": "components",
-          "swift-test": { "package": ".", "targets": ["SwiftOneUIComponentsTests"] },
+          "swift-test": { "package": ".", "targets": ["PortableSwiftUIComponentsTests"] },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
           "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,

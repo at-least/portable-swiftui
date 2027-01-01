@@ -1,6 +1,6 @@
 import Foundation
-import SwiftOneUI
-import SwiftOneUIImpeller
+import PortableSwiftUI
+import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
@@ -12,7 +12,8 @@ private let clear = Pixel(0, 0, 0, 0)
 struct PixelTests {
   private func image(_ frame: [DrawOp], scale: Double = 1) throws -> PixelImage {
     let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
-    return try renderer.image(of: frame, size: SwiftOneUI.Size(width: 64, height: 64), scale: scale)
+    return try renderer.image(
+      of: frame, size: PortableSwiftUI.Size(width: 64, height: 64), scale: scale)
   }
 
   /// The pixels of these tests are lavapipe's on Linux: another driver may round otherwise.
@@ -25,13 +26,13 @@ struct PixelTests {
 
   @Test func colorsAreExactAndMultipliedByTheAlphaWithTheTopRowFirst() throws {
     let image = try image([
-      .fillRect(SwiftOneUI.Rect(x: 0, y: 0, width: 32, height: 32), red),
+      .fillRect(PortableSwiftUI.Rect(x: 0, y: 0, width: 32, height: 32), red),
       .fillRect(
-        SwiftOneUI.Rect(x: 32, y: 0, width: 32, height: 32),
+        PortableSwiftUI.Rect(x: 32, y: 0, width: 32, height: 32),
         Color(red: 0, green: 1, blue: 0, opacity: 0.5)
       ),
       .fillRect(
-        SwiftOneUI.Rect(x: 0, y: 32, width: 32, height: 32), Color(red: 0, green: 0, blue: 1)),
+        PortableSwiftUI.Rect(x: 0, y: 32, width: 32, height: 32), Color(red: 0, green: 0, blue: 1)),
     ])
     print(
       "P1-2: red \(image[8, 8]), half green \(image[40, 8]), blue \(image[8, 40]), nothing \(image[40, 40])"
@@ -44,7 +45,8 @@ struct PixelTests {
 
   @Test func aRoundedRectanglesCornersAreEmpty() throws {
     let image = try image([
-      .fillRoundedRect(SwiftOneUI.Rect(x: 8, y: 8, width: 48, height: 48), cornerRadius: 12, red)
+      .fillRoundedRect(
+        PortableSwiftUI.Rect(x: 8, y: 8, width: 48, height: 48), cornerRadius: 12, red)
     ])
     for (x, y) in [(8, 8), (55, 8), (8, 55), (55, 55)] { #expect(image[x, y] == clear) }
     for (x, y) in [(32, 32), (32, 8), (8, 32), (55, 32), (32, 55)] {
@@ -54,7 +56,7 @@ struct PixelTests {
 
   @Test func textIsDrawnAtItsPlaceAndNowhereElse() throws {
     let style = TextStyle(families: [TestFonts.chinese], size: 24, color: red)
-    let image = try image([.text("你", style, at: SwiftOneUI.Point(x: 30, y: 20), width: 34)])
+    let image = try image([.text("你", style, at: PortableSwiftUI.Point(x: 30, y: 20), width: 34)])
     let inked = (0..<64 * 64).map { (x: $0 % 64, y: $0 / 64) }.filter {
       image[$0.x, $0.y].alpha > 0
     }
@@ -66,10 +68,11 @@ struct PixelTests {
   @Test func clipTranslationAndScaleApplyInTheirOrder() throws {
     let image = try image(
       [
-        .save, .translate(x: 16, y: 16), .clip(SwiftOneUI.Rect(x: 0, y: 0, width: 16, height: 16)),
+        .save, .translate(x: 16, y: 16),
+        .clip(PortableSwiftUI.Rect(x: 0, y: 0, width: 16, height: 16)),
         .fill(red),
         .restore,
-        .fillRect(SwiftOneUI.Rect(x: 0, y: 0, width: 4, height: 4), red),
+        .fillRect(PortableSwiftUI.Rect(x: 0, y: 0, width: 4, height: 4), red),
       ], scale: 2)
     #expect(image.width == 128)
     #expect(image[31, 40] == clear)

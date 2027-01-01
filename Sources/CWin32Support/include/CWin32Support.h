@@ -15,7 +15,7 @@ extern "C" {
 /// Returns 0 on exact match (populating `out_path_utf8` and `*out_face_index`).
 /// Returns nonzero when no exact match is found or on error; when available, `out_found_utf8` describes what
 /// DirectWrite offered instead (or empty string if nothing was found).
-int swiftoneui_dwrite_find_font(
+int portableswiftui_dwrite_find_font(
   const char *_Nonnull family_utf8,
   int weight,
   char *_Nonnull out_path_utf8,
@@ -26,10 +26,10 @@ int swiftoneui_dwrite_find_font(
 
 /// Filter entry for Win32 common item dialogs.
 /// Both strings are NUL-terminated UTF-8. `pattern_utf8` is a semicolon-delimited Win32 spec such as "*.png;*.jpg".
-typedef struct SwiftOneUIWin32FileFilter {
+typedef struct PortableSwiftUIWin32FileFilter {
   const char *_Nonnull label_utf8;
   const char *_Nonnull pattern_utf8;
-} SwiftOneUIWin32FileFilter;
+} PortableSwiftUIWin32FileFilter;
 
 /// Opens a Win32 IFileOpenDialog (STA COM) and writes NUL-separated UTF-8 filesystem paths into `out_paths_utf8`,
 /// terminated by an extra NUL (double-NUL terminator). `*out_path_count` receives the number of selected paths.
@@ -38,12 +38,12 @@ typedef struct SwiftOneUIWin32FileFilter {
 ///   0  = user selected one or more items
 ///   1  = user cancelled the dialog
 ///  -1  = error (`out_error_utf8` populated with a NUL-terminated UTF-8 message)
-int swiftoneui_win32_open_file_dialog(
+int portableswiftui_win32_open_file_dialog(
   const char *_Nullable title_utf8,
   const char *_Nullable default_dir_utf8,
   int allows_multiple,
   int can_choose_directories,
-  const SwiftOneUIWin32FileFilter *_Nullable filters,
+  const PortableSwiftUIWin32FileFilter *_Nullable filters,
   size_t filter_count,
   char *_Nonnull out_paths_utf8,
   size_t out_paths_cap,
@@ -57,11 +57,11 @@ int swiftoneui_win32_open_file_dialog(
 ///   0  = user selected a save path
 ///   1  = user cancelled the dialog
 ///  -1  = error (`out_error_utf8` populated with a NUL-terminated UTF-8 message)
-int swiftoneui_win32_save_file_dialog(
+int portableswiftui_win32_save_file_dialog(
   const char *_Nullable title_utf8,
   const char *_Nullable default_dir_utf8,
   const char *_Nullable suggested_name_utf8,
-  const SwiftOneUIWin32FileFilter *_Nullable filters,
+  const PortableSwiftUIWin32FileFilter *_Nullable filters,
   size_t filter_count,
   char *_Nonnull out_path_utf8,
   size_t out_path_cap,

@@ -1,9 +1,9 @@
-import SwiftOneUI
-import SwiftOneUIComponents
+import PortableSwiftUI
+import PortableSwiftUIComponents
 import TestSupport
 import Testing
 
-@testable import SwiftOneUIPlatform
+@testable import PortableSwiftUIPlatform
 
 @MainActor
 private final class TextInputSpy {

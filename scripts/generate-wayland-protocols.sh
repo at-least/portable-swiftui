@@ -74,7 +74,7 @@ generate_into() {
       echo "#if defined(__linux__)"
       wayland-scanner public-code "${xml}" /dev/stdout | cat
       echo "#else"
-      echo "typedef int swift_one_ui_wayland_protocols_${name//-/_}_unused;"
+      echo "typedef int portable_swiftui_wayland_protocols_${name//-/_}_unused;"
       echo "#endif"
     } >"${source}"
 

@@ -15,18 +15,18 @@ let windows = TargetDependencyCondition.when(platforms: [.windows])
 // SwiftPM has no platform for Linux or Windows, and nothing of this package is built for macOS: the line names the
 // deployment target alone, which OneGate's standard asks of every Swift package.
 
-// The name is what a consumer sees. SwiftPM identifies the package as swift-one-ui, from the repository's address: that
+// The name is what a consumer sees. SwiftPM identifies the package as portable-swiftui, from the repository's address: that
 // is what a consumer writes in .product(name:package:) and what names the checkout's folder.
 let package = Package(
-  name: "SwiftOneUI",
+  name: "PortableSwiftUI",
   platforms: [.macOS(.v15)],
   products: [
     .library(name: "Impeller", targets: ["Impeller"]),
-    .library(name: "SwiftOneUI", targets: ["SwiftOneUI"]),
-    .library(name: "SwiftOneUIComponents", targets: ["SwiftOneUIComponents"]),
-    .library(name: "SwiftOneUIImpeller", targets: ["SwiftOneUIImpeller"]),
-    .library(name: "SwiftOneUIPlatform", targets: ["SwiftOneUIPlatform"]),
-    .executable(name: "SwiftOneUIGallery", targets: ["SwiftOneUIGallery"]),
+    .library(name: "PortableSwiftUI", targets: ["PortableSwiftUI"]),
+    .library(name: "PortableSwiftUIComponents", targets: ["PortableSwiftUIComponents"]),
+    .library(name: "PortableSwiftUIImpeller", targets: ["PortableSwiftUIImpeller"]),
+    .library(name: "PortableSwiftUIPlatform", targets: ["PortableSwiftUIPlatform"]),
+    .executable(name: "PortableSwiftUIGallery", targets: ["PortableSwiftUIGallery"]),
     .executable(name: "Stage0ProbeApp", targets: ["Stage0ProbeApp"]),
   ],
   targets: [
@@ -55,23 +55,23 @@ let package = Package(
       name: "Impeller",
       dependencies: ["CImpeller", "CVulkan"],
       swiftSettings: library),
-    .target(name: "SwiftOneUI", swiftSettings: library),
+    .target(name: "PortableSwiftUI", swiftSettings: library),
     .target(
-      name: "SwiftOneUIComponents",
-      dependencies: ["SwiftOneUI"],
+      name: "PortableSwiftUIComponents",
+      dependencies: ["PortableSwiftUI"],
       swiftSettings: library),
     .target(
-      name: "SwiftOneUIImpeller",
+      name: "PortableSwiftUIImpeller",
       dependencies: [
-        "SwiftOneUI", "Impeller",
+        "PortableSwiftUI", "Impeller",
         .target(name: "CFontconfig", condition: linux),
         .target(name: "CWin32Support", condition: windows),
       ],
       swiftSettings: library),
     .target(
-      name: "SwiftOneUIPlatform",
+      name: "PortableSwiftUIPlatform",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIImpeller", "Impeller", "CVulkan", "CDispatchMainQueue",
+        "PortableSwiftUI", "PortableSwiftUIImpeller", "Impeller", "CVulkan", "CDispatchMainQueue",
         .target(name: "CWayland", condition: linux),
         .target(name: "CWaylandProtocols", condition: linux),
         .target(name: "CXKBCommon", condition: linux),
@@ -86,15 +86,17 @@ let package = Package(
         .linkedLibrary("kernel32", .when(platforms: [.windows])),
       ]),
     .executableTarget(
-      name: "SwiftOneUIGallery",
+      name: "PortableSwiftUIGallery",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
+        "PortableSwiftUI", "PortableSwiftUIComponents", "PortableSwiftUIImpeller",
+        "PortableSwiftUIPlatform",
       ],
       swiftSettings: strict),
     .executableTarget(
       name: "Stage0ProbeApp",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
+        "PortableSwiftUI", "PortableSwiftUIComponents", "PortableSwiftUIImpeller",
+        "PortableSwiftUIPlatform",
         "Impeller", "TestWaylandInputMethod",
       ],
       swiftSettings: strict,
@@ -103,7 +105,7 @@ let package = Package(
         .linkedLibrary("kernel32", .when(platforms: [.windows])),
       ]),
     .target(
-      name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
+      name: "TestSupport", dependencies: ["PortableSwiftUIImpeller"], resources: [.copy("Fonts")],
       swiftSettings: library),
     // The probes' own input method, over the real Wayland socket.
     .target(
@@ -113,17 +115,19 @@ let package = Package(
         .target(name: "CTestInputMethodV2", condition: linux),
       ],
       swiftSettings: library),
-    .testTarget(name: "SwiftOneUITests", dependencies: ["SwiftOneUI"], swiftSettings: strict),
     .testTarget(
-      name: "SwiftOneUIComponentsTests",
-      dependencies: ["SwiftOneUIComponents", "SwiftOneUI"],
+      name: "PortableSwiftUITests", dependencies: ["PortableSwiftUI"], swiftSettings: strict),
+    .testTarget(
+      name: "PortableSwiftUIComponentsTests",
+      dependencies: ["PortableSwiftUIComponents", "PortableSwiftUI"],
       swiftSettings: strict),
     .testTarget(name: "ConsumerTests", dependencies: ["TestSupport"], swiftSettings: strict),
     .testTarget(
       name: "Stage0ProbeTests",
       dependencies: [
-        "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
-        "SwiftOneUIGallery", "Impeller", "TestSupport", "Stage0ProbeApp",
+        "PortableSwiftUI", "PortableSwiftUIComponents", "PortableSwiftUIImpeller",
+        "PortableSwiftUIPlatform",
+        "PortableSwiftUIGallery", "Impeller", "TestSupport", "Stage0ProbeApp",
       ],
       resources: [.copy("Snapshots")],
       swiftSettings: strict),

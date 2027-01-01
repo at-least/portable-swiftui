@@ -1,7 +1,7 @@
 import Foundation
 import Impeller
-import SwiftOneUI
-import SwiftOneUIImpeller
+import PortableSwiftUI
+import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
@@ -18,14 +18,14 @@ struct EncoderAndSnapshotTests {
     throws
   {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 120, height: 120)
-    let rect = SwiftOneUI.Rect(x: 12, y: 12, width: 96, height: 96)
-    let fill = SwiftOneUI.Color(red: 0.12, green: 0.48, blue: 0.96)
-    let stroke = SwiftOneUI.Color(red: 0.05, green: 0.22, blue: 0.65)
+    let size = PortableSwiftUI.Size(width: 120, height: 120)
+    let rect = PortableSwiftUI.Rect(x: 12, y: 12, width: 96, height: 96)
+    let fill = PortableSwiftUI.Color(red: 0.12, green: 0.48, blue: 0.96)
+    let stroke = PortableSwiftUI.Color(red: 0.05, green: 0.22, blue: 0.65)
 
     let squircleImage = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
+        .fill(PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
         .fillSquircle(rect, cornerRadius: 24, fill),
         .strokeSquircle(rect, cornerRadius: 24, lineWidth: 2, stroke),
       ], size: size)
@@ -53,21 +53,21 @@ struct EncoderAndSnapshotTests {
 
   @Test func `linear gradient blends smoothly across squircle`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 160, height: 96)
-    let rect = SwiftOneUI.Rect(x: 12, y: 12, width: 136, height: 72)
+    let size = PortableSwiftUI.Size(width: 160, height: 96)
+    let rect = PortableSwiftUI.Rect(x: 12, y: 12, width: 136, height: 72)
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 0.96, green: 0.96, blue: 0.98)),
+        .fill(PortableSwiftUI.Color(red: 0.96, green: 0.96, blue: 0.98)),
         .fillLinearGradient(
           rect, cornerRadius: 18, continuous: true,
-          start: SwiftOneUI.Point(x: 12, y: 48),
-          end: SwiftOneUI.Point(x: 148, y: 48),
+          start: PortableSwiftUI.Point(x: 12, y: 48),
+          end: PortableSwiftUI.Point(x: 148, y: 48),
           stops: [
-            SwiftOneUI.GradientStop(
-              color: SwiftOneUI.Color(red: 0.95, green: 0.15, blue: 0.2), location: 0),
-            SwiftOneUI.GradientStop(
-              color: SwiftOneUI.Color(red: 0.15, green: 0.4, blue: 0.95), location: 1),
+            PortableSwiftUI.GradientStop(
+              color: PortableSwiftUI.Color(red: 0.95, green: 0.15, blue: 0.2), location: 0),
+            PortableSwiftUI.GradientStop(
+              color: PortableSwiftUI.Color(red: 0.15, green: 0.4, blue: 0.95), location: 1),
           ]),
       ], size: size)
 
@@ -86,26 +86,26 @@ struct EncoderAndSnapshotTests {
 
   @Test func `multi-layer Sequoia blur shadow creates smooth falloff outside card`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 200, height: 150)
-    let card = SwiftOneUI.Rect(x: 40, y: 24, width: 120, height: 80)
+    let size = PortableSwiftUI.Size(width: 200, height: 150)
+    let card = PortableSwiftUI.Rect(x: 40, y: 24, width: 120, height: 80)
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 0.97, green: 0.97, blue: 0.98)),
+        .fill(PortableSwiftUI.Color(red: 0.97, green: 0.97, blue: 0.98)),
         // Wide ambient Sequoia shadow.
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
-          offset: SwiftOneUI.Point(x: 0, y: 12), blurRadius: 14, spread: 0,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.22)),
+          offset: PortableSwiftUI.Point(x: 0, y: 12), blurRadius: 14, spread: 0,
+          PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.22)),
         // Tight contact shadow.
         .blurShadow(
           card, cornerRadius: 16, continuous: true,
-          offset: SwiftOneUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.16)),
-        .fillSquircle(card, cornerRadius: 16, SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
+          offset: PortableSwiftUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
+          PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.16)),
+        .fillSquircle(card, cornerRadius: 16, PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
         .strokeSquircle(
           card, cornerRadius: 16, lineWidth: 1,
-          SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.08)),
+          PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.08)),
       ], size: size)
 
     // White card interior, darkened soft shadow just beneath bottom edge, lighter farther down.
@@ -122,23 +122,23 @@ struct EncoderAndSnapshotTests {
 
   @Test func `in-window backdrop blur mixes underlying colors across boundary`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 160, height: 120)
-    let panel = SwiftOneUI.Rect(x: 24, y: 20, width: 112, height: 80)
+    let size = PortableSwiftUI.Size(width: 160, height: 120)
+    let panel = PortableSwiftUI.Rect(x: 24, y: 20, width: 112, height: 80)
 
     let image = try renderer.image(
       of: [
         .fillRect(
-          SwiftOneUI.Rect(x: 0, y: 0, width: 80, height: 120),
-          SwiftOneUI.Color(red: 0.92, green: 0.16, blue: 0.18)),
+          PortableSwiftUI.Rect(x: 0, y: 0, width: 80, height: 120),
+          PortableSwiftUI.Color(red: 0.92, green: 0.16, blue: 0.18)),
         .fillRect(
-          SwiftOneUI.Rect(x: 80, y: 0, width: 80, height: 120),
-          SwiftOneUI.Color(red: 0.14, green: 0.36, blue: 0.94)),
+          PortableSwiftUI.Rect(x: 80, y: 0, width: 80, height: 120),
+          PortableSwiftUI.Color(red: 0.14, green: 0.36, blue: 0.94)),
         .backdropBlur(
           panel, cornerRadius: 16, sigma: 10,
-          tint: SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.3)),
+          tint: PortableSwiftUI.Color(red: 1, green: 1, blue: 1, opacity: 0.3)),
         .strokeSquircle(
           panel, cornerRadius: 16, lineWidth: 1,
-          SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.55)),
+          PortableSwiftUI.Color(red: 1, green: 1, blue: 1, opacity: 0.55)),
       ], size: size)
 
     // Outside the backdrop panel the red/blue seam stays crisp.
@@ -160,19 +160,19 @@ struct EncoderAndSnapshotTests {
 
   @Test func `saveLayer applies group opacity without interior bleed-through`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 120, height: 96)
-    let layerBounds = SwiftOneUI.Rect(x: 0, y: 0, width: 120, height: 96)
+    let size = PortableSwiftUI.Size(width: 120, height: 96)
+    let layerBounds = PortableSwiftUI.Rect(x: 0, y: 0, width: 120, height: 96)
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
+        .fill(PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
         .saveLayer(bounds: layerBounds, opacity: 0.5),
         .fillRect(
-          SwiftOneUI.Rect(x: 16, y: 16, width: 64, height: 64),
-          SwiftOneUI.Color(red: 1, green: 0, blue: 0)),
+          PortableSwiftUI.Rect(x: 16, y: 16, width: 64, height: 64),
+          PortableSwiftUI.Color(red: 1, green: 0, blue: 0)),
         .fillRect(
-          SwiftOneUI.Rect(x: 40, y: 16, width: 64, height: 64),
-          SwiftOneUI.Color(red: 0, green: 1, blue: 0)),
+          PortableSwiftUI.Rect(x: 40, y: 16, width: 64, height: 64),
+          PortableSwiftUI.Color(red: 0, green: 1, blue: 0)),
         .restore,
       ], size: size)
 
@@ -193,20 +193,21 @@ struct EncoderAndSnapshotTests {
 
   @Test func `transforms and continuous rounded clip apply in order`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 96, height: 96)
+    let size = PortableSwiftUI.Size(width: 96, height: 96)
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0)),
+        .fill(PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0)),
         .save,
         .clipRoundedRect(
-          SwiftOneUI.Rect(x: 16, y: 16, width: 64, height: 64), cornerRadius: 16, continuous: true),
+          PortableSwiftUI.Rect(x: 16, y: 16, width: 64, height: 64), cornerRadius: 16,
+          continuous: true),
         .translate(x: 48, y: 48),
         .rotate(degrees: 45),
         .scale(x: 1.5, y: 1.5),
         .fillRect(
-          SwiftOneUI.Rect(x: -40, y: -40, width: 80, height: 80),
-          SwiftOneUI.Color(red: 0.2, green: 0.7, blue: 0.3)),
+          PortableSwiftUI.Rect(x: -40, y: -40, width: 80, height: 80),
+          PortableSwiftUI.Color(red: 0.2, green: 0.7, blue: 0.3)),
         .restore,
       ], size: size)
 
@@ -219,7 +220,7 @@ struct EncoderAndSnapshotTests {
 
   @Test func `texture draw uploads RGBA8888 ImageBuffer with non-null release callback`() throws {
     let renderer = try makeRenderer()
-    let size = SwiftOneUI.Size(width: 96, height: 96)
+    let size = PortableSwiftUI.Size(width: 96, height: 96)
 
     // 2x2 RGBA8888 quadrants: red, green, blue, yellow.
     let buffer = try ImageBuffer(
@@ -231,11 +232,12 @@ struct EncoderAndSnapshotTests {
 
     let image = try renderer.image(
       of: [
-        .fill(SwiftOneUI.Color(red: 0.94, green: 0.94, blue: 0.96)),
+        .fill(PortableSwiftUI.Color(red: 0.94, green: 0.94, blue: 0.96)),
         .save,
         .clipRoundedRect(
-          SwiftOneUI.Rect(x: 16, y: 16, width: 64, height: 64), cornerRadius: 12, continuous: true),
-        .image(buffer, in: SwiftOneUI.Rect(x: 16, y: 16, width: 64, height: 64)),
+          PortableSwiftUI.Rect(x: 16, y: 16, width: 64, height: 64), cornerRadius: 12,
+          continuous: true),
+        .image(buffer, in: PortableSwiftUI.Rect(x: 16, y: 16, width: 64, height: 64)),
         .restore,
       ], size: size)
 
@@ -261,7 +263,8 @@ struct EncoderAndSnapshotTests {
     let noContextEncoder = SceneEncoder(fonts: try TestFonts.registry())
     #expect(throws: SceneEncoderError.missingContextForImage) {
       _ = try noContextEncoder.displayList(
-        for: [.image(buffer, in: SwiftOneUI.Rect(x: 0, y: 0, width: 16, height: 16))], scale: 1)
+        for: [.image(buffer, in: PortableSwiftUI.Rect(x: 0, y: 0, width: 16, height: 16))], scale: 1
+      )
     }
 
     try SnapshotBaselines.verifyShared(image, named: "texture-draw")
@@ -323,7 +326,7 @@ struct EncoderAndSnapshotTests {
     throws
   {
     let tempRoot = FileManager.default.temporaryDirectory.appending(
-      path: "swift-one-ui-harness-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+      path: "portable-swiftui-harness-test-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
     defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: tempRoot) } }
 
@@ -434,106 +437,106 @@ private func durationMilliseconds(_ duration: Duration) -> Double {
 
 /// A macOS Sequoia composite card scene using continuous squircles, multi-layer blur shadow,
 /// in-window backdrop blur, linear gradients, opacity layer, and repo-bundled test fonts only.
-private func sequoiaCompositeCardScene() -> ([DrawOp], SwiftOneUI.Size) {
-  let size = SwiftOneUI.Size(width: 320, height: 220)
-  let backdropRect = SwiftOneUI.Rect(x: 0, y: 0, width: 320, height: 220)
-  let card = SwiftOneUI.Rect(x: 32, y: 26, width: 256, height: 156)
-  let button = SwiftOneUI.Rect(x: 52, y: 128, width: 108, height: 32)
-  let secondary = SwiftOneUI.Rect(x: 170, y: 128, width: 98, height: 32)
+private func sequoiaCompositeCardScene() -> ([DrawOp], PortableSwiftUI.Size) {
+  let size = PortableSwiftUI.Size(width: 320, height: 220)
+  let backdropRect = PortableSwiftUI.Rect(x: 0, y: 0, width: 320, height: 220)
+  let card = PortableSwiftUI.Rect(x: 32, y: 26, width: 256, height: 156)
+  let button = PortableSwiftUI.Rect(x: 52, y: 128, width: 108, height: 32)
+  let secondary = PortableSwiftUI.Rect(x: 170, y: 128, width: 98, height: 32)
 
   let titleStyle = TextStyle(
     families: [TestFonts.latin], size: 17, weight: .regular,
-    color: SwiftOneUI.Color(red: 0.1, green: 0.11, blue: 0.14))
+    color: PortableSwiftUI.Color(red: 0.1, green: 0.11, blue: 0.14))
   let cjkStyle = TextStyle(
     families: [TestFonts.chinese], size: 13, weight: .bold,
-    color: SwiftOneUI.Color(red: 0.24, green: 0.27, blue: 0.34))
+    color: PortableSwiftUI.Color(red: 0.24, green: 0.27, blue: 0.34))
   let subtitleStyle = TextStyle(
     families: [TestFonts.latin], size: 12, weight: .regular,
-    color: SwiftOneUI.Color(red: 0.34, green: 0.37, blue: 0.44))
+    color: PortableSwiftUI.Color(red: 0.34, green: 0.37, blue: 0.44))
   let buttonTextStyle = TextStyle(
     families: [TestFonts.latin], size: 13, weight: .regular,
-    color: SwiftOneUI.Color(red: 1, green: 1, blue: 1))
+    color: PortableSwiftUI.Color(red: 1, green: 1, blue: 1))
   let secondaryTextStyle = TextStyle(
     families: [TestFonts.latin], size: 13, weight: .regular,
-    color: SwiftOneUI.Color(red: 0.15, green: 0.17, blue: 0.22))
+    color: PortableSwiftUI.Color(red: 0.15, green: 0.17, blue: 0.22))
 
   let frame: [DrawOp] = [
     // Sequoia-inspired colorful desktop backdrop behind the translucent card.
     .fillLinearGradient(
       backdropRect, cornerRadius: 0, continuous: false,
-      start: SwiftOneUI.Point(x: 0, y: 0), end: SwiftOneUI.Point(x: 320, y: 220),
+      start: PortableSwiftUI.Point(x: 0, y: 0), end: PortableSwiftUI.Point(x: 320, y: 220),
       stops: [
-        SwiftOneUI.GradientStop(
-          color: SwiftOneUI.Color(red: 0.88, green: 0.92, blue: 0.98), location: 0),
-        SwiftOneUI.GradientStop(
-          color: SwiftOneUI.Color(red: 0.95, green: 0.86, blue: 0.92), location: 0.52),
-        SwiftOneUI.GradientStop(
-          color: SwiftOneUI.Color(red: 0.84, green: 0.91, blue: 0.96), location: 1),
+        PortableSwiftUI.GradientStop(
+          color: PortableSwiftUI.Color(red: 0.88, green: 0.92, blue: 0.98), location: 0),
+        PortableSwiftUI.GradientStop(
+          color: PortableSwiftUI.Color(red: 0.95, green: 0.86, blue: 0.92), location: 0.52),
+        PortableSwiftUI.GradientStop(
+          color: PortableSwiftUI.Color(red: 0.84, green: 0.91, blue: 0.96), location: 1),
       ]),
     // Vivid accent shapes behind the card so the backdrop blur visibly diffuses them.
     .fillSquircle(
-      SwiftOneUI.Rect(x: 18, y: 14, width: 124, height: 112), cornerRadius: 40,
-      SwiftOneUI.Color(red: 0.22, green: 0.54, blue: 0.98, opacity: 0.78)),
+      PortableSwiftUI.Rect(x: 18, y: 14, width: 124, height: 112), cornerRadius: 40,
+      PortableSwiftUI.Color(red: 0.22, green: 0.54, blue: 0.98, opacity: 0.78)),
     .fillSquircle(
-      SwiftOneUI.Rect(x: 182, y: 86, width: 120, height: 114), cornerRadius: 42,
-      SwiftOneUI.Color(red: 0.96, green: 0.42, blue: 0.34, opacity: 0.75)),
+      PortableSwiftUI.Rect(x: 182, y: 86, width: 120, height: 114), cornerRadius: 42,
+      PortableSwiftUI.Color(red: 0.96, green: 0.42, blue: 0.34, opacity: 0.75)),
 
     // Multi-layer macOS Sequoia shadow (ambient + contact).
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
-      offset: SwiftOneUI.Point(x: 0, y: 14), blurRadius: 18, spread: -2,
-      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.22)),
+      offset: PortableSwiftUI.Point(x: 0, y: 14), blurRadius: 18, spread: -2,
+      PortableSwiftUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.22)),
     .blurShadow(
       card, cornerRadius: 18, continuous: true,
-      offset: SwiftOneUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
-      SwiftOneUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.14)),
+      offset: PortableSwiftUI.Point(x: 0, y: 2), blurRadius: 3, spread: 0,
+      PortableSwiftUI.Color(red: 0.04, green: 0.06, blue: 0.14, opacity: 0.14)),
 
     // Translucent frosted squircle surface with in-window backdrop blur.
     .backdropBlur(
       card, cornerRadius: 18, sigma: 14,
-      tint: SwiftOneUI.Color(red: 0.98, green: 0.98, blue: 0.99, opacity: 0.72)),
+      tint: PortableSwiftUI.Color(red: 0.98, green: 0.98, blue: 0.99, opacity: 0.72)),
     .strokeSquircle(
       card, cornerRadius: 18, lineWidth: 1,
-      SwiftOneUI.Color(red: 1, green: 1, blue: 1, opacity: 0.75)),
+      PortableSwiftUI.Color(red: 1, green: 1, blue: 1, opacity: 0.75)),
 
     // Sequoia traffic light dots in the card header.
     .fillRoundedRect(
-      SwiftOneUI.Rect(x: 48, y: 40, width: 10, height: 10), cornerRadius: 5,
-      SwiftOneUI.Color(red: 1, green: 0.37, blue: 0.34)),
+      PortableSwiftUI.Rect(x: 48, y: 40, width: 10, height: 10), cornerRadius: 5,
+      PortableSwiftUI.Color(red: 1, green: 0.37, blue: 0.34)),
     .fillRoundedRect(
-      SwiftOneUI.Rect(x: 64, y: 40, width: 10, height: 10), cornerRadius: 5,
-      SwiftOneUI.Color(red: 1, green: 0.74, blue: 0.18)),
+      PortableSwiftUI.Rect(x: 64, y: 40, width: 10, height: 10), cornerRadius: 5,
+      PortableSwiftUI.Color(red: 1, green: 0.74, blue: 0.18)),
     .fillRoundedRect(
-      SwiftOneUI.Rect(x: 80, y: 40, width: 10, height: 10), cornerRadius: 5,
-      SwiftOneUI.Color(red: 0.16, green: 0.79, blue: 0.25)),
+      PortableSwiftUI.Rect(x: 80, y: 40, width: 10, height: 10), cornerRadius: 5,
+      PortableSwiftUI.Color(red: 0.16, green: 0.79, blue: 0.25)),
 
     // Card copy using repo-bundled test fonts exclusively.
-    .text("Sequoia Window", titleStyle, at: SwiftOneUI.Point(x: 52, y: 60), width: 216),
-    .text("中文測試", cjkStyle, at: SwiftOneUI.Point(x: 52, y: 84), width: 216),
+    .text("Sequoia Window", titleStyle, at: PortableSwiftUI.Point(x: 52, y: 60), width: 216),
+    .text("中文測試", cjkStyle, at: PortableSwiftUI.Point(x: 52, y: 84), width: 216),
     .text(
       "Continuous squircle + blur + shadow", subtitleStyle,
-      at: SwiftOneUI.Point(x: 52, y: 103), width: 216),
+      at: PortableSwiftUI.Point(x: 52, y: 103), width: 216),
 
     // Prominent accent squircle button with gradient.
     .fillLinearGradient(
       button, cornerRadius: 8, continuous: true,
-      start: SwiftOneUI.Point(x: button.x, y: button.y),
-      end: SwiftOneUI.Point(x: button.x, y: button.maxY),
+      start: PortableSwiftUI.Point(x: button.x, y: button.y),
+      end: PortableSwiftUI.Point(x: button.x, y: button.maxY),
       stops: [
-        SwiftOneUI.GradientStop(
-          color: SwiftOneUI.Color(red: 0.12, green: 0.56, blue: 1), location: 0),
-        SwiftOneUI.GradientStop(
-          color: SwiftOneUI.Color(red: 0, green: 0.44, blue: 0.94), location: 1),
+        PortableSwiftUI.GradientStop(
+          color: PortableSwiftUI.Color(red: 0.12, green: 0.56, blue: 1), location: 0),
+        PortableSwiftUI.GradientStop(
+          color: PortableSwiftUI.Color(red: 0, green: 0.44, blue: 0.94), location: 1),
       ]),
-    .text("Continue", buttonTextStyle, at: SwiftOneUI.Point(x: 76, y: 136), width: 80),
+    .text("Continue", buttonTextStyle, at: PortableSwiftUI.Point(x: 76, y: 136), width: 80),
 
     // Secondary translucent squircle button inside an opacity layer.
     .saveLayer(bounds: secondary, opacity: 0.88),
-    .fillSquircle(secondary, cornerRadius: 8, SwiftOneUI.Color(red: 1, green: 1, blue: 1)),
+    .fillSquircle(secondary, cornerRadius: 8, PortableSwiftUI.Color(red: 1, green: 1, blue: 1)),
     .strokeSquircle(
       secondary, cornerRadius: 8, lineWidth: 1,
-      SwiftOneUI.Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
-    .text("Cancel", secondaryTextStyle, at: SwiftOneUI.Point(x: 196, y: 136), width: 64),
+      PortableSwiftUI.Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
+    .text("Cancel", secondaryTextStyle, at: PortableSwiftUI.Point(x: 196, y: 136), width: 64),
     .restore,
   ]
 

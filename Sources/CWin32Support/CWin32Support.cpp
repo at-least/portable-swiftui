@@ -157,7 +157,7 @@ bool readLocalizedString(IDWriteLocalizedStrings *strings, UINT32 index, std::ws
 }
 
 bool buildFilterSpecs(
-  const SwiftOneUIWin32FileFilter *filters,
+  const PortableSwiftUIWin32FileFilter *filters,
   size_t filter_count,
   std::vector<std::wstring> &labelStorage,
   std::vector<std::wstring> &patternStorage,
@@ -192,7 +192,7 @@ HRESULT applyCommonDialogOptions(
   FILEOPENDIALOGOPTIONS extraOptions,
   const char *title_utf8,
   const char *default_dir_utf8,
-  const SwiftOneUIWin32FileFilter *filters,
+  const PortableSwiftUIWin32FileFilter *filters,
   size_t filter_count,
   bool includeFilters) {
   FILEOPENDIALOGOPTIONS current = 0;
@@ -242,7 +242,7 @@ HRESULT applyCommonDialogOptions(
 
 }  // namespace
 
-extern "C" int swiftoneui_dwrite_find_font(
+extern "C" int portableswiftui_dwrite_find_font(
   const char *family_utf8,
   int weight,
   char *out_path_utf8,
@@ -431,12 +431,12 @@ extern "C" int swiftoneui_dwrite_find_font(
   return 1;
 }
 
-extern "C" int swiftoneui_win32_open_file_dialog(
+extern "C" int portableswiftui_win32_open_file_dialog(
   const char *title_utf8,
   const char *default_dir_utf8,
   int allows_multiple,
   int can_choose_directories,
-  const SwiftOneUIWin32FileFilter *filters,
+  const PortableSwiftUIWin32FileFilter *filters,
   size_t filter_count,
   char *out_paths_utf8,
   size_t out_paths_cap,
@@ -539,11 +539,11 @@ extern "C" int swiftoneui_win32_open_file_dialog(
   return 0;
 }
 
-extern "C" int swiftoneui_win32_save_file_dialog(
+extern "C" int portableswiftui_win32_save_file_dialog(
   const char *title_utf8,
   const char *default_dir_utf8,
   const char *suggested_name_utf8,
-  const SwiftOneUIWin32FileFilter *filters,
+  const PortableSwiftUIWin32FileFilter *filters,
   size_t filter_count,
   char *out_path_utf8,
   size_t out_path_cap,

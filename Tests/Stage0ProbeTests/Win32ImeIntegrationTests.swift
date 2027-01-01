@@ -1,4 +1,4 @@
-import SwiftOneUIPlatform
+import PortableSwiftUIPlatform
 import TestSupport
 import Testing
 

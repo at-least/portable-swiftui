@@ -1,10 +1,10 @@
 import Foundation
 import Impeller
 import Observation
-import SwiftOneUI
-import SwiftOneUIComponents
-import SwiftOneUIImpeller
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import PortableSwiftUIImpeller
+import PortableSwiftUIPlatform
 import TestWaylandInputMethod
 
 /// A measurement of the Wayland event loop, window swapchain, IME, clipboard, or memory, each in its own process.
@@ -85,7 +85,7 @@ private func run(_ application: Application, _ body: @escaping @MainActor () asy
 @MainActor
 private func plainWindow(_ application: Application) throws -> Window {
   let window = try application.makeWindow(
-    title: "probe", size: SwiftOneUI.Size(width: 320, height: 200))
+    title: "probe", size: PortableSwiftUI.Size(width: 320, height: 200))
   window.onDraw = { [.fill(Color(red: 1, green: 1, blue: 1))] }
   return window
 }
@@ -245,9 +245,12 @@ private func measureResize() throws {
   try run(application) {
     try await waitForFirstFrame(window)
     let sizes =
-      (1...30).map { SwiftOneUI.Size(width: 320 + 7 * Double($0), height: 200 + 3 * Double($0)) }
+      (1...30).map {
+        PortableSwiftUI.Size(width: 320 + 7 * Double($0), height: 200 + 3 * Double($0))
+      }
       + [
-        SwiftOneUI.Size(width: 260, height: 410), SwiftOneUI.Size(width: 640, height: 480),
+        PortableSwiftUI.Size(width: 260, height: 410),
+        PortableSwiftUI.Size(width: 640, height: 480),
       ]
     var wrong: [String] = []
     for size in sizes {
@@ -268,11 +271,12 @@ private func measureResize() throws {
     }
 
     // Verify wp_fractional_scale_v1 + wp_viewport physical pixel backing sizes at 1.25x, 1.5x, and 2.0x.
-    let fractionalCases: [(name: String, numerator: UInt32, expected: SwiftOneUI.PixelSize)] = [
-      ("scale-125", 150, SwiftOneUI.PixelSize(width: 800, height: 600)),
-      ("scale-150", 180, SwiftOneUI.PixelSize(width: 960, height: 720)),
-      ("scale-200", 240, SwiftOneUI.PixelSize(width: 1280, height: 960)),
-    ]
+    let fractionalCases: [(name: String, numerator: UInt32, expected: PortableSwiftUI.PixelSize)] =
+      [
+        ("scale-125", 150, PortableSwiftUI.PixelSize(width: 800, height: 600)),
+        ("scale-150", 180, PortableSwiftUI.PixelSize(width: 960, height: 720)),
+        ("scale-200", 240, PortableSwiftUI.PixelSize(width: 1280, height: 960)),
+      ]
     for scaleCase in fractionalCases {
       let beforeFrames = window.frameCount
       try application.simulate(.fractionalScale(scaleCase.numerator), in: window)
@@ -333,7 +337,7 @@ private func driveInputMethod() throws {
   let (fonts, families) = try systemFonts()
   let application = try Application(fonts: fonts)
   let window = try application.makeWindow(
-    title: "probe", size: SwiftOneUI.Size(width: 440, height: 248))
+    title: "probe", size: PortableSwiftUI.Size(width: 440, height: 248))
   window.titleFontFamilies = families
   let screen = ProbeScreen(
     application: application, window: window, fonts: fonts, families: families)
@@ -425,10 +429,10 @@ private func measureFontMemory() throws {
     context: context, size: PixelSize(width: 800, height: 800))
   let encoder = SceneEncoder(fonts: registry)
   let style = TextStyle(
-    families: [family], size: 20, color: SwiftOneUI.Color(red: 0, green: 0, blue: 0))
+    families: [family], size: 20, color: PortableSwiftUI.Color(red: 0, green: 0, blue: 0))
   func draw(_ text: String) throws {
     let list = try encoder.displayList(
-      for: [.text(text, style, at: SwiftOneUI.Point(x: 0, y: 0), width: 800)], scale: 1)
+      for: [.text(text, style, at: PortableSwiftUI.Point(x: 0, y: 0), width: 800)], scale: 1)
     let surface = try swapchain.nextSurface()
     try surface.draw(list)
     try surface.present()
@@ -457,7 +461,8 @@ private func measureOffscreenMemory() throws {
   func draw(_ count: Int) throws {
     for _ in 0..<count {
       _ = try renderer.image(
-        of: [.fill(Color(red: 1, green: 0, blue: 0))], size: SwiftOneUI.Size(width: 80, height: 80))
+        of: [.fill(Color(red: 1, green: 0, blue: 0))],
+        size: PortableSwiftUI.Size(width: 80, height: 80))
     }
   }
   try draw(200)
@@ -562,7 +567,7 @@ private func runStage1ViewGraphProbe() throws {
   let model = Stage1ProbeModel(title: "Stage 1 ViewGraph", count: 1)
   let host = try application.makeWindow(
     title: "Stage 1 ViewGraph",
-    size: SwiftOneUI.Size(width: 420, height: 280),
+    size: PortableSwiftUI.Size(width: 420, height: 280),
     fontFamilies: families,
     rootView: Stage1ProbeView(model: model))
   let window = host.window
@@ -596,8 +601,8 @@ private func runStage1ViewGraphProbe() throws {
     print("observable_updated=true")
 
     // 2. Resize window and verify backing swapchain size.
-    let expectedResize = SwiftOneUI.PixelSize(width: 520, height: 340)
-    try window.requestSize(SwiftOneUI.Size(width: 520, height: 340))
+    let expectedResize = PortableSwiftUI.PixelSize(width: 520, height: 340)
+    try window.requestSize(PortableSwiftUI.Size(width: 520, height: 340))
     try await waitForCondition("swapchain resize to 520x340") {
       window.imageSize == expectedResize
     }
@@ -621,7 +626,7 @@ private func runStage1ViewGraphProbe() throws {
     else {
       throw ProbeError(description: "missing TapButton accessibility node")
     }
-    let center = SwiftOneUI.Point(
+    let center = PortableSwiftUI.Point(
       x: buttonNode.info.bounds.x + buttonNode.info.bounds.width / 2,
       y: buttonNode.info.bounds.y + buttonNode.info.bounds.height / 2)
     let beforeTap = window.frameCount
@@ -695,7 +700,7 @@ private func runStage2ControlsProbe() throws {
   let application = try Application(fonts: fonts)
   let host = try application.makeWindow(
     title: "Stage 2 Controls",
-    size: SwiftOneUI.Size(width: 520, height: 420),
+    size: PortableSwiftUI.Size(width: 520, height: 420),
     fontFamilies: families,
     rootView: Stage2ControlsProbeView())
   let window = host.window
@@ -710,7 +715,7 @@ private func runStage2ControlsProbe() throws {
     else {
       throw ProbeError(description: "missing Increment button node")
     }
-    let buttonCenter = SwiftOneUI.Point(
+    let buttonCenter = PortableSwiftUI.Point(
       x: button.info.bounds.x + button.info.bounds.width / 2,
       y: button.info.bounds.y + button.info.bounds.height / 2)
     let beforeClick = window.frameCount
@@ -730,7 +735,7 @@ private func runStage2ControlsProbe() throws {
     else {
       throw ProbeError(description: "missing Sync toggle node")
     }
-    let toggleCenter = SwiftOneUI.Point(
+    let toggleCenter = PortableSwiftUI.Point(
       x: toggle.info.bounds.x + toggle.info.bounds.width / 2,
       y: toggle.info.bounds.y + toggle.info.bounds.height / 2)
     let beforeToggle = window.frameCount
@@ -750,10 +755,10 @@ private func runStage2ControlsProbe() throws {
     else {
       throw ProbeError(description: "missing Level slider node")
     }
-    let sliderCenter = SwiftOneUI.Point(
+    let sliderCenter = PortableSwiftUI.Point(
       x: slider.info.bounds.x + slider.info.bounds.width / 2,
       y: slider.info.bounds.y + slider.info.bounds.height / 2)
-    let pastRight = SwiftOneUI.Point(x: slider.info.bounds.maxX + 40, y: sliderCenter.y)
+    let pastRight = PortableSwiftUI.Point(x: slider.info.bounds.maxX + 40, y: sliderCenter.y)
     let beforeSlider = window.frameCount
     host.handleEvent(.pointerDown(sliderCenter, button: .primary, clickCount: 1))
     host.handleEvent(.pointerDragged(pastRight))
@@ -776,7 +781,7 @@ private func runStage2ControlsProbe() throws {
     else {
       throw ProbeError(description: "missing MillionList accessibility node")
     }
-    let listCenter = SwiftOneUI.Point(
+    let listCenter = PortableSwiftUI.Point(
       x: listNode.info.bounds.x + listNode.info.bounds.width / 2,
       y: listNode.info.bounds.y + listNode.info.bounds.height / 2)
     let beforeScroll = window.frameCount
@@ -829,23 +834,23 @@ private func runStage3FieldsProbe() throws {
   let application = try Application(fonts: fonts)
   let host = try application.makeWindow(
     title: "Stage 3 Fields",
-    size: SwiftOneUI.Size(width: 520, height: 360),
+    size: PortableSwiftUI.Size(width: 520, height: 360),
     fontFamilies: families,
     rootView: Stage3FieldsProbeView())
   let window = host.window
 
-  func center(of label: String) throws -> SwiftOneUI.Point {
+  func center(of label: String) throws -> PortableSwiftUI.Point {
     guard let tree = host.graph.accessibilityTree(for: host.surfaceID),
       let node = findAccessibilityNode(label: label, in: tree)
     else {
       throw ProbeError(description: "missing accessibility node '\(label)'")
     }
-    return SwiftOneUI.Point(
+    return PortableSwiftUI.Point(
       x: node.info.bounds.x + node.info.bounds.width / 2,
       y: node.info.bounds.y + node.info.bounds.height / 2)
   }
 
-  func click(_ point: SwiftOneUI.Point) {
+  func click(_ point: PortableSwiftUI.Point) {
     host.handleEvent(.pointerDown(point, button: .primary, clickCount: 1))
     host.handleEvent(.pointerUp(point, button: .primary))
   }
@@ -937,7 +942,7 @@ private func runStage3FieldsProbe() throws {
     print("search_cleared=true")
 
     // 7. Click empty background to blur and stop IME session.
-    click(SwiftOneUI.Point(x: 4, y: 4))
+    click(PortableSwiftUI.Point(x: 4, y: 4))
     print("ime_stopped_on_blur=\(host.graph.activeTextInputCaretRect(for: host.surfaceID) == nil)")
   }
   print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
@@ -985,7 +990,7 @@ private func driveInputMethodOverTheWire() throws {
   let model = WireImeModel()
   let host = try application.makeWindow(
     title: "Wire IME",
-    size: SwiftOneUI.Size(width: 520, height: 240),
+    size: PortableSwiftUI.Size(width: 520, height: 240),
     fontFamilies: families,
     rootView: WireImeProbeView(model: model))
   let window = host.window
@@ -997,7 +1002,7 @@ private func driveInputMethodOverTheWire() throws {
     return findAccessibilityNode(label: label, in: tree)?.info
   }
 
-  func click(_ point: SwiftOneUI.Point) {
+  func click(_ point: PortableSwiftUI.Point) {
     host.handleEvent(.pointerDown(point, button: .primary, clickCount: 1))
     host.handleEvent(.pointerUp(point, button: .primary))
   }
@@ -1007,7 +1012,7 @@ private func driveInputMethodOverTheWire() throws {
       throw ProbeError(description: "missing accessibility node '\(label)'")
     }
     click(
-      SwiftOneUI.Point(
+      PortableSwiftUI.Point(
         x: info.bounds.x + info.bounds.width / 2, y: info.bounds.y + info.bounds.height / 2))
   }
 
@@ -1102,7 +1107,7 @@ private func driveInputMethodOverTheWire() throws {
     print("secure_surrounding_leaked=\(secure.surroundingText?.contains("s3cr3t") ?? false)")
 
     // 7. A click on the background blurs the field: the input method is deactivated.
-    click(SwiftOneUI.Point(x: 4, y: 4))
+    click(PortableSwiftUI.Point(x: 4, y: 4))
     try await waitUntil("deactivate") { !$0.isActive && $0.deactivateCount > 0 }
     print("deactivated_on_blur=\(!inputMethod.snapshot().isActive)")
     inputMethod.shutdown()
@@ -1124,7 +1129,7 @@ private func runWin32ImeProbe() throws {
   let (fonts, families) = try systemFonts()
   let application = try Application(fonts: fonts)
   let window = try application.makeWindow(
-    title: "IME Probe", size: SwiftOneUI.Size(width: 400, height: 300))
+    title: "IME Probe", size: PortableSwiftUI.Size(width: 400, height: 300))
   window.titleFontFamilies = families
   defer { application.close(window) }
   let scale = Win32ImmProbe.pixelsPerPoint(window)

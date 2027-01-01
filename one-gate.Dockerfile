@@ -1,4 +1,4 @@
-# Linux whole-gate container for swift-one-ui: Debian 13 (trixie) with Swift, native Wayland, xkbcommon, Fontconfig,
+# Linux whole-gate container for portable-swiftui: Debian 13 (trixie) with Swift, native Wayland, xkbcommon, Fontconfig,
 # Vulkan, Mesa's software Vulkan driver lavapipe, headless weston and labwc, Noto's fonts, and the pinned Impeller below
 # /usr/local.
 FROM swift:6.4.3-trixie

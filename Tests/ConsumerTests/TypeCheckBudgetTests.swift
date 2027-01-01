@@ -12,8 +12,8 @@ import Testing
     let description: String
   }
 
-  /// Locates the directory holding `SwiftOneUI.swiftmodule` built by this test run.
-  private func swiftOneUIModulesDirectory() throws -> URL {
+  /// Locates the directory holding `PortableSwiftUI.swiftmodule` built by this test run.
+  private func portableSwiftUIModulesDirectory() throws -> URL {
     let binary = URL(filePath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let binaryDir = binary.deletingLastPathComponent()
     let parentDir = binaryDir.deletingLastPathComponent()
@@ -25,18 +25,18 @@ import Testing
     ]
     for candidate in candidates
     where FileManager.default.fileExists(
-      atPath: candidate.appending(path: "SwiftOneUI.swiftmodule").path)
+      atPath: candidate.appending(path: "PortableSwiftUI.swiftmodule").path)
     {
       return candidate
     }
     throw MissingModuleError(
       description:
-        "SwiftOneUI.swiftmodule not found near test binary \(binary.path) (checked \(candidates.map(\.path)))"
+        "PortableSwiftUI.swiftmodule not found near test binary \(binary.path) (checked \(candidates.map(\.path)))"
     )
   }
 
   @Test func `multi-level ViewBuilder hierarchy type-checks within budget`() async throws {
-    let modules = try swiftOneUIModulesDirectory()
+    let modules = try portableSwiftUIModulesDirectory()
     let files = FileManager.default
     let dir = files.temporaryDirectory.appending(path: "typecheck-budget-\(UUID().uuidString)")
     try files.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -45,7 +45,7 @@ import Testing
     let fixture = dir.appending(path: "RealisticHierarchy.swift")
     let source = """
       import Observation
-      import SwiftOneUI
+      import PortableSwiftUI
 
       private struct AccentKey: EnvironmentKey {
         static let defaultValue = Color.blue
@@ -198,7 +198,7 @@ import Testing
   @Test func `unavailable legacy SwiftUI declarations fail type-checking with migration guidance`()
     async throws
   {
-    let modules = try swiftOneUIModulesDirectory()
+    let modules = try portableSwiftUIModulesDirectory()
     let files = FileManager.default
     let dir = files.temporaryDirectory.appending(
       path: "unavailable-guardrails-\(UUID().uuidString)")
@@ -208,52 +208,52 @@ import Testing
     let cases: [(name: String, snippet: String, expectedFragment: String)] = [
       (
         "ObservableObject",
-        "import SwiftOneUI\nfinal class M: ObservableObject {}",
+        "import PortableSwiftUI\nfinal class M: ObservableObject {}",
         "@Observable"
       ),
       (
         "StateObject",
-        "import SwiftOneUI\nfinal class M {}\n@MainActor struct V: View { @StateObject var m = M(); var body: some View { EmptyView() } }",
+        "import PortableSwiftUI\nfinal class M {}\n@MainActor struct V: View { @StateObject var m = M(); var body: some View { EmptyView() } }",
         "@State"
       ),
       (
         "ObservedObject",
-        "import SwiftOneUI\nfinal class M {}\n@MainActor struct V: View { @ObservedObject var m: M; var body: some View { EmptyView() } }",
+        "import PortableSwiftUI\nfinal class M {}\n@MainActor struct V: View { @ObservedObject var m: M; var body: some View { EmptyView() } }",
         "@Bindable"
       ),
       (
         "Published",
-        "import SwiftOneUI\nfinal class M { @Published var x = 0 }",
+        "import PortableSwiftUI\nfinal class M { @Published var x = 0 }",
         "@Observable"
       ),
       (
         "EnvironmentObject",
-        "import SwiftOneUI\nfinal class M {}\n@MainActor struct V: View { @EnvironmentObject var m: M; var body: some View { EmptyView() } }",
+        "import PortableSwiftUI\nfinal class M {}\n@MainActor struct V: View { @EnvironmentObject var m: M; var body: some View { EmptyView() } }",
         "@Environment"
       ),
       (
         "NavigationView",
-        "import SwiftOneUI\n@MainActor func f() -> some View { NavigationView { EmptyView() } }",
+        "import PortableSwiftUI\n@MainActor func f() -> some View { NavigationView { EmptyView() } }",
         "NavigationView"
       ),
       (
         "foregroundColor",
-        "import SwiftOneUI\n@MainActor func f() -> some View { EmptyView().foregroundColor(.red) }",
+        "import PortableSwiftUI\n@MainActor func f() -> some View { EmptyView().foregroundColor(.red) }",
         "foregroundStyle"
       ),
       (
         "cornerRadius",
-        "import SwiftOneUI\n@MainActor func f() -> some View { EmptyView().cornerRadius(8) }",
+        "import PortableSwiftUI\n@MainActor func f() -> some View { EmptyView().cornerRadius(8) }",
         "clipShape"
       ),
       (
         "glassEffect",
-        "import SwiftOneUI\n@MainActor func f() -> some View { EmptyView().glassEffect() }",
+        "import PortableSwiftUI\n@MainActor func f() -> some View { EmptyView().glassEffect() }",
         "Sequoia"
       ),
       (
         "environmentObject",
-        "import SwiftOneUI\nfinal class M {}\n@MainActor func f(_ m: M) -> some View { EmptyView().environmentObject(m) }",
+        "import PortableSwiftUI\nfinal class M {}\n@MainActor func f(_ m: M) -> some View { EmptyView().environmentObject(m) }",
         ".environment(_:)"
       ),
     ]

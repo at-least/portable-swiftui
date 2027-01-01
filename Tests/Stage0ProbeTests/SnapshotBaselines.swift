@@ -1,5 +1,5 @@
 import Foundation
-import SwiftOneUIImpeller
+import PortableSwiftUIImpeller
 import TestSupport
 
 /// The one place a Tier 3 test names where its golden PNG baseline lives, and prints how the comparison ended.

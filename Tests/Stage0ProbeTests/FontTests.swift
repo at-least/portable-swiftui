@@ -1,25 +1,27 @@
 import Foundation
 import Impeller
-import SwiftOneUI
-import SwiftOneUIImpeller
+import PortableSwiftUI
+import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
-private let black = SwiftOneUI.Color(red: 0, green: 0, blue: 0)
+private let black = PortableSwiftUI.Color(red: 0, green: 0, blue: 0)
 
 /// P0-5.
 @MainActor
 struct FontTests {
-  private func frame(_ text: String, _ families: [String], weight: SwiftOneUI.FontWeight = .regular)
+  private func frame(
+    _ text: String, _ families: [String], weight: PortableSwiftUI.FontWeight = .regular
+  )
     -> [DrawOp]
   {
     let style = TextStyle(families: families, size: 40, weight: weight, color: black)
-    return [.text(text, style, at: SwiftOneUI.Point(x: 0, y: 0), width: 400)]
+    return [.text(text, style, at: PortableSwiftUI.Point(x: 0, y: 0), width: 400)]
   }
 
   private func image(_ frame: [DrawOp], _ fonts: FontRegistry) throws -> PixelImage {
     try OffscreenRenderer(fonts: fonts).image(
-      of: frame, size: SwiftOneUI.Size(width: 400, height: 60))
+      of: frame, size: PortableSwiftUI.Size(width: 400, height: 60))
   }
 
   /// The sum of the alpha: how much of the page is covered.

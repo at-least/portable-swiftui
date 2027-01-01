@@ -64,5 +64,5 @@ WL_EXPORT const struct wl_interface wp_fractional_scale_v1_interface = {
 };
 
 #else
-typedef int swift_one_ui_wayland_protocols_fractional_scale_v1_unused;
+typedef int portable_swiftui_wayland_protocols_fractional_scale_v1_unused;
 #endif

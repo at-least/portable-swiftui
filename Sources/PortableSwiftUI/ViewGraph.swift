@@ -1,0 +1,1070 @@
+import Observation
+import Synchronization
+
+/// An opaque identifier for an independent root surface managed by a `ViewGraph`.
+public struct SurfaceID: Hashable, Sendable, CustomStringConvertible {
+  public let rawValue: UInt64
+
+  internal init(rawValue: UInt64) {
+    self.rawValue = rawValue
+  }
+
+  public var description: String { "Surface(\(rawValue))" }
+}
+
+/// An immutable, equatable snapshot of a surface's accessibility tree for testing and assistive bridges.
+public struct AccessibilityNode: Hashable, Sendable {
+  public var info: AccessibilityInfo
+  public var children: [AccessibilityNode]
+
+  public init(info: AccessibilityInfo, children: [AccessibilityNode] = []) {
+    self.info = info
+    self.children = children
+  }
+}
+
+internal struct NodeID: Hashable, Sendable {
+  let rawValue: UInt64
+}
+
+internal enum ChildSlotKey: Hashable {
+  case single
+  case tupleIndex(Int)
+  case conditionalBranch(Bool)
+  case optionalPresent
+  case forEach(AnyHashable, Int)
+  case explicitID(AnyHashable)
+}
+
+/// Internal extension hook for structural views, modifier views, and primitive layout/leaf views
+/// so later stages attach layout and `DrawOp` emission without rewriting `ViewGraph` reconciliation.
+@MainActor
+internal protocol GraphReconcilable: View {
+  func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues)
+}
+
+internal enum NodeLayoutSpec {
+  case transparent
+  case layout(makeNode: ([LayoutNode], Double) -> LayoutNode)
+  case leaf(measure: (ProposedViewSize) -> Size)
+  case scroll(axes: Axis.Set)
+  case virtualList(VirtualListNodeSpec)
+}
+
+internal enum NodePaintSpec {
+  case passthrough
+  case leaf((Rect) -> [DrawOp])
+  case primitive
+  case backgroundContainer
+  case overlayContainer
+  case opacity(Double)
+  case clipRect
+  case clipShape((Rect) -> DrawOp)
+  case shadow(color: Color, radius: Double, x: Double, y: Double)
+  case scrollClip
+}
+
+/// A persistent node in a `ViewGraph` owning state storage, environment, lifecycle, layout geometry,
+/// `DrawOp` output, and accessibility metadata.
+@MainActor
+internal final class Node {
+  let id: NodeID
+  let surfaceID: SurfaceID
+  weak var parent: Node?
+  var depth: Int
+  var viewType: ObjectIdentifier
+
+  var isMounted = true
+  var needsRebuild = false
+  var needsLayout = true
+  var needsPaint = true
+
+  var frame = Rect(x: 0, y: 0, width: 0, height: 0)
+  var drawOps: [DrawOp] = []
+  var accessibilityOverride = AccessibilityOverride()
+  var intrinsicAccessibility: AccessibilityInfo?
+
+  var layoutSpec: NodeLayoutSpec = .transparent
+  var layoutPriorityOverride: Double?
+  /// The layout values a `.layoutValue(key:value:)` on this node's view sets, which `ViewGraph.layout` carries down
+  /// to the layout node built for what the node stands aside for. An outer `.layoutValue` wins over an inner one.
+  var layoutValuesOverride: LayoutValues?
+  var paintSpec: NodePaintSpec = .passthrough
+  var primitiveSpec: PrimitiveNodeSpec?
+  var tapAction: (@MainActor () -> Void)?
+  var scrollAxes: Axis.Set?
+  var scrollOffset = Point(x: 0, y: 0)
+  var lastScrollContentSize = Size(width: 0, height: 0)
+
+  var childOrder: [ChildSlotKey] = []
+  var childrenByKey: [ChildSlotKey: Node] = [:]
+
+  /// What this node presents while the `.sheet` or `.popover` on it has `isPresented` true, and `nil` otherwise. It
+  /// is kept across the node's reconciles, as the one that finds `isPresented` false reads `onDismiss` from it.
+  var presentationSpec: PresentationNodeSpec?
+  /// The root of the subtree of what `presentationSpec` presents, mounted in a node of its own beside the node's
+  /// children so that the passes over `children` lay out, paint and walk the node's own content alone; the passes
+  /// that handle presentations visit it through `activePresentations(in:)`.
+  var presentedChild: Node?
+
+  /// Whether this node is showing content it presents.
+  var isPresenting: Bool {
+    presentationSpec != nil && presentedChild != nil
+  }
+
+  var stateStorages: [any AnyStateStorage] = []
+  let environmentBox = EnvironmentBox()
+  var lastEnvironment = EnvironmentValues()
+  var hasReconciled = false
+  var lastView: Any?
+  var rebuildAction: (@MainActor (Node, ViewGraph, EnvironmentValues) -> Void)?
+
+  var onDisappearAction: (@MainActor () -> Void)?
+  var hasFiredAppear = false
+  var lastOnChangeValue: Any?
+  var lastTaskID: Any?
+  var activeTask: Task<Void, Never>?
+
+  var children: [Node] {
+    childOrder.compactMap { childrenByKey[$0] }
+  }
+
+  func resetTransientSpecs() {
+    layoutSpec = .transparent
+    layoutPriorityOverride = nil
+    layoutValuesOverride = nil
+    paintSpec = .passthrough
+    primitiveSpec = nil
+    tapAction = nil
+    scrollAxes = nil
+    intrinsicAccessibility = nil
+    accessibilityOverride = AccessibilityOverride()
+  }
+
+  init(id: NodeID, surfaceID: SurfaceID, parent: Node?, depth: Int, viewType: ObjectIdentifier) {
+    self.id = id
+    self.surfaceID = surfaceID
+    self.parent = parent
+    self.depth = depth
+    self.viewType = viewType
+  }
+
+  func stateStorage<Value>(
+    at index: Int,
+    in graph: ViewGraph,
+    initialValue: @MainActor () -> Value
+  ) -> StateStorage<Value> {
+    if index < stateStorages.count, let existing = stateStorages[index] as? StateStorage<Value> {
+      return existing
+    }
+    let created = StateStorage(initialValue: initialValue(), ownerNode: self, ownerGraph: graph)
+    if index == stateStorages.count {
+      stateStorages.append(created)
+    } else if index < stateStorages.count {
+      stateStorages[index].detach()
+      stateStorages[index] = created
+    } else {
+      fatalError(
+        "PortableSwiftUI: non-contiguous @State slot index \(index) for node \(id.rawValue).")
+    }
+    return created
+  }
+}
+
+@MainActor
+internal final class SurfaceEntry {
+  let id: SurfaceID
+  var environment: EnvironmentValues
+  var rootNode: Node?
+  var lastLayoutSize: Size?
+  var needsLayout = true
+  var pointerDispatcher = PointerDispatcher()
+  var focusManager: FocusManager
+  var animationTicker = AnimationTicker()
+  var animationValues: [AnimationTrackID: Double] = [:]
+  private var animationValueOrder: [AnimationTrackID] = []
+
+  init(id: SurfaceID, environment: EnvironmentValues) {
+    self.id = id
+    self.environment = environment
+    self.focusManager = FocusManager(windowAppearsActive: environment.appearsActive)
+  }
+
+  func setAnimationValue(_ value: Double, for trackID: AnimationTrackID) {
+    if animationValues[trackID] == nil {
+      if animationValueOrder.count >= animationTicker.maxActiveTracks {
+        let evicted = animationValueOrder.removeFirst()
+        animationValues.removeValue(forKey: evicted)
+      }
+      animationValueOrder.append(trackID)
+    }
+    animationValues[trackID] = value
+  }
+}
+
+private final class ObservedDirtyBuffer: Sendable {
+  // one-owner: synchronous-caller: Observation's willSet callback runs synchronously on whichever thread mutates an @Observable model, so a mutex buffers dirty node IDs before waking the main actor.
+  private let pending: Mutex<Set<NodeID>> = Mutex([])
+
+  func insert(_ id: NodeID) -> Bool {
+    pending.withLock { $0.insert(id).inserted }
+  }
+
+  func drain() -> Set<NodeID> {
+    pending.withLock { storage in
+      let snapshot = storage
+      storage.removeAll(keepingCapacity: true)
+      return snapshot
+    }
+  }
+}
+
+/// Persistent single-owner declarative view graph supporting multiple independent surface roots,
+/// structural and explicit identity, `@State`, `@Environment`, Swift `Observation`, lifecycle hooks,
+/// explicit parent-change recomputation scope, and accessibility tree queries.
+///
+/// Parent-change recomputation scope:
+/// - When a parent rebuilds, a child whose view type conforms to `Equatable` (or is wrapped in
+///   `.equatable()`) skips re-evaluating its `body` when `oldView == newView`, the child is not
+///   dirty from its own `@State` or observed models, and its inherited `EnvironmentValues` are
+///   unchanged.
+/// - A non-`Equatable` child always re-evaluates its `body` on parent rebuild while preserving its
+///   mounted `@State` storage.
+@MainActor
+public final class ViewGraph {
+  internal let textMeasurer: any TextMeasurer
+  private let onNeedsUpdate: (@Sendable () -> Void)?
+  private let observedDirtyNodes = ObservedDirtyBuffer()
+
+  private var nextSurfaceRawID: UInt64 = 1
+  private var nextNodeRawID: UInt64 = 1
+  internal var surfaces: [SurfaceID: SurfaceEntry] = [:]
+  private var nodesByID: [NodeID: Node] = [:]
+  private var dirtyNodeIDs: Set<NodeID> = []
+  private var pendingAppearActions: [@MainActor () -> Void] = []
+
+  /// Total uncached layout node measurements recorded during the most recent `layout(surface:in:)` pass.
+  public internal(set) var lastLayoutMeasurementCount: Int = 0
+
+  public init(
+    textMeasurer: (any TextMeasurer)? = nil,
+    onNeedsUpdate: (@Sendable () -> Void)? = nil
+  ) {
+    self.textMeasurer = textMeasurer ?? FixedWidthTextMeasurer()
+    self.onNeedsUpdate = onNeedsUpdate
+  }
+
+  /// Identifiers of all currently mounted surfaces.
+  public var surfaceIDs: Set<SurfaceID> {
+    Set(surfaces.keys)
+  }
+
+  /// Mounts a new independent surface root and returns its identifier.
+  public func addSurface<Content: View>(
+    _ rootView: Content,
+    environment: EnvironmentValues = EnvironmentValues()
+  ) -> SurfaceID {
+    let surfaceID = SurfaceID(rawValue: nextSurfaceRawID)
+    nextSurfaceRawID += 1
+    let entry = SurfaceEntry(id: surfaceID, environment: environment)
+    surfaces[surfaceID] = entry
+    reconcileRoot(rootView, in: entry)
+    flushPendingAppearActions()
+    return surfaceID
+  }
+
+  /// Replaces the root view of an existing surface and reconciles changes immediately.
+  public func updateSurface<Content: View>(_ id: SurfaceID, with rootView: Content) {
+    guard let entry = surfaces[id] else {
+      fatalError(
+        "PortableSwiftUI: updateSurface(_:with:) called for unknown or removed surface \(id).")
+    }
+    drainObservedDirtyNodes()
+    reconcileRoot(rootView, in: entry)
+    flushPendingAppearActions()
+  }
+
+  /// Updates the root `EnvironmentValues` for a surface, marking its root dirty for the next `update()`. The focused
+  /// text input is told by `handleTextInputEnded()` when the surface stops appearing active.
+  public func updateSurfaceEnvironment(
+    _ id: SurfaceID,
+    _ transform: @MainActor (inout EnvironmentValues) -> Void
+  ) {
+    guard let entry = surfaces[id] else {
+      fatalError(
+        "PortableSwiftUI: updateSurfaceEnvironment(_:_:) called for unknown or removed surface \(id)."
+      )
+    }
+    var updated = entry.environment
+    transform(&updated)
+    guard updated.differs(from: entry.environment) else { return }
+    let wasActive = entry.environment.appearsActive
+    entry.environment = updated
+    entry.focusManager.windowAppearsActive = updated.appearsActive
+    if wasActive, !updated.appearsActive {
+      notifyTextInputFocusEnded(for: entry.focusManager.focusedID, in: entry)
+    }
+    if let root = entry.rootNode {
+      markDirty(root)
+    }
+  }
+
+  /// Tears down a surface, firing `onDisappear`, cancelling active tasks, and discarding all state.
+  public func removeSurface(_ id: SurfaceID) {
+    guard let entry = surfaces.removeValue(forKey: id) else { return }
+    if let root = entry.rootNode {
+      unmount(root)
+      entry.rootNode = nil
+    }
+  }
+
+  /// Processes all pending dirty nodes (from `@State`, environment updates, and cross-thread
+  /// `@Observable` mutations) and returns the set of surfaces that were rebuilt.
+  @discardableResult
+  public func update() -> Set<SurfaceID> {
+    drainObservedDirtyNodes()
+
+    guard !dirtyNodeIDs.isEmpty else { return [] }
+
+    let batch = dirtyNodeIDs
+    dirtyNodeIDs.removeAll(keepingCapacity: true)
+
+    let orderedNodes = batch.compactMap { nodesByID[$0] }
+      .filter { $0.isMounted }
+      .sorted { lhs, rhs in
+        if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+        return lhs.id.rawValue < rhs.id.rawValue
+      }
+
+    var changedSurfaces: Set<SurfaceID> = []
+    for node in orderedNodes {
+      guard node.isMounted, node.needsRebuild else { continue }
+      guard let entry = surfaces[node.surfaceID] else { continue }
+      let environment = node.parent == nil ? entry.environment : node.lastEnvironment
+      node.rebuildAction?(node, self, environment)
+      changedSurfaces.insert(node.surfaceID)
+    }
+
+    flushPendingAppearActions()
+    return changedSurfaces
+  }
+
+  /// Returns an immutable accessibility tree snapshot for `surfaceID`, or `nil` if the surface does not exist.
+  ///
+  /// While a sheet is presented, the window's one child is the modal container of the topmost sheet, holding the
+  /// sheet's controls in place of the ones behind it. A popover's controls are grouped under a container of their own
+  /// after those of the view it is attached to, as the ones behind a popover stay reachable.
+  public func accessibilityTree(for surfaceID: SurfaceID) -> AccessibilityNode? {
+    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return nil }
+    let rootInfo = AccessibilityInfo(
+      role: .window,
+      label: "",
+      value: nil,
+      bounds: root.frame,
+      actions: [])
+    if let sheet = activePresentations(in: root).last(where: { $0.spec.kind == .sheet }) {
+      let container = AccessibilityNode(
+        info: sheet.spec.containerAccessibilityInfo(bounds: sheet.content.frame),
+        children: collectAccessibilityNodes(from: sheet.content, in: entry))
+      return AccessibilityNode(info: rootInfo, children: [container])
+    }
+    return AccessibilityNode(
+      info: rootInfo, children: collectAccessibilityNodes(from: root, in: entry))
+  }
+
+  /// Every presentation showing content at or under `node`, in traversal order: a node as it is met, then its
+  /// children, then the content it presents. The last one is on top.
+  internal func activePresentations(in node: Node) -> [ActivePresentation] {
+    var presentations: [ActivePresentation] = []
+    collectPresentations(from: node, into: &presentations)
+    return presentations
+  }
+
+  private func collectPresentations(
+    from node: Node, into presentations: inout [ActivePresentation]
+  ) {
+    if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
+      presentations.append(ActivePresentation(node: node, spec: spec, content: presented))
+    }
+    for child in node.children {
+      collectPresentations(from: child, into: &presentations)
+    }
+    if let presented = node.presentedChild {
+      collectPresentations(from: presented, into: &presentations)
+    }
+  }
+
+  /// Mounts or re-reconciles `view`, the content a presentation on `node` presents, in the node's `presentedChild`:
+  /// a new node when there is none or the content is of another type, else the one there, so the content keeps its
+  /// `@State` across the reconciles of the node presenting it.
+  internal func reconcilePresented<Presented: View>(
+    _ view: Presented,
+    of node: Node,
+    environment: EnvironmentValues
+  ) {
+    let viewType = ObjectIdentifier(Presented.self)
+    let presented: Node
+    if let existing = node.presentedChild, existing.viewType == viewType {
+      presented = existing
+    } else {
+      unmountPresented(of: node)
+      presented = makeNode(
+        surfaceID: node.surfaceID,
+        parent: node,
+        depth: node.depth + 1,
+        viewType: viewType)
+      node.presentedChild = presented
+    }
+    reconcileView(view, in: presented, environment: environment)
+  }
+
+  /// Unmounts the content `node` presents, if it presents any, firing the `onDisappear` of its views.
+  internal func unmountPresented(of node: Node) {
+    guard let presented = node.presentedChild else { return }
+    node.presentedChild = nil
+    unmount(presented)
+  }
+
+  /// Dismisses the presentation `node` is showing, as `EnvironmentValues.dismiss`, Escape and a press outside a
+  /// popover do: `isPresented` is set to false, the content is unmounted, the `onDismiss` of a sheet runs, as a
+  /// popover has none, and the node is marked dirty for its surface to be laid out again and the host woken. A
+  /// node showing nothing is left alone.
+  internal func dismissPresentation(_ node: Node) {
+    guard node.isMounted, let spec = node.presentationSpec else { return }
+    node.presentationSpec = nil
+    spec.isPresented.wrappedValue = false
+    unmountPresented(of: node)
+    spec.onDismiss?()
+    markDirty(node)
+  }
+
+  // MARK: - Internal Reconciliation
+
+  private func drainObservedDirtyNodes() {
+    let observedIDs = observedDirtyNodes.drain()
+    for nodeID in observedIDs {
+      if let node = nodesByID[nodeID], node.isMounted {
+        node.needsRebuild = true
+        surfaces[node.surfaceID]?.needsLayout = true
+        dirtyNodeIDs.insert(nodeID)
+      }
+    }
+  }
+
+  internal func markDirty(_ node: Node) {
+    guard node.isMounted else { return }
+    node.needsRebuild = true
+    surfaces[node.surfaceID]?.needsLayout = true
+    let inserted = dirtyNodeIDs.insert(node.id).inserted
+    if inserted {
+      onNeedsUpdate?()
+    }
+  }
+
+  internal func wakeHost() {
+    onNeedsUpdate?()
+  }
+
+  internal func enqueueAppear(_ action: @escaping @MainActor () -> Void) {
+    pendingAppearActions.append(action)
+  }
+
+  internal func flushPendingAppearActions() {
+    while !pendingAppearActions.isEmpty {
+      let actions = pendingAppearActions
+      pendingAppearActions.removeAll(keepingCapacity: true)
+      for action in actions {
+        action()
+      }
+    }
+  }
+
+  private func reconcileRoot<Content: View>(_ rootView: Content, in entry: SurfaceEntry) {
+    let viewType = ObjectIdentifier(Content.self)
+    let rootNode: Node
+    if let existing = entry.rootNode, existing.viewType == viewType {
+      rootNode = existing
+    } else {
+      if let existing = entry.rootNode {
+        unmount(existing)
+      }
+      rootNode = makeNode(surfaceID: entry.id, parent: nil, depth: 0, viewType: viewType)
+      entry.rootNode = rootNode
+    }
+    reconcileView(rootView, in: rootNode, environment: entry.environment)
+  }
+
+  private func makeNode(
+    surfaceID: SurfaceID,
+    parent: Node?,
+    depth: Int,
+    viewType: ObjectIdentifier
+  ) -> Node {
+    let nodeID = NodeID(rawValue: nextNodeRawID)
+    nextNodeRawID += 1
+    let node = Node(
+      id: nodeID,
+      surfaceID: surfaceID,
+      parent: parent,
+      depth: depth,
+      viewType: viewType)
+    nodesByID[nodeID] = node
+    return node
+  }
+
+  internal func reconcileChild<Child: View>(
+    _ view: Child,
+    at key: ChildSlotKey,
+    of parent: Node,
+    environment: EnvironmentValues,
+    activeKeys: inout [ChildSlotKey]
+  ) {
+    activeKeys.append(key)
+    let viewType = ObjectIdentifier(Child.self)
+    let childNode: Node
+    if let existing = parent.childrenByKey[key], existing.viewType == viewType {
+      childNode = existing
+    } else {
+      if let existing = parent.childrenByKey[key] {
+        unmount(existing)
+      }
+      childNode = makeNode(
+        surfaceID: parent.surfaceID,
+        parent: parent,
+        depth: parent.depth + 1,
+        viewType: viewType)
+      parent.childrenByKey[key] = childNode
+    }
+    reconcileView(view, in: childNode, environment: environment)
+  }
+
+  internal func finalizeChildren(of node: Node, activeKeys: [ChildSlotKey]) {
+    let activeSet = Set(activeKeys)
+    let removedKeys = node.childOrder.filter { !activeSet.contains($0) }
+    for key in removedKeys {
+      if let child = node.childrenByKey.removeValue(forKey: key) {
+        unmount(child)
+      }
+    }
+    node.childOrder = activeKeys
+  }
+
+  internal func unmount(_ node: Node) {
+    guard node.isMounted else { return }
+    unmountPresented(of: node)
+    for key in node.childOrder {
+      if let child = node.childrenByKey[key] {
+        unmount(child)
+      }
+    }
+    node.childrenByKey.removeAll()
+    node.childOrder.removeAll()
+
+    node.activeTask?.cancel()
+    node.activeTask = nil
+    node.isMounted = false
+    node.needsRebuild = false
+    dirtyNodeIDs.remove(node.id)
+    nodesByID.removeValue(forKey: node.id)
+
+    for storage in node.stateStorages {
+      storage.detach()
+    }
+    node.stateStorages.removeAll()
+    node.environmentBox.values = nil
+    node.lastView = nil
+    node.rebuildAction = nil
+    node.lastOnChangeValue = nil
+    node.lastTaskID = nil
+
+    if let onDisappear = node.onDisappearAction {
+      node.onDisappearAction = nil
+      onDisappear()
+    }
+  }
+
+  internal func reconcileView<V: View>(
+    _ view: V,
+    in node: Node,
+    environment: EnvironmentValues
+  ) {
+    node.environmentBox.values = environment
+    if let builtIn = view as? any GraphReconcilable {
+      node.lastEnvironment = environment
+      node.needsRebuild = false
+      dirtyNodeIDs.remove(node.id)
+      node.hasReconciled = true
+      node.lastView = view
+      node.rebuildAction = { targetNode, targetGraph, targetEnvironment in
+        targetGraph.reconcileView(view, in: targetNode, environment: targetEnvironment)
+      }
+      node.resetTransientSpecs()
+      surfaces[node.surfaceID]?.needsLayout = true
+      builtIn.reconcile(node: node, in: self, environment: environment)
+      return
+    }
+
+    if let primitive = view as? any CustomPrimitiveView {
+      node.lastEnvironment = environment
+      node.needsRebuild = false
+      dirtyNodeIDs.remove(node.id)
+      node.hasReconciled = true
+      node.lastView = view
+      node.rebuildAction = { targetNode, targetGraph, targetEnvironment in
+        targetGraph.reconcileView(view, in: targetNode, environment: targetEnvironment)
+      }
+      node.resetTransientSpecs()
+      surfaces[node.surfaceID]?.needsLayout = true
+      primitive.reconcilePrimitive(node: node, in: self, environment: environment)
+      return
+    }
+
+    // Composite View: apply explicit Equatable parent-change recomputation scope.
+    let environmentChanged = !node.hasReconciled || environment.differs(from: node.lastEnvironment)
+    if node.hasReconciled,
+      !node.needsRebuild,
+      !environmentChanged,
+      let previousView = node.lastView,
+      viewsAreEqual(view, previousView)
+    {
+      return
+    }
+
+    node.resetTransientSpecs()
+    surfaces[node.surfaceID]?.needsLayout = true
+
+    var slotIndex = 0
+    bindDynamicProperties(of: view, to: node, slotIndex: &slotIndex)
+
+    node.lastView = view
+    node.lastEnvironment = environment
+    node.needsRebuild = false
+    dirtyNodeIDs.remove(node.id)
+    node.hasReconciled = true
+    node.rebuildAction = { targetNode, targetGraph, targetEnvironment in
+      targetGraph.reconcileView(view, in: targetNode, environment: targetEnvironment)
+    }
+
+    let body = evaluateObserved(for: node) {
+      view.body
+    }
+
+    var activeKeys: [ChildSlotKey] = []
+    reconcileChild(body, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+
+  internal func evaluateObserved<Result>(
+    for node: Node,
+    _ evaluate: @MainActor () -> Result
+  ) -> Result {
+    let nodeID = node.id
+    let dirtyBuffer = self.observedDirtyNodes
+    let wake = self.onNeedsUpdate
+    return withObservationTracking {
+      evaluate()
+    } onChange: {
+      if dirtyBuffer.insert(nodeID) {
+        wake?()
+      }
+    }
+  }
+
+  internal func bindDynamicProperties(
+    of value: Any,
+    to node: Node,
+    slotIndex: inout Int
+  ) {
+    let mirror = Mirror(reflecting: value)
+    for child in mirror.children {
+      if let bindable = child.value as? any GraphBindableProperty {
+        bindable.bind(to: node, in: self, slotIndex: &slotIndex)
+      } else if child.value is any DynamicProperty {
+        // Recurse only inside custom DynamicProperty structs, never into nested View values.
+        bindDynamicProperties(of: child.value, to: node, slotIndex: &slotIndex)
+      }
+    }
+  }
+
+  /// The accessibility nodes of `node` and what is under it, each presentation's content grouped under its container
+  /// after the nodes of the view it is attached to.
+  private func collectAccessibilityNodes(
+    from node: Node,
+    in entry: SurfaceEntry
+  ) -> [AccessibilityNode] {
+    var nodes = collectOwnAccessibilityNodes(from: node, in: entry)
+    if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
+      nodes.append(
+        AccessibilityNode(
+          info: spec.containerAccessibilityInfo(bounds: presented.frame),
+          children: collectAccessibilityNodes(from: presented, in: entry)))
+    }
+    return nodes
+  }
+
+  private func collectOwnAccessibilityNodes(
+    from node: Node,
+    in entry: SurfaceEntry
+  ) -> [AccessibilityNode] {
+    var combinedOverride = node.accessibilityOverride
+    var current = node
+
+    while current.intrinsicAccessibility == nil,
+      current.primitiveSpec == nil,
+      current.childOrder.count == 1,
+      let onlyChild = current.childrenByKey[current.childOrder[0]],
+      !onlyChild.accessibilityOverride.isEmpty
+    {
+      combinedOverride = combinedOverride.merged(over: onlyChild.accessibilityOverride)
+      current = onlyChild
+    }
+
+    let childNodes = current.children.flatMap { collectAccessibilityNodes(from: $0, in: entry) }
+
+    if let primitive = current.primitiveSpec {
+      let interaction = interactionState(for: current, in: entry)
+      var effectiveEnvironment = current.lastEnvironment
+      effectiveEnvironment.appearsActive = interaction.appearsActive
+      let intrinsic = primitive.accessibility(current.frame, effectiveEnvironment, interaction)
+      var info = combinedOverride.applied(to: intrinsic)
+      if current.tapAction != nil {
+        info.actions.insert(.press)
+      }
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
+
+    if let intrinsic = current.intrinsicAccessibility {
+      var info = combinedOverride.applied(to: intrinsic)
+      if current.tapAction != nil {
+        info.actions.insert(.press)
+      }
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
+
+    if current.tapAction != nil {
+      let base = AccessibilityInfo(
+        role: combinedOverride.role ?? .button,
+        label: combinedOverride.label ?? "",
+        value: nil,
+        bounds: current.frame,
+        actions: (combinedOverride.actions ?? []).union([.press]))
+      var info = combinedOverride.applied(to: base)
+      info.actions.insert(.press)
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
+
+    if !combinedOverride.isEmpty {
+      if childNodes.count == 1,
+        combinedOverride.role == nil || combinedOverride.role == childNodes[0].info.role
+      {
+        var mergedChild = childNodes[0]
+        mergedChild.info = combinedOverride.applied(to: mergedChild.info)
+        return [mergedChild]
+      }
+      let base = AccessibilityInfo(
+        role: combinedOverride.role ?? .group,
+        label: combinedOverride.label ?? "",
+        value: nil,
+        bounds: current.frame,
+        actions: combinedOverride.actions ?? [])
+      let info = combinedOverride.applied(to: base)
+      return [AccessibilityNode(info: info, children: childNodes)]
+    }
+
+    return childNodes
+  }
+}
+
+@MainActor
+private func viewsAreEqual<V>(_ lhs: V, _ rhs: Any) -> Bool {
+  guard let lhsEquatable = lhs as? any Equatable else { return false }
+  return openViewEquatable(lhsEquatable, rhs)
+}
+
+@MainActor
+private func openViewEquatable<T: Equatable>(_ lhs: T, _ rhs: Any) -> Bool {
+  guard let rhsTyped = rhs as? T else { return false }
+  return lhs == rhsTyped
+}
+
+// MARK: - Built-in Structural and Modifier Reconciliation
+
+extension EmptyView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+extension Color: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    let color = self
+    node.layoutSpec = .leaf { proposal in
+      let size = proposal.replacingUnspecifiedDimensions(by: Size(width: 10, height: 10))
+      return Size(width: max(0, size.width), height: max(0, size.height))
+    }
+    node.paintSpec = .leaf { frame in
+      [.fillRect(frame, color)]
+    }
+    graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+extension TupleView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    var index = 0
+    for child in repeat each value {
+      graph.reconcileChild(
+        child,
+        at: .tupleIndex(index),
+        of: node,
+        environment: environment,
+        activeKeys: &activeKeys)
+      index += 1
+    }
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension ConditionalView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    switch self {
+    case .first(let content):
+      graph.reconcileChild(
+        content,
+        at: .conditionalBranch(true),
+        of: node,
+        environment: environment,
+        activeKeys: &activeKeys)
+    case .second(let content):
+      graph.reconcileChild(
+        content,
+        at: .conditionalBranch(false),
+        of: node,
+        environment: environment,
+        activeKeys: &activeKeys)
+    }
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension Optional: GraphReconcilable where Wrapped: View {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    if let wrapped = self {
+      graph.reconcileChild(
+        wrapped,
+        at: .optionalPresent,
+        of: node,
+        environment: environment,
+        activeKeys: &activeKeys)
+    }
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension Group: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension ForEach: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    var seenCounts: [AnyHashable: Int] = [:]
+    for element in data {
+      let rawID = AnyHashable(idForElement(element))
+      let occurrence = seenCounts[rawID, default: 0]
+      seenCounts[rawID] = occurrence + 1
+      let childView = contentForElement(element)
+      graph.reconcileChild(
+        childView,
+        at: .forEach(rawID, occurrence),
+        of: node,
+        environment: environment,
+        activeKeys: &activeKeys)
+    }
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension ViewModifierContent: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    reconcileWrappedContent(node, graph, environment)
+  }
+}
+
+extension ModifiedContent: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var slotIndex = 0
+    graph.bindDynamicProperties(of: modifier, to: node, slotIndex: &slotIndex)
+    let wrapped = content
+    let placeholder = ViewModifierContent<Modifier> { placeholderNode, targetGraph, targetEnv in
+      var placeholderKeys: [ChildSlotKey] = []
+      targetGraph.reconcileChild(
+        wrapped,
+        at: .single,
+        of: placeholderNode,
+        environment: targetEnv,
+        activeKeys: &placeholderKeys)
+      targetGraph.finalizeChildren(of: placeholderNode, activeKeys: placeholderKeys)
+    }
+    let body = graph.evaluateObserved(for: node) {
+      modifier.body(content: placeholder)
+    }
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      body,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension EquatableView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension IDView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .explicitID(AnyHashable(id)),
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension LifecycleView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.onDisappearAction = onDisappearAction
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+    if !node.hasFiredAppear {
+      node.hasFiredAppear = true
+      if let onAppearAction {
+        graph.enqueueAppear(onAppearAction)
+      }
+    }
+  }
+}
+
+extension OnChangeView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+
+    if let previous = node.lastOnChangeValue as? Value {
+      if previous != value {
+        node.lastOnChangeValue = value
+        let callback = action
+        let newValue = value
+        graph.enqueueAppear {
+          callback(previous, newValue)
+        }
+      }
+    } else {
+      node.lastOnChangeValue = value
+      if initial {
+        let callback = action
+        let currentValue = value
+        graph.enqueueAppear {
+          callback(currentValue, currentValue)
+        }
+      }
+    }
+  }
+}
+
+extension TaskView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+
+    let shouldStart: Bool
+    if let previousID = node.lastTaskID as? ID {
+      shouldStart = previousID != id
+    } else {
+      shouldStart = true
+    }
+
+    if shouldStart {
+      node.activeTask?.cancel()
+      node.lastTaskID = id
+      let taskAction = action
+      node.activeTask = Task(priority: priority) { @MainActor in
+        await taskAction()
+      }
+    }
+  }
+}
+
+extension EnvironmentModifierView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var updated = environment
+    transform(&updated)
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: updated,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension AccessibilityModifierView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.accessibilityOverride = override
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content,
+      at: .single,
+      of: node,
+      environment: environment,
+      activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}

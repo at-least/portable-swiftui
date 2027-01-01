@@ -1,5 +1,5 @@
-import SwiftOneUI
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIPlatform
 import Testing
 
 /// Verifies Wayland `zwp_text_input_v3` double-buffered preedit/commit/done semantics and UTF-8 byte offset conversion.

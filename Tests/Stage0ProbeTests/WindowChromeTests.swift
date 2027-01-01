@@ -1,5 +1,5 @@
-import SwiftOneUI
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIPlatform
 import Testing
 
 struct WindowChromeTests {

@@ -1,6 +1,6 @@
-import SwiftOneUI
-import SwiftOneUIImpeller
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIImpeller
+import PortableSwiftUIPlatform
 
 /// The window of the probe app: a card with a single-line editor and window geometry readout beneath the Sequoia CSD
 /// titlebar.
@@ -116,7 +116,7 @@ final class ProbeScreen {
       .fillRoundedRect(card, cornerRadius: 10, white),
       .strokeRoundedRect(
         card, cornerRadius: 10, lineWidth: 1, Color(red: 0, green: 0, blue: 0, opacity: 0.1)),
-      text("swift-one-ui Wayland CSD", size: 17, weight: .bold, ink, x: 44, y: 28),
+      text("portable-swiftui Wayland CSD", size: 17, weight: .bold, ink, x: 44, y: 28),
       .fillRoundedRect(field, cornerRadius: 6, white),
       .strokeRoundedRect(
         field, cornerRadius: 6, lineWidth: 1, Color(red: 0, green: 0, blue: 0, opacity: 0.25)),

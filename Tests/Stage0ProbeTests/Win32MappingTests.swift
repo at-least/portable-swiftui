@@ -1,8 +1,8 @@
-import SwiftOneUI
+import PortableSwiftUI
 import Testing
 
 @testable import Impeller
-@testable import SwiftOneUIPlatform
+@testable import PortableSwiftUIPlatform
 
 struct Win32MappingTests {
   @Test func keyMappingTranslatesAllSupportedVirtualKeys() {
@@ -39,15 +39,15 @@ struct Win32MappingTests {
     let size = Size(width: 600, height: 400)
     let floating = WindowChromeState(title: "Sequoia", isFocused: true)
 
-    let resizeCases: [(SwiftOneUI.Point, Int32)] = [
-      (SwiftOneUI.Point(x: 2, y: 2), Win32HitTestMapping.htTopLeft),
-      (SwiftOneUI.Point(x: 598, y: 2), Win32HitTestMapping.htTopRight),
-      (SwiftOneUI.Point(x: 2, y: 398), Win32HitTestMapping.htBottomLeft),
-      (SwiftOneUI.Point(x: 598, y: 398), Win32HitTestMapping.htBottomRight),
-      (SwiftOneUI.Point(x: 300, y: 2), Win32HitTestMapping.htTop),
-      (SwiftOneUI.Point(x: 300, y: 398), Win32HitTestMapping.htBottom),
-      (SwiftOneUI.Point(x: 2, y: 200), Win32HitTestMapping.htLeft),
-      (SwiftOneUI.Point(x: 598, y: 200), Win32HitTestMapping.htRight),
+    let resizeCases: [(PortableSwiftUI.Point, Int32)] = [
+      (PortableSwiftUI.Point(x: 2, y: 2), Win32HitTestMapping.htTopLeft),
+      (PortableSwiftUI.Point(x: 598, y: 2), Win32HitTestMapping.htTopRight),
+      (PortableSwiftUI.Point(x: 2, y: 398), Win32HitTestMapping.htBottomLeft),
+      (PortableSwiftUI.Point(x: 598, y: 398), Win32HitTestMapping.htBottomRight),
+      (PortableSwiftUI.Point(x: 300, y: 2), Win32HitTestMapping.htTop),
+      (PortableSwiftUI.Point(x: 300, y: 398), Win32HitTestMapping.htBottom),
+      (PortableSwiftUI.Point(x: 2, y: 200), Win32HitTestMapping.htLeft),
+      (PortableSwiftUI.Point(x: 598, y: 200), Win32HitTestMapping.htRight),
     ]
     for (point, expectedCode) in resizeCases {
       #expect(
@@ -58,25 +58,25 @@ struct Win32MappingTests {
     // Traffic lights return HTCLIENT so clicks reach the custom close/minimize/zoom handlers.
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 14, y: 14), windowSize: size, state: floating)
+        at: PortableSwiftUI.Point(x: 14, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 34, y: 14), windowSize: size, state: floating)
+        at: PortableSwiftUI.Point(x: 34, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 54, y: 14), windowSize: size, state: floating)
+        at: PortableSwiftUI.Point(x: 54, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
 
     // Draggable titlebar returns HTCAPTION; content returns HTCLIENT.
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 300, y: 14), windowSize: size, state: floating)
+        at: PortableSwiftUI.Point(x: 300, y: 14), windowSize: size, state: floating)
         == Win32HitTestMapping.htCaption)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 300, y: 120), windowSize: size, state: floating)
+        at: PortableSwiftUI.Point(x: 300, y: 120), windowSize: size, state: floating)
         == Win32HitTestMapping.htClient)
   }
 
@@ -85,25 +85,25 @@ struct Win32MappingTests {
     let maximized = WindowChromeState(title: "Max", isFocused: true, isMaximized: true)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 2, y: 2), windowSize: size, state: maximized)
+        at: PortableSwiftUI.Point(x: 2, y: 2), windowSize: size, state: maximized)
         == Win32HitTestMapping.htCaption)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 2, y: 200), windowSize: size, state: maximized)
+        at: PortableSwiftUI.Point(x: 2, y: 200), windowSize: size, state: maximized)
         == Win32HitTestMapping.htClient)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 598, y: 398), windowSize: size, state: maximized)
+        at: PortableSwiftUI.Point(x: 598, y: 398), windowSize: size, state: maximized)
         == Win32HitTestMapping.htClient)
 
     let fullscreen = WindowChromeState(title: "Full", isFocused: true, isFullscreen: true)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 2, y: 2), windowSize: size, state: fullscreen)
+        at: PortableSwiftUI.Point(x: 2, y: 2), windowSize: size, state: fullscreen)
         == Win32HitTestMapping.htClient)
     #expect(
       Win32HitTestMapping.hitTestCode(
-        at: SwiftOneUI.Point(x: 300, y: 14), windowSize: size, state: fullscreen)
+        at: PortableSwiftUI.Point(x: 300, y: 14), windowSize: size, state: fullscreen)
         == Win32HitTestMapping.htClient)
   }
 
@@ -185,7 +185,7 @@ struct Win32MappingTests {
   }
 
   @Test func candidateExcludeRectScalesTheCaretToPixels() {
-    let caret = SwiftOneUI.Rect(x: 40, y: 100, width: 2, height: 18)
+    let caret = PortableSwiftUI.Rect(x: 40, y: 100, width: 2, height: 18)
 
     // 1x: the points as pixels.
     #expect(
@@ -201,13 +201,13 @@ struct Win32MappingTests {
         == (left: 80, top: 200, right: 84, bottom: 236))
 
     // Half a pixel rounds away from zero, on each edge by itself.
-    let half = SwiftOneUI.Rect(x: 40.5, y: 100.25, width: 1.5, height: 18.5)
+    let half = PortableSwiftUI.Rect(x: 40.5, y: 100.25, width: 1.5, height: 18.5)
     #expect(
       Win32ImeMapping.candidateExcludeRect(caretInSurface: half, scale: 1.5)
         == (left: 61, top: 150, right: 63, bottom: 178))
 
     // A caret with no width or height still excludes one pixel.
-    let empty = SwiftOneUI.Rect(x: 10, y: 20, width: 0, height: 0)
+    let empty = PortableSwiftUI.Rect(x: 10, y: 20, width: 0, height: 0)
     #expect(
       Win32ImeMapping.candidateExcludeRect(caretInSurface: empty, scale: 2)
         == (left: 20, top: 40, right: 21, bottom: 41))
@@ -221,7 +221,7 @@ struct Win32MappingTests {
         == (left: 3, top: 5, right: 4, bottom: 6))
 
     // The rectangle is as wide and tall as the scaled caret.
-    let wide = SwiftOneUI.Rect(x: 0, y: 0, width: 100.4, height: 30.6)
+    let wide = PortableSwiftUI.Rect(x: 0, y: 0, width: 100.4, height: 30.6)
     #expect(
       Win32ImeMapping.candidateExcludeRect(caretInSurface: wide, scale: 1.25)
         == (left: 0, top: 0, right: 126, bottom: 38))

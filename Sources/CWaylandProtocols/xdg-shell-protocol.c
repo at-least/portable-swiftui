@@ -174,5 +174,5 @@ WL_EXPORT const struct wl_interface xdg_popup_interface = {
 };
 
 #else
-typedef int swift_one_ui_wayland_protocols_xdg_shell_unused;
+typedef int portable_swiftui_wayland_protocols_xdg_shell_unused;
 #endif

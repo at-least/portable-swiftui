@@ -1,5 +1,5 @@
-import SwiftOneUI
-import SwiftOneUIImpeller
+import PortableSwiftUI
+import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
@@ -8,7 +8,7 @@ private struct Stage1DeclarativeCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .center, spacing: 8) {
-        Text("SwiftOneUI")
+        Text("PortableSwiftUI")
           .font(.system(size: 16, weight: .regular))
           .foregroundStyle(Color(red: 0.1, green: 0.1, blue: 0.12))
         Spacer()

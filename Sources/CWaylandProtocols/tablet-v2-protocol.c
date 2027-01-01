@@ -244,5 +244,5 @@ WL_EXPORT const struct wl_interface zwp_tablet_pad_dial_v2_interface = {
 };
 
 #else
-typedef int swift_one_ui_wayland_protocols_tablet_v2_unused;
+typedef int portable_swiftui_wayland_protocols_tablet_v2_unused;
 #endif

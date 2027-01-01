@@ -1,6 +1,6 @@
 import Foundation
-import SwiftOneUI
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIPlatform
 
 let arguments = CommandLine.arguments.dropFirst()
 do {
@@ -8,7 +8,7 @@ do {
     let (fonts, families) = try systemFonts()
     let application = try Application(fonts: fonts)
     let window = try application.makeWindow(
-      title: "swift-one-ui Stage 1W", size: SwiftOneUI.Size(width: 440, height: 248))
+      title: "portable-swiftui Stage 1W", size: PortableSwiftUI.Size(width: 440, height: 248))
     window.titleFontFamilies = families
     let screen = ProbeScreen(
       application: application, window: window, fonts: fonts, families: families)

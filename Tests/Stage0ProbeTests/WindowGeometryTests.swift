@@ -1,5 +1,5 @@
-import SwiftOneUI
-import SwiftOneUIPlatform
+import PortableSwiftUI
+import PortableSwiftUIPlatform
 import Testing
 
 /// Wayland fractional scaling (`wp_fractional_scale_v1` in 120ths) and logical-to-pixel geometry conversions.

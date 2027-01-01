@@ -1,5 +1,5 @@
 import Foundation
-import SwiftOneUIPlatform
+import PortableSwiftUIPlatform
 import TestSupport
 import Testing
 
@@ -118,7 +118,7 @@ struct FileDialogTests {
     #expect(single == .selected(["/tmp/My File.txt"]))
 
     let multipleWithMonitorPrefix = try PortalFileChooserProtocol.parseResponsePayload(
-      "/org/freedesktop/portal/desktop/request/1_7/swiftoneui_9: "
+      "/org/freedesktop/portal/desktop/request/1_7/portableswiftui_9: "
         + "org.freedesktop.portal.Request.Response "
         + "(uint32 0, {'current_filter': <('Images', [(uint32 0, '*.png')])>, "
         + "'uris': <['file:///tmp/a.png', 'file:///tmp/%E4%B8%AD%E6%96%87.png']>, "
@@ -156,8 +156,9 @@ struct FileDialogTests {
 
     #expect(
       try PortalFileChooserProtocol.parseRequestObjectPath(
-        fromCallOutput: "(objectpath '/org/freedesktop/portal/desktop/request/1_9/swiftoneui_1',)\n"
-      ) == "/org/freedesktop/portal/desktop/request/1_9/swiftoneui_1"
+        fromCallOutput:
+          "(objectpath '/org/freedesktop/portal/desktop/request/1_9/portableswiftui_1',)\n"
+      ) == "/org/freedesktop/portal/desktop/request/1_9/portableswiftui_1"
     )
     #expect(throws: FileDialogError.self) {
       _ = try PortalFileChooserProtocol.parseRequestObjectPath(
@@ -225,7 +226,7 @@ struct FileDialogTests {
   @Test(.enabled(if: Machine.isLinux, "Process runner roundtrip runs on Linux"))
   func linuxRunnerRoundTripsAndBoundsOversizedCallOutput() async throws {
     let tempDir = FileManager.default.temporaryDirectory.appending(
-      path: "swift-one-ui-filedialog-\(UUID().uuidString)"
+      path: "portable-swiftui-filedialog-\(UUID().uuidString)"
     )
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempDir) }

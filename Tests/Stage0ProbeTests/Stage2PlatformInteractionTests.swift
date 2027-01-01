@@ -1,8 +1,8 @@
-import SwiftOneUI
+import PortableSwiftUI
 import TestSupport
 import Testing
 
-@testable import SwiftOneUIPlatform
+@testable import PortableSwiftUIPlatform
 
 @MainActor
 private final class InteractionLog {
