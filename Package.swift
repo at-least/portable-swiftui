@@ -38,6 +38,10 @@ let package = Package(
     .target(
       name: "CWaylandProtocols",
       dependencies: [.target(name: "CWayland", condition: linux)]),
+    // The input method of the wire-level IME probes, which scripts/protocols/input-method-unstable-v2.xml generates.
+    .target(
+      name: "CTestInputMethodV2",
+      dependencies: [.target(name: "CWayland", condition: linux)]),
     .target(name: "CDispatchMainQueue"),
     .target(
       name: "CWin32Support",
@@ -91,7 +95,7 @@ let package = Package(
       name: "Stage0ProbeApp",
       dependencies: [
         "SwiftOneUI", "SwiftOneUIComponents", "SwiftOneUIImpeller", "SwiftOneUIPlatform",
-        "Impeller",
+        "Impeller", "TestWaylandInputMethod",
       ],
       swiftSettings: strict,
       linkerSettings: [
@@ -100,6 +104,14 @@ let package = Package(
       ]),
     .target(
       name: "TestSupport", dependencies: ["SwiftOneUIImpeller"], resources: [.copy("Fonts")],
+      swiftSettings: library),
+    // The probes' own input method, over the real Wayland socket.
+    .target(
+      name: "TestWaylandInputMethod",
+      dependencies: [
+        .target(name: "CWayland", condition: linux),
+        .target(name: "CTestInputMethodV2", condition: linux),
+      ],
       swiftSettings: library),
     .testTarget(name: "SwiftOneUITests", dependencies: ["SwiftOneUI"], swiftSettings: strict),
     .testTarget(

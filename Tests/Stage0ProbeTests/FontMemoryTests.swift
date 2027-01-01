@@ -20,12 +20,12 @@ struct FontMemoryTests {
     #expect(thousandMore - first < 8 * mebibyte)
   }
 
-  /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local
-  /// caches (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory (unpatched
-  /// Impeller kept 15-57 kB per image; patched keeps ~0.5-1.3 kB per image from allocator variance).
+  /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local caches
+  /// (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory: unpatched Impeller kept 15-57 kB per
+  /// image, patched keeps about 0.5-1.3 kB. The probe gives the median of five samples, so that a one-time allocation
+  /// of the allocator or the driver, which GitHub's ubuntu-24.04 runners showed as 5-11 kB in one sample, is left out.
   @Test func anOffscreenImageReleasesItsMemory() async throws {
-    let kept = try await ProbeApp.run("offscreen-memory", on: .headless).number(
-      "bytes-kept-of-an-image")
-    #expect(kept < 4_096)
+    let report = try await ProbeApp.run("offscreen-memory", on: .headless)
+    #expect(try report.number("bytes-kept-of-an-image") < 4_096)
   }
 }
