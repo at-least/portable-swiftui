@@ -8,11 +8,11 @@ import Testing
 /// written here from its bytes, apart from the renderer's own.
 @Suite struct SequoiaSliderProgressVisualTests {
   /// A regular slider, 200 pt wide and 22 pt high, at half of its range: a track 4 pt high and a
-  /// 16 pt knob.
+  /// 20 pt knob.
   private static let sliderFrame = Rect(x: 0, y: 0, width: 200, height: 22)
   private static let track = Rect(x: 0, y: 9, width: 200, height: 4)
   private static let halfTrack = Rect(x: 0, y: 9, width: 100, height: 4)
-  private static let knob = Rect(x: 92, y: 3, width: 16, height: 16)
+  private static let knob = Rect(x: 90, y: 1, width: 20, height: 20)
 
   /// A regular progress bar, 200 pt wide, in a 12 pt frame: its track is 6 pt high, where a slider's is 4 pt,
   /// so it is 3 pt from the top.
@@ -31,6 +31,14 @@ import Testing
   /// The hairline's two stops, from the top of the shape to its bottom.
   private func stops(_ top: UInt32, _ bottom: UInt32) -> [GradientStop] {
     [GradientStop(color: srgb(top), location: 0), GradientStop(color: srgb(bottom), location: 1)]
+  }
+
+  /// The fill of the regular slider's knob: one color, drawn as a gradient so that it is put on whole device pixels.
+  private func knobFill(_ color: Color) -> DrawOp {
+    .fillLinearGradient(
+      Self.knob, cornerRadius: 10, continuous: false, start: Point(x: 90, y: 1),
+      end: Point(x: 90, y: 21),
+      stops: [GradientStop(color: color, location: 0), GradientStop(color: color, location: 1)])
   }
 
   @Test func `a slider's tracks take the measured colors of each appearance`() {
@@ -118,7 +126,7 @@ import Testing
   }
 
   @Test
-  func `a slider's knob is a circle with a hairline inside it and a shadow half a point below`() {
+  func `a slider's knob is a circle with a hairline inside it and a shadow one point below`() {
     let light = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .light
     ).drawOps
@@ -130,27 +138,30 @@ import Testing
     #expect(
       light[3]
         == .blurShadow(
-          Self.knob, cornerRadius: 8, continuous: false, offset: Point(x: 0, y: 0.5),
+          Self.knob, cornerRadius: 10, continuous: false, offset: Point(x: 0, y: 1),
           blurSigma: 2.0,
           spread: 0, SequoiaTheme.light.colors.shadowColor))
-    #expect(light[4] == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xFFFFFF)))
+    #expect(light[4] == knobFill(srgb(0xFFFFFF)))
     #expect(
       light[5]
         == .innerBorder(
-          Self.knob, cornerRadius: 8, continuous: false, width: 0.5,
-          stops: stops(0xD5D5D5, 0xB0B0B0)))
+          Self.knob, cornerRadius: 10, continuous: false, width: 0.5,
+          stops: stops(0xE5E5E5, 0xBDBDBD)))
     #expect(
       dark[3]
         == .blurShadow(
-          Self.knob, cornerRadius: 8, continuous: false, offset: Point(x: 0, y: 0.5),
+          Self.knob, cornerRadius: 10, continuous: false, offset: Point(x: 0, y: 1),
           blurSigma: 2.0,
           spread: 0, SequoiaTheme.dark.colors.shadowColor))
-    #expect(dark[4] == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xE8E8E8)))
+    #expect(dark[4] == knobFill(srgb(0xFFFFFF)))
     #expect(
       dark[5]
         == .innerBorder(
-          Self.knob, cornerRadius: 8, continuous: false, width: 0.5,
-          stops: stops(0x6A6A6A, 0x282828)))
+          Self.knob, cornerRadius: 10, continuous: false, width: 0.5,
+          stops: [
+            GradientStop(color: Color(red: 1, green: 1, blue: 1, opacity: 0.35), location: 0),
+            GradientStop(color: Color(red: 0, green: 0, blue: 0, opacity: 0.20), location: 1),
+          ]))
 
     // The hairline is the knob's only border: an unfocused slider strokes nothing.
     #expect(
@@ -169,14 +180,12 @@ import Testing
       label: "Volume", value: 0.5, state: ControlState(isPressed: true), frame: Self.sliderFrame,
       theme: .dark
     ).drawOps
-    let darkTenth = 232.0 / 255.0 * 0.9
     #expect(
       lightPressed[4]
-        == .fillRoundedRect(Self.knob, cornerRadius: 8, Color(red: 0.9, green: 0.9, blue: 0.9)))
+        == knobFill(Color(red: 0.9, green: 0.9, blue: 0.9)))
     #expect(
       darkPressed[4]
-        == .fillRoundedRect(
-          Self.knob, cornerRadius: 8, Color(red: darkTenth, green: darkTenth, blue: darkTenth)))
+        == knobFill(Color(red: 0.9, green: 0.9, blue: 0.9)))
     #expect(lightPressed[3] == light[3])
     #expect(lightPressed[5] == light[5])
     #expect(darkPressed[3] == dark[3])
@@ -192,10 +201,10 @@ import Testing
     #expect(lightDisabledKnob.count == 5)
     #expect(
       lightDisabledKnob[3]
-        == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xFFFFFF).opacity(0.6)))
+        == knobFill(srgb(0xFFFFFF).opacity(0.6)))
     #expect(
       darkDisabledKnob[3]
-        == .fillRoundedRect(Self.knob, cornerRadius: 8, srgb(0xE8E8E8).opacity(0.6)))
+        == knobFill(srgb(0xFFFFFF).opacity(0.6)))
     #expect(lightDisabledKnob[4] == light[5])
     #expect(darkDisabledKnob[4] == dark[5])
   }

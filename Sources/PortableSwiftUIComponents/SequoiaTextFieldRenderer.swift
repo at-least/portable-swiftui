@@ -381,27 +381,27 @@ public struct SequoiaTextFieldRenderer: Sendable {
     switch (scheme, isDisabled) {
     case (.light, false):
       return [
-        fill(srgb(0xFF, 0xFF, 0xFF)),
-        innerBorder([srgbStop(0xE1, 0xE1, 0xE1, at: 0), srgbStop(0xBA, 0xBA, 0xBA, at: 1)]),
+        fill(sequoiaSRGB(0xFFFFFF)),
+        innerBorder([srgbStop(0xE1E1E1, at: 0), srgbStop(0xBABABA, at: 1)]),
       ]
     case (.light, true):
       return [
-        fill(srgb(0xF6, 0xF6, 0xF6)),
-        innerBorder([srgbStop(0xE5, 0xE5, 0xE5, at: 0), srgbStop(0xD2, 0xD2, 0xD2, at: 1)]),
+        fill(sequoiaSRGB(0xF6F6F6)),
+        innerBorder([srgbStop(0xE5E5E5, at: 0), srgbStop(0xD2D2D2, at: 1)]),
       ]
     case (.dark, false):
       return [
         verticalGradient([
-          srgbStop(0x30, 0x30, 0x30, at: 0),
-          srgbStop(0x33, 0x33, 0x33, at: 0.15),
-          srgbStop(0x34, 0x34, 0x34, at: 1),
+          srgbStop(0x303030, at: 0),
+          srgbStop(0x333333, at: 0.15),
+          srgbStop(0x343434, at: 1),
         ]),
-        innerBorder([srgbStop(0x45, 0x45, 0x45, at: 0), srgbStop(0x60, 0x60, 0x60, at: 1)]),
+        innerBorder([srgbStop(0x454545, at: 0), srgbStop(0x606060, at: 1)]),
       ]
     case (.dark, true):
       return [
-        fill(srgb(0x2E, 0x2E, 0x2E)),
-        innerBorder([srgbStop(0x3D, 0x3D, 0x3D, at: 0), srgbStop(0x4C, 0x4C, 0x4C, at: 1)]),
+        fill(sequoiaSRGB(0x2E2E2E)),
+        innerBorder([srgbStop(0x3D3D3D, at: 0), srgbStop(0x4C4C4C, at: 1)]),
       ]
     }
   }
@@ -415,35 +415,31 @@ public struct SequoiaTextFieldRenderer: Sendable {
     into ops: inout [DrawOp]
   ) {
     let iconColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelSecondary
-    let iconY = frame.y + (frame.height - iconSize) * 0.5
-    let lensDiameter = iconSize * 0.68
-    let strokeWidth = max(1.1, iconSize * 0.12)
+    // The lens is an inner border, as its edges and its width are then whole device pixels; its handle starts at the
+    // lens's outer edge, so the translucent color is not laid twice where they meet. It lies on half points, as the
+    // handle, which is rotated and so not put on device pixels, would otherwise come apart from it at 2x.
+    let strokeWidth = iconSize * 0.095
+    let lensDiameter = (iconSize * 0.77 * 2).rounded() * 0.5
+    let lensRadius = lensDiameter * 0.5
     let lensRect = Rect(
-      x: iconX,
-      y: iconY + iconSize * 0.06,
+      x: (iconX * 2).rounded() * 0.5,
+      y: ((frame.y + (frame.height - iconSize) * 0.5 + 0.5) * 2).rounded() * 0.5,
       width: lensDiameter,
       height: lensDiameter)
     ops.append(
-      .strokeRoundedRect(
-        lensRect,
-        cornerRadius: lensDiameter * 0.5,
-        lineWidth: strokeWidth,
-        iconColor))
-
-    let centerX = lensRect.x + lensDiameter * 0.5
-    let centerY = lensRect.y + lensDiameter * 0.5
-    let startDistance = lensDiameter * 0.45
-    let handleLength = iconSize * 0.40
+      .innerBorder(
+        lensRect, cornerRadius: lensRadius, continuous: false, width: strokeWidth,
+        stops: VerticalGradient(iconColor).stops))
 
     ops.append(.save)
-    ops.append(.translate(x: centerX, y: centerY))
+    ops.append(.translate(x: lensRect.x + lensRadius, y: lensRect.y + lensRadius))
     ops.append(.rotate(degrees: 45))
     ops.append(
       .fillRoundedRect(
         Rect(
-          x: startDistance,
+          x: lensRadius,
           y: -strokeWidth * 0.5,
-          width: handleLength,
+          width: iconSize * 0.36,
           height: strokeWidth),
         cornerRadius: strokeWidth * 0.5,
         iconColor))
@@ -591,14 +587,7 @@ public struct SequoiaTextFieldRenderer: Sendable {
   }
 }
 
-/// An opaque sRGB color from its red, green and blue bytes, each `0...255`, as a measurement names them.
-private func srgb(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Color {
-  Color(red: Double(red) / 255.0, green: Double(green) / 255.0, blue: Double(blue) / 255.0)
-}
-
-/// A gradient stop of an opaque sRGB color, named by its bytes, at `location`.
-private func srgbStop(
-  _ red: UInt8, _ green: UInt8, _ blue: UInt8, at location: Double
-) -> GradientStop {
-  GradientStop(color: srgb(red, green, blue), location: location)
+/// A gradient stop of the sRGB color `hex` at `location`.
+private func srgbStop(_ hex: UInt32, at location: Double) -> GradientStop {
+  GradientStop(color: sequoiaSRGB(hex), location: location)
 }

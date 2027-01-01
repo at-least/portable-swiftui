@@ -26,30 +26,22 @@ package struct SequoiaTrackColors: Hashable, Sendable {
     switch scheme {
     case .light:
       SequoiaTrackColors(
-        filled: srgbColor(0x0A82FF),
-        unfilled: srgbColor(0xE8E8E8),
+        filled: sequoiaSRGB(0x0A82FF),
+        unfilled: sequoiaSRGB(0xE8E8E8),
         unfilledBorder: [
-          GradientStop(color: srgbColor(0xDFDFDF), location: 0),
-          GradientStop(color: srgbColor(0xE2E2E2), location: 1),
+          GradientStop(color: sequoiaSRGB(0xDFDFDF), location: 0),
+          GradientStop(color: sequoiaSRGB(0xE2E2E2), location: 1),
         ])
     case .dark:
       SequoiaTrackColors(
-        filled: srgbColor(0x177BE5),
-        unfilled: srgbColor(0x3F3F3F),
+        filled: sequoiaSRGB(0x177BE5),
+        unfilled: sequoiaSRGB(0x3F3F3F),
         unfilledBorder: [
-          GradientStop(color: srgbColor(0x353535), location: 0),
-          GradientStop(color: srgbColor(0x484848), location: 1),
+          GradientStop(color: sequoiaSRGB(0x353535), location: 0),
+          GradientStop(color: sequoiaSRGB(0x484848), location: 1),
         ])
     }
   }
-}
-
-/// The sRGB color of the hex triplet `0xRRGGBB`, each byte over 255.
-package func srgbColor(_ hex: UInt32) -> Color {
-  Color(
-    red: Double((hex >> 16) & 0xFF) / 255.0,
-    green: Double((hex >> 8) & 0xFF) / 255.0,
-    blue: Double(hex & 0xFF) / 255.0)
 }
 
 /// The width of the hairline inside a track and a knob.

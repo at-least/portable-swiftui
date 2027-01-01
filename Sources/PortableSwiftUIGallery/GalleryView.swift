@@ -30,6 +30,9 @@ public struct GalleryRootView: View {
     let primaryInk = theme.colors.labelPrimary
     let secondaryInk = theme.colors.labelSecondary
     let separatorColor = theme.colors.separator
+    // #DCDCDC in Light and #3E3E3E in Dark, as macOS 15.7.7 borders a list.
+    let listBorderGray = (colorScheme == .light ? 220.0 : 62.0) / 255.0
+    let listBorder = Color(red: listBorderGray, green: listBorderGray, blue: listBorderGray)
 
     ZStack(alignment: .center) {
       surfaceColor
@@ -165,8 +168,10 @@ public struct GalleryRootView: View {
               .background(theme.colors.controlBackground)
               .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
               .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                  .stroke(theme.colors.controlBorder, lineWidth: 1)
+                // Half a point strictly inside the list's edge: a stroke lies half to each side of its shape.
+                RoundedRectangle(cornerRadius: 5.75, style: .continuous)
+                  .stroke(listBorder, lineWidth: 0.5)
+                  .padding(0.25)
               }
             }
             .frame(width: 268, alignment: .leading)

@@ -195,29 +195,29 @@ public struct SequoiaButtonRenderer: Sendable {
       switch theme.colorScheme {
       case .light:
         Palette(
-          borderedFill: srgb(0xFF_FF_FF),
+          borderedFill: sequoiaSRGB(0xFFFFFF),
           borderedFillHover: theme.colors.controlFillHover,
           borderedFillPressed: theme.colors.controlFillPressed,
-          borderedFillDisabled: srgb(0xF6_F6_F6),
-          borderedBorder: vertical(srgb(0xDC_DC_DC), srgb(0xBB_BB_BB)),
-          borderedBorderDisabled: vertical(srgb(0xE0_E0_E0), srgb(0xD0_D0_D0)),
+          borderedFillDisabled: sequoiaSRGB(0xF6F6F6),
+          borderedBorder: vertical(sequoiaSRGB(0xDCDCDC), sequoiaSRGB(0xBBBBBB)),
+          borderedBorderDisabled: vertical(sequoiaSRGB(0xE0E0E0), sequoiaSRGB(0xD0D0D0)),
           borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.10),
-          prominentStops: vertical(srgb(0x28_7D_FF), srgb(0x01_64_FF)),
+          prominentStops: vertical(sequoiaSRGB(0x287DFF), sequoiaSRGB(0x0164FF)),
           prominentBorder: vertical(
             Color(red: 1, green: 1, blue: 1, opacity: 0.18),
             Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
           prominentShadow: Color(red: 0, green: 0.306, blue: 0.769, opacity: 0.24))
       case .dark:
         Palette(
-          borderedFill: srgb(0x5F_5F_5F),
-          borderedFillHover: srgb(0x6B_6B_6B),
-          borderedFillPressed: srgb(0x78_78_78),
-          borderedFillDisabled: srgb(0x4C_4C_4C),
-          borderedBorder: vertical(srgb(0x7F_7F_7F), srgb(0x55_55_55)),
-          borderedBorderDisabled: vertical(srgb(0x5B_5B_5B), srgb(0x44_44_44)),
+          borderedFill: sequoiaSRGB(0x5F5F5F),
+          borderedFillHover: sequoiaSRGB(0x6B6B6B),
+          borderedFillPressed: sequoiaSRGB(0x787878),
+          borderedFillDisabled: sequoiaSRGB(0x4C4C4C),
+          borderedBorder: vertical(sequoiaSRGB(0x7F7F7F), sequoiaSRGB(0x555555)),
+          borderedBorderDisabled: vertical(sequoiaSRGB(0x5B5B5B), sequoiaSRGB(0x444444)),
           borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.38),
-          prominentStops: vertical(srgb(0x17_68_E5), srgb(0x14_5C_CC)),
-          prominentBorder: vertical(srgb(0x5D_96_EE), srgb(0x10_49_A6)),
+          prominentStops: vertical(sequoiaSRGB(0x1768E5), sequoiaSRGB(0x145CCC)),
+          prominentBorder: vertical(sequoiaSRGB(0x5D96EE), sequoiaSRGB(0x1049A6)),
           prominentShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.42))
       }
     }
@@ -326,14 +326,5 @@ public struct SequoiaButtonRenderer: Sendable {
   /// The gradient from `top` at 0 to `bottom` at 1.
   private static func vertical(_ top: Color, _ bottom: Color) -> [GradientStop] {
     [GradientStop(color: top, location: 0), GradientStop(color: bottom, location: 1)]
-  }
-
-  /// The sRGB color that `#RRGGBB` names, each byte over 255.
-  private static func srgb(_ rgb: UInt32, opacity: Double = 1) -> Color {
-    Color(
-      red: Double((rgb >> 16) & 0xFF) / 255.0,
-      green: Double((rgb >> 8) & 0xFF) / 255.0,
-      blue: Double(rgb & 0xFF) / 255.0,
-      opacity: opacity)
   }
 }

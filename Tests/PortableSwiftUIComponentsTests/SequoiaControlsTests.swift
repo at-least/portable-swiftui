@@ -284,11 +284,11 @@ import Testing
     #expect(renderer.clamp(37.4, in: range, step: 25) == 35.0)
     #expect(renderer.clamp(49.0, in: range, step: 25) == 60.0)
 
-    // Regular knob diameter is 16 -> usable center range is [18, 218] (width 200).
+    // Regular knob diameter is 20 -> usable center range is [20, 216] (width 196).
     #expect(renderer.value(forPointerX: 0, in: frame, range: range) == 10.0)
-    #expect(renderer.value(forPointerX: 18, in: frame, range: range) == 10.0)
+    #expect(renderer.value(forPointerX: 20, in: frame, range: range) == 10.0)
     #expect(abs(renderer.value(forPointerX: 118, in: frame, range: range) - 60.0) < 1e-9)
-    #expect(renderer.value(forPointerX: 218, in: frame, range: range) == 110.0)
+    #expect(renderer.value(forPointerX: 216, in: frame, range: range) == 110.0)
     #expect(renderer.value(forPointerX: 400, in: frame, range: range) == 110.0)
     #expect(renderer.value(forPointerX: 105, in: frame, range: range, step: 20) == 50.0)
 
@@ -309,7 +309,7 @@ import Testing
     #expect(
       rendered.drawOps.contains {
         if case .blurShadow(let rect, let radius, let continuous, _, _, _, _) = $0 {
-          return !continuous && radius == rect.width * 0.5 && rect.width == 16
+          return !continuous && radius == rect.width * 0.5 && rect.width == 20
         }
         return false
       })

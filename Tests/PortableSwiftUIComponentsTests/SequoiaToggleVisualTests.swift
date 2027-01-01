@@ -271,7 +271,8 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
     #expect(abs(switchTitle.width - measuredWidth(of: "Auto Sync")) < 1e-9)
     #expect(switchTrack.rect.x == switchTitle.x + switchTitle.width + 9)
     #expect(switchTrack.rect.maxX == switchNode.info.bounds.maxX)
-    #expect(switchNode.info.bounds.width == metrics.switchWidth + 9 + switchTitle.width)
+    #expect(
+      abs(switchNode.info.bounds.width - (metrics.switchWidth + 9 + switchTitle.width)) < 1e-9)
     #expect(switchNode.info.bounds.height == metrics.height)
 
     // A checkbox is as wide as its box, the 6 pt gap and its title as the graph's measurer measures
@@ -711,7 +712,7 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
       offFill: sRGB(0x47, 0x47, 0x47),
       offFillHover: sRGB(0x52, 0x52, 0x52),
       offBorder: stops(sRGB(0x63, 0x63, 0x63), sRGB(0x40, 0x40, 0x40)),
-      knobFill: sRGB(0xE8, 0xE8, 0xE8),
+      knobFill: sRGB(0xC9, 0xC9, 0xC9),
       knobBorder: stops(Color.white.opacity(0.35), Color.black.opacity(0.25))),
   ]
 

@@ -1,6 +1,6 @@
 public import PortableSwiftUI
 
-/// Semantic translucent surface roles for macOS 15 Sequoia in-window materials.
+/// Semantic surface roles for macOS 15 Sequoia in-window materials.
 public enum SequoiaMaterialRole: String, CaseIterable, Hashable, Sendable {
   case sidebar
   case popover
@@ -12,7 +12,8 @@ public enum SequoiaMaterialRole: String, CaseIterable, Hashable, Sendable {
 public struct SequoiaMaterialStyle: Hashable, Sendable {
   public var sigma: Double
   public var tint: Color
-  public var borderColor: Color
+  /// The hairline inside the surface's edge, from its top to its bottom.
+  public var borderStops: [GradientStop]
   public var borderWidth: Double
   public var shadowOffset: Point
   /// The Gaussian's standard deviation in points, which `DrawOp.blurShadow` is drawn with.
@@ -24,7 +25,7 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
   public init(
     sigma: Double,
     tint: Color,
-    borderColor: Color,
+    borderStops: [GradientStop],
     borderWidth: Double,
     shadowOffset: Point,
     shadowBlurSigma: Double,
@@ -34,7 +35,7 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
   ) {
     self.sigma = sigma
     self.tint = tint
-    self.borderColor = borderColor
+    self.borderStops = borderStops
     self.borderWidth = borderWidth
     self.shadowOffset = shadowOffset
     self.shadowBlurSigma = shadowBlurSigma
@@ -44,8 +45,9 @@ public struct SequoiaMaterialStyle: Hashable, Sendable {
   }
 }
 
-/// Pure-Swift renderer for macOS 15 Sequoia in-window translucent panels using `.backdropBlur`,
-/// continuous `.strokeSquircle` hairline borders, and optional `.blurShadow`.
+/// Pure-Swift renderer for macOS 15 Sequoia in-window panels using `.backdropBlur`, continuous `.innerBorder`
+/// hairlines, and optional `.blurShadow`. The sidebar, HUD and sheet are translucent. The popover is the one opaque
+/// fill macOS 15.7.7 shows of a card: a translucent one lets the panel's own shadow through, in uneven bands.
 public struct SequoiaMaterialSurface: Sendable {
   public init() {}
 
@@ -58,7 +60,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 20,
         tint: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.72),
-        borderColor: theme.colors.separator,
+        borderStops: VerticalGradient(theme.colors.separator).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 0),
         shadowBlurSigma: 4,
@@ -69,7 +71,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 20,
         tint: Color(red: 0.14, green: 0.14, blue: 0.15, opacity: 0.76),
-        borderColor: theme.colors.separator,
+        borderStops: VerticalGradient(theme.colors.separator).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 0),
         shadowBlurSigma: 4,
@@ -79,9 +81,10 @@ public struct SequoiaMaterialSurface: Sendable {
 
     case (.popover, .light):
       SequoiaMaterialStyle(
-        sigma: 16,
-        tint: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.84),
-        borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.14),
+        sigma: 0,
+        tint: sequoiaSRGB(0xF4F4F4),
+        borderStops: VerticalGradient(top: sequoiaSRGB(0xE9E9E9), bottom: sequoiaSRGB(0xD5D5D5))
+          .stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 6),
         shadowBlurSigma: 14,
@@ -90,9 +93,10 @@ public struct SequoiaMaterialSurface: Sendable {
         defaultCornerRadius: theme.radii.panel)
     case (.popover, .dark):
       SequoiaMaterialStyle(
-        sigma: 16,
-        tint: Color(red: 0.18, green: 0.18, blue: 0.19, opacity: 0.82),
-        borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.16),
+        sigma: 0,
+        tint: sequoiaSRGB(0x292929),
+        borderStops: VerticalGradient(top: sequoiaSRGB(0x383838), bottom: sequoiaSRGB(0x242424))
+          .stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 6),
         shadowBlurSigma: 14,
@@ -104,7 +108,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 24,
         tint: Color(red: 0.95, green: 0.95, blue: 0.96, opacity: 0.78),
-        borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.12),
+        borderStops: VerticalGradient(Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.12)).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 8),
         shadowBlurSigma: 18,
@@ -115,7 +119,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 24,
         tint: Color(red: 0.10, green: 0.10, blue: 0.11, opacity: 0.74),
-        borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18),
+        borderStops: VerticalGradient(Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18)).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 8),
         shadowBlurSigma: 18,
@@ -127,7 +131,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 22,
         tint: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.90),
-        borderColor: Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.16),
+        borderStops: VerticalGradient(Color(red: 0.0, green: 0.0, blue: 0.0, opacity: 0.16)).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 12),
         shadowBlurSigma: 24,
@@ -138,7 +142,7 @@ public struct SequoiaMaterialSurface: Sendable {
       SequoiaMaterialStyle(
         sigma: 22,
         tint: Color(red: 0.16, green: 0.16, blue: 0.17, opacity: 0.88),
-        borderColor: Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18),
+        borderStops: VerticalGradient(Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.18)).stops,
         borderWidth: 0.5,
         shadowOffset: Point(x: 0, y: 12),
         shadowBlurSigma: 24,
@@ -148,7 +152,7 @@ public struct SequoiaMaterialSurface: Sendable {
     }
   }
 
-  /// Emits draw commands for a translucent panel at `frame`.
+  /// Emits draw commands for a panel at `frame`.
   public func drawOps(
     role: SequoiaMaterialRole,
     frame: Rect,
@@ -174,7 +178,9 @@ public struct SequoiaMaterialSurface: Sendable {
 
     ops.append(.backdropBlur(frame, cornerRadius: radius, sigma: spec.sigma, tint: spec.tint))
     ops.append(
-      .strokeSquircle(frame, cornerRadius: radius, lineWidth: spec.borderWidth, spec.borderColor))
+      .innerBorder(
+        frame, cornerRadius: radius, continuous: true, width: spec.borderWidth,
+        stops: spec.borderStops))
 
     return ops
   }

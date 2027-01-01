@@ -62,8 +62,8 @@ import Testing
         return false
       })
 
-    // Selected radio adds an inner circular dot scaled from the calibrated regular diameter (14pt -> 5.25pt).
-    let dotDiameter = radioDiameter * 0.375
+    // Selected radio adds an inner circular dot of 5.5 pt in the regular 14 pt circle.
+    let dotDiameter = 5.5
     let hasInnerDot: ([DrawOp]) -> Bool = { ops in
       ops.contains {
         if case .fillRoundedRect(let rect, let radius, _) = $0 {
@@ -77,8 +77,8 @@ import Testing
     #expect(hasInnerDot(selectedLight.drawOps))
     #expect(hasInnerDot(selectedDark.drawOps))
 
-    // Focus ring appears only when focused, active, and enabled.
-    #expect(focusedSelected.drawOps.count == inactiveSelected.drawOps.count + 1)
+    // The focus ring and the dot's shadow appear only when active: two ops more than in an inactive window.
+    #expect(focusedSelected.drawOps.count == inactiveSelected.drawOps.count + 2)
 
     // All visual variants emit distinct snapshots.
     #expect(selectedLight.drawOps.snapshot != selectedDark.drawOps.snapshot)
@@ -159,7 +159,7 @@ import Testing
   }
 
   @Test
-  func `material surface emits backdropBlur, hairline strokeSquircle, and optional blurShadow`() {
+  func `material surface emits backdropBlur, inner hairline, and optional blurShadow`() {
     let surface = SequoiaMaterialSurface()
     let frame = Rect(x: 12, y: 16, width: 220, height: 140)
 
@@ -176,7 +176,7 @@ import Testing
       darkSnapshots.insert(darkOps.snapshot)
       #expect(lightOps.snapshot != darkOps.snapshot)
 
-      // With shadow: blurShadow -> backdropBlur -> strokeSquircle.
+      // With shadow: blurShadow -> backdropBlur -> innerBorder.
       #expect(lightOps.count == 3)
       guard case .blurShadow(let sRect, _, let continuous, _, let blur, _, _) = lightOps[0] else {
         Issue.record("expected blurShadow first for \(role)")
@@ -192,19 +192,20 @@ import Testing
       }
       #expect(bRect == frame)
       #expect(bRadius > 0)
-      #expect(sigma > 0)
+      // The popover is the one opaque surface, so it has nothing behind it to blur.
+      #expect((sigma == 0) == (role == .popover))
       #expect(tint.opacity > 0)
-      #expect(tint.opacity < 1)
+      #expect((tint.opacity == 1) == (role == .popover))
 
-      guard case .strokeSquircle(let kRect, let kRadius, let lineWidth, _) = lightOps[2] else {
-        Issue.record("expected strokeSquircle hairline third for \(role)")
+      guard case .innerBorder(let kRect, let kRadius, true, let lineWidth, _) = lightOps[2] else {
+        Issue.record("expected a continuous innerBorder third for \(role)")
         return
       }
       #expect(kRect == frame)
       #expect(kRadius == bRadius)
       #expect(lineWidth == 0.5)
 
-      // Without shadow: backdropBlur -> strokeSquircle only.
+      // Without shadow: backdropBlur -> innerBorder only.
       #expect(noShadowOps.count == 2)
       #expect(
         !noShadowOps.contains {
