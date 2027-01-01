@@ -214,16 +214,16 @@ private func cell(_ color: Color) -> LayoutModifierView<Color, FrameLayout> {
   color.frame(width: 20, height: 10)
 }
 
-/// `content` laid out by `TagReadingLayout`, at the top-leading corner of a 100 x 100 surface.
+/// `content` laid out by `TagReadingLayout`, at the top-leading corner of a 100 x 200 surface.
 @MainActor
 private func tagStack<Content: View>(@ViewBuilder _ content: () -> Content)
   -> LayoutModifierView<LayoutModifierView<Group<Content>, TagReadingLayout>, FrameLayout>
 {
   LayoutModifierView(content: Group { content() }, layout: TagReadingLayout())
-    .frame(width: 100, height: 100, alignment: .topLeading)
+    .frame(width: 100, height: 200, alignment: .topLeading)
 }
 
-private let surfaceSize = Size(width: 100, height: 100)
+private let surfaceSize = Size(width: 100, height: 200)
 
 // MARK: - Tests
 
@@ -244,15 +244,55 @@ private let surfaceSize = Size(width: 100, height: 100)
         // Set outside a ViewModifier.
         cell(.blue).modifier(Grouping()).layoutValue(key: TagKey.self, value: 3)
         // Set outside a Group.
-        Group { cell(.black) }.layoutValue(key: TagKey.self, value: 0)
+        Group { cell(.black) }.layoutValue(key: TagKey.self, value: 4)
+        // A last cell, whose place shows the slot of the one before it.
+        cell(.white)
       })
 
-    // The slots are 30, 20, 40 and 10 tall: each cell sits at the top of its own.
+    // The slots are 30, 20, 40 and 50 tall, then 10: each cell sits at the top of its own.
     let ops = graph.render(surface: surface, in: surfaceSize)
     #expect(fillRects(.red, in: ops) == [Rect(x: 0, y: 0, width: 20, height: 10)])
     #expect(fillRects(.green, in: ops) == [Rect(x: 0, y: 30, width: 20, height: 10)])
     #expect(fillRects(.blue, in: ops) == [Rect(x: 0, y: 50, width: 20, height: 10)])
     #expect(fillRects(.black, in: ops) == [Rect(x: 0, y: 90, width: 20, height: 10)])
+    #expect(fillRects(.white, in: ops) == [Rect(x: 0, y: 140, width: 20, height: 10)])
+  }
+
+  @Test @MainActor
+  func
+    `a layoutValue on a view with no layout of its own, a Color, reaches the layout that places it`()
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      tagStack {
+        // A Color takes the size it is proposed, so each cell shows the slot the layout gave it.
+        Color.red.layoutValue(key: TagKey.self, value: 2).opacity(0.5)
+        Color.green
+      })
+
+    // Red fills a slot 30 tall and green one 10 tall.
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    #expect(fillRects(.red, in: ops) == [Rect(x: 0, y: 0, width: 100, height: 30)])
+    #expect(fillRects(.green, in: ops) == [Rect(x: 0, y: 30, width: 100, height: 10)])
+  }
+
+  @Test @MainActor
+  func `a layoutValue on a List reaches the layout that places it`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      tagStack {
+        List(0..<2, rowHeight: 10) { row in
+          cell(row == 0 ? .green : .blue)
+        }
+        .layoutValue(key: TagKey.self, value: 2)
+        cell(.black)
+      })
+
+    // The list takes its slot, 30 tall, and lays its two rows out from its origin, so black follows at 30.
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    #expect(fillRects(.green, in: ops) == [Rect(x: 0, y: 0, width: 20, height: 10)])
+    #expect(fillRects(.blue, in: ops) == [Rect(x: 0, y: 10, width: 20, height: 10)])
+    #expect(fillRects(.black, in: ops) == [Rect(x: 0, y: 30, width: 20, height: 10)])
   }
 
   @Test @MainActor
@@ -301,6 +341,37 @@ private let surfaceSize = Size(width: 100, height: 100)
     let inner = try #require(
       graph.accessibilityTree(for: surface).flatMap { findNode(labelled: "inner", in: $0) })
     #expect(inner.info.bounds == Rect(x: 0, y: 30, width: 100, height: 10))
+  }
+
+  @Test @MainActor
+  func
+    `a layoutValue reaches the layout that lays its view out and no layout further out, past a layout or a ScrollView`()
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      tagStack {
+        // The inner stack reads 2 off its cell; the outer reads nothing off the inner stack, whose slot is 10 tall.
+        LayoutModifierView(
+          content: Group { cell(.red).layoutValue(key: TagKey.self, value: 2) },
+          layout: TagReadingLayout())
+        // The outer reads 3 off the scroll view; the stack inside it reads nothing off its own cells.
+        ScrollView {
+          tagStack {
+            cell(.green)
+            cell(.blue)
+          }
+        }
+        .layoutValue(key: TagKey.self, value: 3)
+        cell(.black)
+      })
+
+    // Red sits at the top of the inner stack, which is at the top of the outer one. The scroll view's slot is 40
+    // tall, so black follows at 50; inside the scroll view, where the slots are 10 tall, blue sits 10 under green.
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    #expect(fillRects(.red, in: ops) == [Rect(x: 0, y: 0, width: 20, height: 10)])
+    #expect(fillRects(.green, in: ops) == [Rect(x: 0, y: 10, width: 20, height: 10)])
+    #expect(fillRects(.blue, in: ops) == [Rect(x: 0, y: 20, width: 20, height: 10)])
+    #expect(fillRects(.black, in: ops) == [Rect(x: 0, y: 50, width: 20, height: 10)])
   }
 
   // MARK: - ButtonRole and SubmitTriggers

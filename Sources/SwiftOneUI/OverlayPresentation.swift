@@ -25,7 +25,8 @@ public struct DismissAction: Sendable, Equatable {
     }
   }
 
-  /// Dismisses the presentation: its `isPresented` is set to false, its content is unmounted and its `onDismiss` runs.
+  /// Dismisses the presentation: its `isPresented` is set to false and its content is unmounted; the `onDismiss`
+  /// of a sheet runs, as a popover has none.
   @MainActor
   public func callAsFunction() {
     action()

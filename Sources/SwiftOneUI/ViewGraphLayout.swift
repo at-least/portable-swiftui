@@ -503,8 +503,8 @@ extension ViewGraph {
       return collected
 
     case .leaf(let measure):
-      let leaf = LayoutNode(priority: effectivePriority, measure: measure)
-      leaf.layoutValues = leaf.layoutValues.merging(effectiveLayoutValues)
+      let leaf = LayoutNode(
+        priority: effectivePriority, layoutValues: effectiveLayoutValues, measure: measure)
       bindings.append((node, leaf))
       return [leaf]
 
@@ -521,7 +521,8 @@ extension ViewGraph {
             listBindings: &listBindings))
       }
       let container = makeNode(childNodes, effectivePriority)
-      // After `makeNode`, so that a value it sets itself (`GridRowInfoKey`) stays for the keys it names.
+      // Merged, not assigned: a layout may set values of its own on the node it makes, which stay for the keys
+      // `.layoutValue` around it does not name.
       container.layoutValues = container.layoutValues.merging(effectiveLayoutValues)
       bindings.append((node, container))
       return [container]

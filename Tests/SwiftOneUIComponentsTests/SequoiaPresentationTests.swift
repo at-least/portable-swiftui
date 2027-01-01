@@ -235,7 +235,7 @@ struct SequoiaPresentationTests {
     #expect(popoverOps.filter(isText).map { text(of: $0) } == ["Beta"])
     // The popover's shadows are cast around its surface: below the view it is attached to, 6 points under it where
     // an arrow at the top edge points up at the view, and centered on it.
-    let surfaceFrames = popoverOps.filter(isBlurShadow).map { frame(of: $0) }
+    let surfaceFrames = popoverOps.filter(isBlurShadow).compactMap { frame(of: $0) }
     #expect(surfaceFrames.count == 2)
     let surfaceFrame = try #require(surfaceFrames.first)
     #expect(surfaceFrame.y == 80 + 40 + PresentationMetrics.popoverSpacing)

@@ -423,8 +423,9 @@ public final class ViewGraph {
   }
 
   /// Dismisses the presentation `node` is showing, as `EnvironmentValues.dismiss`, Escape and a press outside a
-  /// popover do: `isPresented` is set to false, the content is unmounted, `onDismiss` runs, and the node is marked
-  /// dirty for its surface to be laid out again and the host woken. A node showing nothing is left alone.
+  /// popover do: `isPresented` is set to false, the content is unmounted, the `onDismiss` of a sheet runs, as a
+  /// popover has none, and the node is marked dirty for its surface to be laid out again and the host woken. A
+  /// node showing nothing is left alone.
   internal func dismissPresentation(_ node: Node) {
     guard node.isMounted, let spec = node.presentationSpec else { return }
     node.presentationSpec = nil

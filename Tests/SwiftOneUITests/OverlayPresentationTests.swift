@@ -146,6 +146,16 @@ private struct PopoverDismissalCounter<Content: View>: View {
   let count: @MainActor () -> Void
   let content: Content
 
+  init(
+    model: PresentationModel,
+    count: @escaping @MainActor () -> Void,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.model = model
+    self.count = count
+    self.content = content()
+  }
+
   var body: some View {
     content.onChange(of: model.showPopover) { wasPresented, isPresented in
       if wasPresented, !isPresented {
@@ -801,11 +811,12 @@ struct OverlayPresentationTests {
       try popoverFrame(
         anchor: lowerHalf, arrowEdge: .leading, in: Size(width: 400, height: 300))
         == Rect(x: 150 + 50 + 6, y: 130 + 20 + 10 - 30, width: 120, height: 60))
-    // A rectangle as wide as the view, its top 10 points: below it with the arrow at the top, by default.
+    // A rectangle as wide as the view, its top 10 points: below it with the arrow at the top, by default, centered
+    // on the rectangle.
     let topStrip = PopoverAttachmentAnchor.rect(.rect(Rect(x: 0, y: 0, width: 100, height: 10)))
     #expect(
       try popoverFrame(anchor: topStrip, arrowEdge: .top, in: Size(width: 400, height: 300))
-        == Rect(x: 150, y: 130 + 10 + 6, width: 120, height: 60))
+        == Rect(x: 150 + 50 - 60, y: 130 + 10 + 6, width: 120, height: 60))
 
     // A point of the view: the popover is centered on it along the other axis, `spacing` from it on its own. The
     // view's bottom-trailing corner, with the arrow at the top.
@@ -818,9 +829,10 @@ struct OverlayPresentationTests {
       try popoverFrame(
         anchor: .point(.center), arrowEdge: .trailing, in: Size(width: 400, height: 300))
         == Rect(x: 200 - 6 - 120, y: 150 - 30, width: 120, height: 60))
-    // Its leading edge, halfway down, in a surface too narrow for the popover to the left of it: moved inside.
+    // Its leading edge, halfway down, with the arrow at the top, in a surface as wide as the view: too narrow for
+    // the popover centered on the point, which starts at the inset edge. There the view is at (0, 130).
     #expect(
-      try popoverFrame(anchor: .point(.leading), arrowEdge: .top, in: Size(width: 300, height: 300))
+      try popoverFrame(anchor: .point(.leading), arrowEdge: .top, in: Size(width: 100, height: 300))
         == Rect(x: 8, y: 150 + 6, width: 120, height: 60))
   }
 

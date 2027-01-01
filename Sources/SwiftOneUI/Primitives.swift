@@ -892,7 +892,8 @@ extension EnvironmentValues {
 /// to run by `EnvironmentValues.invokeSubmit(for:)`.
 ///
 /// Where `onSubmit(of:_:)` modifiers are nested, the handler of the innermost runs first, then the handler of each
-/// one around it whose triggers hold the one the control submitted with.
+/// one around it whose triggers hold the one the control submitted with. A view inside that is skipped, as equal
+/// to what it was built as, keeps the handlers of its last build, as it keeps the rest of its environment.
 @MainActor
 public struct OnSubmitView<Content: View>: View {
   public var content: Content

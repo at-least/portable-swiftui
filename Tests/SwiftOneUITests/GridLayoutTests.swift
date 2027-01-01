@@ -46,7 +46,7 @@ extension LayoutValues {
 @MainActor
 private struct CellGrouping: ViewModifier {
   func body(content: Content) -> some View {
-    Group { content() }
+    Group { content }
   }
 }
 
@@ -603,9 +603,10 @@ private struct GrowingCell: View {
           Color.blue.frame(width: 3, height: 10)
           Color.blue.frame(width: 4, height: 10)
         }
-        // Outside a ViewModifier.
+        // Outside a ViewModifier and a modifier that paints only.
         rule.frame(width: 500, height: 7)
           .modifier(CellGrouping())
+          .opacity(0.5)
           .gridCellUnsizedAxes(.horizontal)
       })
 
