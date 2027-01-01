@@ -1,0 +1,68 @@
+https://github.com/at-least/swift-one-ui/actions/runs/53105357124
+-- Linux
+package: stage-0-probes failed after 31s: all it printed: /home/runner/.cache/one-gate/failures/gate-3604_61013b6e586f99-8351006c/swift-one-ui-2027-01-01-071859-D574.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (62s)
+gate: every step runs in a container of its own, gate-3604_61013b6e586f99-8351006c, made from one-gate.Dockerfile and gone once it ends
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.59.0 runs what /home/runner/work/swift-one-ui/swift-one-ui/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 2.4 s
+gate: the standard: the rules on Swift's syntax took 6.2 s
+gate: the standard: shell took 1.9 s
+gate: the standard: the packages' settings took 6.9 s
+gate: the standard: the packages' dependencies took 4.5 s
+gate: the files meet the standard (14s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (0s)
+package: no-one-ui-name passed (0s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (49s)
+package: test-list passed (0s)
+package: core: its output holds no warning of its tests
+package: core: 165 tests ran, as swift test list lists them
+package: core passed (8s)
+package: components: its output holds no warning of its tests
+package: components: 45 tests ran, as swift test list lists them
+package: components passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 3 tests ran, as swift test list lists them
+package: consumer passed (14s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 31s: all it printed: /home/runner/.cache/one-gate/failures/gate-3604_61013b6e586f99-8351006c/swift-one-ui-2027-01-01-071859-D574.txt
+(462 of the 480 lines printed are left out, 0 of them marked as a failure's)
+✘ Test anOffscreenImageReleasesItsMemory() recorded an issue at FontMemoryTests.swift:29:5: Expectation failed: kept < 4_096
+↳ kept < 4_096 → false
+↳   kept → 5451.0
+↳   4_096 → 4096.0
+✘ Test anOffscreenImageReleasesItsMemory() failed after 1.676 seconds with 1 issue.
+↳ /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local
+↳ /// caches (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory (unpatched
+↳ /// Impeller kept 15-57 kB per image; patched keeps ~0.5-1.3 kB per image from allocator variance).
+characters=1200
+
+✔ Test chineseFontsStayInsideTheirMemoryBudget() passed after 13.955 seconds.
+✘ Suite FontMemoryTests failed after 13.958 seconds with 1 issue.
+↳ /// P1-1. The budgets were set before the first measurement.
+✔ Test linuxRunnerRoundTripsAndBoundsOversizedCallOutput() passed after 30.088 seconds.
+✔ Suite FileDialogTests passed after 30.090 seconds.
+✘ Test run with 120 tests in 22 suites failed after 30.091 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 120
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on 9793befe04dc, refs/notes/gate-times/linux: one-gate times compares them
