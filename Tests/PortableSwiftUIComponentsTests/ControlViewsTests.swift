@@ -237,7 +237,8 @@ struct ControlViewsTests {
       graph.accessibilityTree(for: surface)
         .flatMap { findAccessibilityNode(label: "Preset", in: $0) }?.info.bounds)
     let rects = SequoiaRadioGroupRenderer().optionRects(
-      count: options.count, axis: .vertical, spacing: 6, in: groupBounds)
+      of: options, axis: .vertical, spacing: 6, in: groupBounds,
+      textMeasurer: FixedWidthTextMeasurer())
 
     // Clicking disabled option does not change selection.
     let disabledCenter = center(of: rects[1])
@@ -372,15 +373,16 @@ struct ControlViewsTests {
     let tree = try #require(graph.accessibilityTree(for: surface))
 
     // The button is the chrome behind its label: the accent gradient any prominent button is filled with, on the
-    // bezel half a point inside the button's bounds, under the label's own views, at least the control's height and
-    // the control's padding on either side of the label.
+    // button's bounds, under the label's own views, at least a button's height and a button's padding on either side
+    // of the label.
     let button = try #require(findNode(role: .button, in: tree))
     let remove = try #require(findAccessibilityNode(label: "Remove", in: tree))
-    #expect(button.info.bounds.height >= metrics.height)
-    #expect(button.info.bounds.width >= remove.info.bounds.width + metrics.horizontalPadding * 2)
-    #expect(remove.info.bounds.x == button.info.bounds.x + metrics.horizontalPadding)
+    #expect(button.info.bounds.height >= metrics.buttonHeight)
+    #expect(
+      button.info.bounds.width >= remove.info.bounds.width + metrics.buttonHorizontalPadding * 2)
+    #expect(remove.info.bounds.x == button.info.bounds.x + metrics.buttonHorizontalPadding)
     #expect(button.info.actions == [.press, .focus])
-    let bezel = SequoiaButtonRenderer.bezelRect(for: button.info.bounds)
+    let bezel = button.info.bounds
     let buttonFill = ops.contains { op in
       guard case .fillLinearGradient(let rect, _, _, let start, let end, let stops) = op else {
         return false
@@ -415,7 +417,7 @@ struct ControlViewsTests {
     let indicator = try #require(findNode(role: .button, value: "off", in: tree))
     let autoSync = try #require(findAccessibilityNode(label: "Auto", in: tree))
     #expect(indicator.info.bounds.width == metrics.checkboxSize)
-    #expect(indicator.info.bounds.height == metrics.height)
+    #expect(indicator.info.bounds.height == metrics.checkboxHeight)
     #expect(center(of: indicator.info.bounds).y == center(of: autoSync.info.bounds).y)
     #expect(autoSync.info.bounds.x == indicator.info.bounds.maxX + SequoiaToggleRenderer.labelGap)
     let indicatorCenter = center(of: indicator.info.bounds)

@@ -93,12 +93,11 @@ private let bezelStates: [(name: String, state: ControlState)] = [
   ("disabled", .disabled),
 ]
 
-/// What the renderer of a `.regular` button paints: its frame is 22 pt tall and its bezel lies half a point inside
-/// it at the top and the bottom, 21 pt tall.
+/// What the renderer of a `.regular` button paints: its frame is 20 pt tall and its bezel is the whole of it.
 @Suite struct SequoiaButtonVisualTests {
   private let renderer = SequoiaButtonRenderer()
-  private let frame = Rect(x: 10, y: 20, width: 96, height: 22)
-  private let bezel = Rect(x: 10, y: 20.5, width: 96, height: 21)
+  private let frame = Rect(x: 10, y: 20, width: 96, height: 20)
+  private let bezel = Rect(x: 10, y: 20, width: 96, height: 20)
   private let radius = SequoiaRadii().control(for: .regular)
 
   @MainActor
@@ -120,33 +119,14 @@ private let bezelStates: [(name: String, state: ControlState)] = [
     chrome(render(.bordered, state: state, theme: theme).drawOps)
   }
 
-  @Test
-  func
-    `the bezel lies half a point inside a frame at least 20 pt tall, and is a shorter one itself`()
-  {
-    #expect(SequoiaButtonRenderer.bezelInset == 0.5)
-    #expect(SequoiaButtonRenderer.bezelInsetMinimumHeight == 20)
+  @Test(arguments: [8.0, 13, 16, 19.5, 20, 22, 28])
+  func `the bezel is the whole frame at every height`(height: Double) {
+    let frame = Rect(x: 10, y: 20, width: 96, height: height)
+    #expect(SequoiaButtonRenderer.bezelRect(for: frame) == frame)
     #expect(SequoiaButtonRenderer.borderWidth == 0.5)
-    // A .regular button: 21 pt of bezel in a 22 pt frame, its x and width the frame's.
-    #expect(
-      SequoiaButtonRenderer.bezelRect(for: Rect(x: 10, y: 20, width: 96, height: 22))
-        == Rect(x: 10, y: 20.5, width: 96, height: 21))
-    #expect(
-      SequoiaButtonRenderer.bezelRect(for: Rect(x: 0, y: 0, width: 50, height: 20))
-        == Rect(x: 0, y: 0.5, width: 50, height: 19))
-    #expect(
-      SequoiaButtonRenderer.bezelRect(for: Rect(x: 0, y: 3, width: 50, height: 28))
-        == Rect(x: 0, y: 3.5, width: 50, height: 27))
-    // Shorter than 20 pt, the frame is its own bezel.
-    #expect(
-      SequoiaButtonRenderer.bezelRect(for: Rect(x: 0, y: 0, width: 50, height: 19.5))
-        == Rect(x: 0, y: 0, width: 50, height: 19.5))
-    #expect(
-      SequoiaButtonRenderer.bezelRect(for: Rect(x: 0, y: 0, width: 50, height: 8))
-        == Rect(x: 0, y: 0, width: 50, height: 8))
   }
 
-  /// Every op that paints a bezel paints it on the bezel rect, never on the frame, and the focus ring goes around
+  /// Every op that paints a bezel paints it on the whole frame, and the focus ring goes around
   /// the bezel; the frame is what accessibility reports, in every style, state and appearance.
   @MainActor
   @Test
@@ -315,7 +295,7 @@ private let bezelStates: [(name: String, state: ControlState)] = [
               Color(red: 0, green: 0, blue: 0, opacity: 0.12))),
         ])
     #expect(light.drawOps.count == 4)
-    #expect(titleStyle(light.drawOps)?.weight == .semibold)
+    #expect(titleStyle(light.drawOps)?.weight == .regular)
     #expect(titleStyle(light.drawOps)?.color == SequoiaTheme.light.colors.labelOnAccent)
 
     // Dark: #1768E5 to #145CCC under a #5D96EE to #1049A6 hairline, and a black shadow at 0.42.
@@ -335,7 +315,7 @@ private let bezelStates: [(name: String, state: ControlState)] = [
             bezel, cornerRadius: radius, continuous: true, width: 0.5,
             stops: vertical(srgb(0x5D_96_EE), srgb(0x10_49_A6))),
         ])
-    #expect(titleStyle(dark.drawOps)?.weight == .semibold)
+    #expect(titleStyle(dark.drawOps)?.weight == .regular)
     #expect(titleStyle(dark.drawOps)?.color == SequoiaTheme.dark.colors.labelOnAccent)
     #expect(light.drawOps.snapshot != dark.drawOps.snapshot)
 
@@ -374,14 +354,14 @@ private let bezelStates: [(name: String, state: ControlState)] = [
         #expect(
           !destructive.drawOps.contains { op in mentions(op, theme.colors.destructive) },
           Comment(rawValue: comment))
-        #expect(titleStyle(destructive.drawOps)?.weight == .semibold, Comment(rawValue: comment))
+        #expect(titleStyle(destructive.drawOps)?.weight == .regular, Comment(rawValue: comment))
       }
       #expect(
         titleStyle(render(.borderedProminent, role: .destructive, theme: theme).drawOps)?.color
           == theme.colors.labelOnAccent, Comment(rawValue: scheme))
-      #expect(renderer.titleWeight(for: .borderedProminent, role: .destructive) == .semibold)
-      #expect(renderer.titleWeight(for: .borderedProminent, role: nil) == .semibold)
-      #expect(renderer.titleWeight(for: .borderedProminent, role: .cancel) == .semibold)
+      #expect(renderer.titleWeight(for: .borderedProminent, role: .destructive) == .regular)
+      #expect(renderer.titleWeight(for: .borderedProminent, role: nil) == .regular)
+      #expect(renderer.titleWeight(for: .borderedProminent, role: .cancel) == .regular)
     }
   }
 
@@ -526,14 +506,13 @@ private let bezelStates: [(name: String, state: ControlState)] = [
     }
   }
 
-  /// The title's capitals are centered in the bezel, whose middle is the frame's: its top is
-  /// `(bezel.height + capHeight) / 2 - firstBaseline` below the bezel's top, at the frame's horizontal padding.
+  /// The title's capitals are centered in the bezel: its top is `(bezel.height + capHeight) / 2 - firstBaseline`
+  /// below the bezel's top, at a button's horizontal padding from its left edge.
   @MainActor
   @Test
-  func `the title's capitals are centered in the bezel, between the frame's horizontal padding`()
+  func `the title's capitals are centered in the bezel, between a button's horizontal padding`()
     throws
   {
-    #expect(bezel.y + bezel.height / 2 == frame.y + frame.height / 2)
     for style in SequoiaButtonStyle.allCases {
       for theme in [SequoiaTheme.light, .dark] {
         let metrics = theme.metrics(for: .regular)
@@ -545,12 +524,8 @@ private let bezelStates: [(name: String, state: ControlState)] = [
         #expect(
           point
             == Point(
-              x: frame.x + metrics.horizontalPadding,
+              x: frame.x + metrics.buttonHorizontalPadding,
               y: bezel.y + (bezel.height + capHeight) / 2 - firstBaseline),
-          "\(style) \(theme.colorScheme)")
-        // The same as the frame's middle, where the capitals were centered before the bezel was inset.
-        #expect(
-          point.y == frame.y + (frame.height + capHeight) / 2 - firstBaseline,
           "\(style) \(theme.colorScheme)")
       }
     }

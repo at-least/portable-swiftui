@@ -9,7 +9,7 @@ do {
   let application = try Application(fonts: fonts)
   try application.makeWindow(
     title: "PortableSwiftUI Gallery",
-    size: Size(width: 640, height: 520),
+    size: Size(width: 640, height: 512),
     fontFamilies: families,
     rootView: GalleryRootView(
       initialColorScheme: .light,

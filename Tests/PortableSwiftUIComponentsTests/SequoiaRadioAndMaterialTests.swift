@@ -102,37 +102,32 @@ import Testing
 
     let verticalFrame = Rect(x: 10, y: 20, width: 160, height: 78)
     let vRects = group.optionRects(
-      count: options.count, axis: .vertical, spacing: 6, in: verticalFrame)
-    #expect(vRects.count == 3)
-    #expect(vRects[0] == Rect(x: 10, y: 20, width: 160, height: 22))
-    #expect(vRects[1] == Rect(x: 10, y: 48, width: 160, height: 22))
-    #expect(vRects[2] == Rect(x: 10, y: 76, width: 160, height: 22))
+      of: options, axis: .vertical, spacing: 6, in: verticalFrame,
+      textMeasurer: FixedWidthTextMeasurer())
+    #expect(
+      vRects == [
+        Rect(x: 10, y: 20, width: 160, height: 22),
+        Rect(x: 10, y: 48, width: 160, height: 22),
+        Rect(x: 10, y: 76, width: 160, height: 22),
+      ])
+    #expect(
+      group.optionRects(
+        of: [], axis: .vertical, in: verticalFrame, textMeasurer: FixedWidthTextMeasurer()
+      ).isEmpty)
 
-    #expect(
-      group.optionIndex(
-        at: Point(x: 20, y: 25), count: 3, axis: .vertical, spacing: 6, in: verticalFrame) == 0)
-    // Gap between row 0 [20, 42) and row 1 [48, 70) returns nil.
-    #expect(
-      group.optionIndex(
-        at: Point(x: 20, y: 44), count: 3, axis: .vertical, spacing: 6, in: verticalFrame) == nil)
-    #expect(
-      group.optionIndex(
-        at: Point(x: 20, y: 80), count: 3, axis: .vertical, spacing: 6, in: verticalFrame) == 2)
-
-    let horizontalFrame = Rect(x: 0, y: 0, width: 312, height: 22)
+    // Each horizontal option is a 14 pt circle, a 6 pt gap and its own label, at 7.8 pt a character: "Fast" 31.2 pt,
+    // "Balanced" 62.4 pt and "Quality" 54.6 pt, and not a third of the group's frame.
     let hRects = group.optionRects(
-      count: options.count, axis: .horizontal, spacing: 6, in: horizontalFrame)
-    #expect(hRects[0] == Rect(x: 0, y: 0, width: 100, height: 22))
-    #expect(hRects[1] == Rect(x: 106, y: 0, width: 100, height: 22))
-    #expect(hRects[2] == Rect(x: 212, y: 0, width: 100, height: 22))
-    #expect(
-      group.optionIndex(
-        at: Point(x: 102, y: 10), count: 3, axis: .horizontal, spacing: 6, in: horizontalFrame)
-        == nil)
-    #expect(
-      group.optionIndex(
-        at: Point(x: 120, y: 10), count: 3, axis: .horizontal, spacing: 6, in: horizontalFrame)
-        == 1)
+      of: options, axis: .horizontal, spacing: 6, in: Rect(x: 5, y: 7, width: 300, height: 16),
+      textMeasurer: FixedWidthTextMeasurer())
+    let expected: [(x: Double, width: Double)] = [(5, 51.2), (62.2, 82.4), (150.6, 74.6)]
+    #expect(hRects.count == expected.count)
+    for (rect, (x, width)) in zip(hRects, expected) {
+      #expect(abs(rect.x - x) < 1e-9)
+      #expect(abs(rect.width - width) < 1e-9)
+      #expect(rect.y == 7)
+      #expect(rect.height == 16)
+    }
 
     let rendered = group.render(
       label: "Mode",
