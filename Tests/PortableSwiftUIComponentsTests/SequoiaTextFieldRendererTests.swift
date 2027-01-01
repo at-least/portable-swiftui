@@ -46,7 +46,7 @@ import Testing
     #expect(light.accessibility.actions == [.focus, .setValue])
     #expect(light.clearButtonRect == nil)
 
-    // Rounded border draws container fill & stroke squircles and clips text viewport.
+    // A rounded border draws its container's fill squircle and hairline inner border, and clips the text viewport.
     #expect(
       light.drawOps.contains {
         if case .fillSquircle(let rect, let radius, _) = $0 {
@@ -56,6 +56,14 @@ import Testing
       })
     #expect(
       light.drawOps.contains {
+        if case .innerBorder(let rect, let radius, let continuous, _, _) = $0 {
+          return rect == frame && radius == SequoiaTheme.light.radii.control(for: .regular)
+            && continuous
+        }
+        return false
+      })
+    #expect(
+      !light.drawOps.contains {
         if case .strokeSquircle(let rect, _, _, _) = $0 { return rect == frame }
         return false
       })
@@ -88,17 +96,18 @@ import Testing
 
     #expect(rendered.accessibility.label == "Filter items")
     #expect(rendered.accessibility.value == "")
-    // Plain style has no container fill or border squircles.
+    // Plain style has no container fill, gradient or border of any kind.
     #expect(
       !rendered.drawOps.contains {
-        if case .fillSquircle = $0 { return true }
-        if case .strokeSquircle = $0 { return true }
-        return false
+        switch $0 {
+        case .fillSquircle, .fillLinearGradient, .strokeSquircle, .innerBorder: return true
+        default: return false
+        }
       })
     #expect(
       rendered.drawOps.contains {
         if case .text(let string, let style, _, _) = $0 {
-          return string == "Filter items" && style.color == SequoiaTheme.light.colors.labelSecondary
+          return string == "Filter items" && style.color == SequoiaTheme.light.colors.labelTertiary
         }
         return false
       })
@@ -280,7 +289,7 @@ import Testing
       rendered.drawOps.contains {
         if case .text(let string, let style, _, _) = $0 {
           return string == "Enter password"
-            && style.color == SequoiaTheme.light.colors.labelSecondary
+            && style.color == SequoiaTheme.light.colors.labelTertiary
         }
         return false
       })
@@ -404,7 +413,9 @@ import Testing
 
   @Test
   @MainActor
-  func `search style renders vector magnifying glass, pill radius, and conditional clear button`() {
+  func
+    `search style renders vector magnifying glass, control corner radius, and clear button`()
+  {
     let renderer = SequoiaTextFieldRenderer()
     let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 0, y: 0, width: 220, height: 22)
@@ -432,11 +443,11 @@ import Testing
         Point(x: clearRect.x + clearRect.width * 0.5, y: clearRect.y + clearRect.height * 0.5)))
     #expect(withQuery.textViewport.maxX <= clearRect.x)
 
-    // Pill corner radius equals half the frame height.
+    // A search field is the control's rounded rectangle, of the theme's corner radius for its size, not a pill.
     #expect(
       withQuery.drawOps.contains {
         if case .fillSquircle(let rect, let radius, _) = $0 {
-          return rect == frame && radius == frame.height * 0.5
+          return rect == frame && radius == SequoiaTheme.light.radii.control(for: .regular)
         }
         return false
       })
