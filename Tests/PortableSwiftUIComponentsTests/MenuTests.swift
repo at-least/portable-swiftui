@@ -1,0 +1,709 @@
+import Observation
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import Testing
+
+// MARK: - Helpers
+
+private func findNode(_ label: String, in root: AccessibilityNode?) -> AccessibilityNode? {
+  guard let root else { return nil }
+  if root.info.label == label { return root }
+  for child in root.children {
+    if let found = findNode(label, in: child) { return found }
+  }
+  return nil
+}
+
+private func findNode(
+  role: AccessibilityRole, value: String? = nil, in root: AccessibilityNode?
+) -> AccessibilityNode? {
+  guard let root else { return nil }
+  if root.info.role == role, root.info.value == value { return root }
+  for child in root.children {
+    if let found = findNode(role: role, value: value, in: child) { return found }
+  }
+  return nil
+}
+
+private func hasNode(_ label: String, in tree: AccessibilityNode?) -> Bool {
+  tree.flatMap { findNode(label, in: $0) } != nil
+}
+
+private func allLabels(_ node: AccessibilityNode) -> [String] {
+  [node.info.label] + node.children.flatMap(allLabels)
+}
+
+private func center(of rect: Rect) -> Point {
+  Point(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+}
+
+@MainActor
+private func click(
+  _ graph: ViewGraph, surface: SurfaceID, button: PointerButton = .primary, at point: Point,
+  timestamp: Double = 0
+) {
+  _ = graph.sendPointerEvent(
+    surface: surface, .down(button: button, position: point, timestamp: timestamp))
+  _ = graph.sendPointerEvent(
+    surface: surface, .up(button: button, position: point, timestamp: timestamp + 0.1))
+}
+
+private func textColors(in ops: [DrawOp]) -> [String: Color] {
+  var colors: [String: Color] = [:]
+  for op in ops {
+    guard case .text(let string, let style, _, _) = op else { continue }
+    colors[string] = style.color
+  }
+  return colors
+}
+
+/// Where the `.text` op drawing `string` is placed, or `nil` where none does.
+@MainActor
+private func textPoint(_ string: String, in ops: [DrawOp]) -> Point? {
+  for op in ops {
+    if case .text(string, _, let point, _) = op { return point }
+  }
+  return nil
+}
+
+/// Where a row whose top is `top` and which is `height` tall puts the title `title` in `style` so that the middle of
+/// its capital letters is the middle of the row, by what `measurer` measures of it: the title's top
+/// `(height + capHeight) / 2 - firstBaseline` below the row's top, as `SequoiaButtonRenderer` places a button's.
+@MainActor
+private func centeredTitleY(
+  _ title: String, style: TextStyle, top: Double, height: Double, measurer: any TextMeasurer
+) -> Double {
+  let metrics = measurer.measureMetrics(title, style: style, proposedWidth: nil)
+  return top + (height + metrics.capHeight) / 2 - metrics.firstBaseline
+}
+
+private func squircleFills(of color: Color, in ops: [DrawOp]) -> [Rect] {
+  ops.compactMap { op in
+    guard case .fillSquircle(let rect, _, let fill) = op, fill == color else { return nil }
+    return rect
+  }
+}
+
+/// The highlight of the item in `bounds`: inset 4 pt on either side, as tall as the row.
+private func highlightRect(of bounds: Rect) -> Rect {
+  Rect(x: bounds.x + 4, y: bounds.y, width: bounds.width - 8, height: bounds.height)
+}
+
+@MainActor
+private func themed(_ theme: SequoiaTheme) -> EnvironmentValues {
+  var environment = EnvironmentValues()
+  environment.sequoiaTheme = theme
+  return environment
+}
+
+/// What the menus of the tests run, counted per item.
+@Observable
+@MainActor
+private final class MenuLog {
+  var duplicates = 0
+  var locked = 0
+  var deletes = 0
+  var copies = 0
+  var pastes = 0
+  var cuts = 0
+  var hasSelection = true
+}
+
+/// `Menu("Actions")` with an item, a separator, a disabled item and a destructive one.
+@MainActor
+private struct ActionsMenu: View {
+  var log: MenuLog
+
+  var body: some View {
+    Menu("Actions") {
+      Button("Duplicate") { log.duplicates += 1 }
+      Divider()
+      Button("Locked") { log.locked += 1 }.disabled(true)
+      Button("Delete", role: .destructive) { log.deletes += 1 }
+    }
+  }
+}
+
+/// `Menu("Edit")` whose content spells its entries every way a menu reads: bare, in a Group, under an if, and a Text.
+@MainActor
+private func editedMenu(_ log: MenuLog) -> some View {
+  Menu("Edit") {
+    Button("Cut") { log.cuts += 1 }
+    Group {
+      Button("Copy") { log.copies += 1 }
+      if log.hasSelection {
+        Button("Paste") { log.pastes += 1 }.disabled(true)
+      }
+    }
+    Text("Nothing to undo")
+  }
+}
+
+/// `Text("Target")` of 200 x 100 with a context menu of two items.
+@MainActor
+private struct TargetWithContext: View {
+  var log: MenuLog
+
+  var body: some View {
+    Text("Target")
+      .frame(width: 200, height: 100)
+      .contextMenu {
+        Button("Copy") { log.copies += 1 }
+        Button("Paste") { log.pastes += 1 }
+      }
+  }
+}
+
+private let surfaceSize = Size(width: 240, height: 200)
+
+/// Opens the actions menu with the keyboard and lays the surface out: `Tab` focuses the button and Space opens the
+/// menu with its first item highlighted. Throws where the menu did not open.
+@MainActor
+private func openActionsMenuByKeyboard(_ graph: ViewGraph, surface: SurfaceID) throws {
+  let focused = graph.sendKey(surface: surface, .tab)
+  try #require(focused, "Tab focuses the menu's button")
+  let opened = graph.sendKey(surface: surface, .space)
+  try #require(opened, "Space on the button opens the menu")
+  _ = graph.render(surface: surface, in: surfaceSize)
+  let tree = graph.accessibilityTree(for: surface)
+  try #require(hasNode("Popover", in: tree), "the menu is presented")
+}
+
+// MARK: - Tests
+
+@MainActor
+struct MenuTests {
+  @Test
+  func `Menu opens on a click, on Space and on Return, and closes on a press outside or on Escape`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ActionsMenu(log: log), environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+
+    // Closed: a button named for its title, collapsed, with nothing presented.
+    let closed = try #require(graph.accessibilityTree(for: surface))
+    let trigger = try #require(findNode("Actions", in: closed))
+    #expect(trigger.info.role == .button)
+    #expect(trigger.info.value == "collapsed")
+    #expect(trigger.info.actions == [.press, .focus])
+    #expect(allLabels(closed) == ["", "Actions"])
+    let triggerCenter = center(of: trigger.info.bounds)
+
+    // A click opens it: the button is expanded and the entries are grouped under the popover's container.
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    var tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(findNode("Actions", in: tree)?.info.value == "expanded")
+    #expect(
+      allLabels(tree) == [
+        "", "Actions", "Popover", "Duplicate", "Separator", "Locked", "Delete", "popover",
+      ])
+
+    // A press outside the menu, on the button itself, closes it and reaches nothing.
+    click(graph, surface: surface, at: triggerCenter, timestamp: 1)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(findNode("Actions", in: tree)?.info.value == "collapsed")
+    #expect(allLabels(tree) == ["", "Actions"])
+
+    // Space on the focused button opens it and Escape closes it. Opening the menu moves the focus ring to its rows
+    // alone, as any presentation does, so the button is focused again by Tab before Return opens it.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .space))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(
+      findNode("Actions", in: graph.accessibilityTree(for: surface))?.info.value == "expanded")
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(
+      findNode("Actions", in: graph.accessibilityTree(for: surface))?.info.value == "collapsed")
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(
+      findNode("Actions", in: graph.accessibilityTree(for: surface))?.info.value == "expanded")
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(allLabels(try #require(graph.accessibilityTree(for: surface))) == ["", "Actions"])
+    #expect(log.duplicates == 0)
+    #expect(log.locked == 0)
+    #expect(log.deletes == 0)
+  }
+
+  @Test
+  func
+    `picking an item runs its action and closes the menu, by a click and by Return or Space, and a disabled item does nothing`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ActionsMenu(log: log), environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let triggerBounds = try #require(
+      findNode("Actions", in: graph.accessibilityTree(for: surface))
+    ).info.bounds
+    let triggerCenter = center(of: triggerBounds)
+
+    // A click on an item: the menu closes and the action runs once.
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let delete = try #require(findNode("Delete", in: tree)).info.bounds
+    click(graph, surface: surface, at: center(of: delete), timestamp: 1)
+    #expect(log.deletes == 1)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // A click on a disabled item runs nothing and leaves the menu open.
+    click(graph, surface: surface, at: triggerCenter, timestamp: 2)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let locked = try #require(
+      findNode("Locked", in: graph.accessibilityTree(for: surface))
+    ).info.bounds
+    click(graph, surface: surface, at: center(of: locked), timestamp: 3)
+    #expect(log.locked == 0)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: surfaceSize)
+
+    // By the keyboard: the button opens the menu with its first item highlighted, Tab moves the focus into the menu,
+    // Down moves the highlight to the destructive item past the separator and the disabled item, Return picks it.
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(log.deletes == 2)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // Space picks the highlighted item too.
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .space))
+    #expect(log.duplicates == 1)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    #expect(log.locked == 0)
+  }
+
+  @Test
+  func
+    `Down and Up move the highlight over the items that can be picked alone, and so does the pointer`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ActionsMenu(log: log), environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let accent = SequoiaTheme.light.colors.accent
+
+    // Opened by the keyboard, the first item is highlighted: a squircle of the accent color over its row.
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    var tree = try #require(graph.accessibilityTree(for: surface))
+    let duplicate = try #require(findNode("Duplicate", in: tree)).info.bounds
+    let delete = try #require(findNode("Delete", in: tree)).info.bounds
+    var highlights = squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize))
+    #expect(highlights == [highlightRect(of: duplicate)])
+
+    // Down skips the separator and the disabled item to the last one, and stays there; Up comes back the same way.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .down))
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    #expect(squircleFills(of: accent, in: ops) == [highlightRect(of: delete)])
+    #expect(textColors(in: ops)["Delete"] == SequoiaTheme.light.colors.labelOnAccent)
+    #expect(textColors(in: ops)["Duplicate"] == SequoiaTheme.light.colors.labelPrimary)
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: delete)
+      ])
+    #expect(graph.sendKey(surface: surface, .up))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: duplicate)
+      ])
+    #expect(graph.sendKey(surface: surface, .up))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: duplicate)
+      ])
+
+    // Escape with an item highlighted closes the menu and runs nothing.
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    #expect(log.duplicates == 0)
+    #expect(log.locked == 0)
+    #expect(log.deletes == 0)
+
+    // Opened by a click, nothing is highlighted until the pointer moves over an item; the highlight stays on the last
+    // item the pointer left, and a press outside closes the menu without running anything.
+    tree = try #require(graph.accessibilityTree(for: surface))
+    let triggerCenter = center(of: try #require(findNode("Actions", in: tree)).info.bounds)
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0)
+    highlights = squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize))
+    #expect(highlights.isEmpty)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    let deleteAfterClick = try #require(findNode("Delete", in: tree)).info.bounds
+    _ = graph.sendPointerEvent(
+      surface: surface, .move(position: center(of: deleteAfterClick), timestamp: 0.2))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: deleteAfterClick)
+      ])
+    _ = graph.sendPointerEvent(surface: surface, .move(position: triggerCenter, timestamp: 0.3))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: deleteAfterClick)
+      ])
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0.4)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    #expect(log.duplicates == 0)
+    #expect(log.locked == 0)
+    #expect(log.deletes == 0)
+
+    // With nothing highlighted, the arrows start from the row with the focus, the first one: Up highlights it, and
+    // Down the next item that can be picked.
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0.5)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    click(graph, surface: surface, at: triggerCenter, timestamp: 0.6)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(squircleFills(of: accent, in: graph.drawOps(for: surface)).isEmpty)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .up))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: duplicate)
+      ])
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(
+      squircleFills(of: accent, in: graph.render(surface: surface, in: surfaceSize)) == [
+        highlightRect(of: deleteAfterClick)
+      ])
+  }
+
+  @Test
+  func
+    `contextMenu opens on a secondary press at the pointer, moved inside the surface, and runs its items`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let size = Size(width: 260, height: 200)
+    let surface = graph.addSurface(TargetWithContext(log: log), environment: themed(.light))
+    _ = graph.render(surface: surface, in: size)
+    // The target is centered on the surface, 200 x 100; a primary press on it opens nothing.
+    let target = try #require(
+      findNode("Target", in: graph.accessibilityTree(for: surface))
+    ).info.bounds
+    #expect(center(of: target) == Point(x: 130, y: 100))
+    click(graph, surface: surface, at: Point(x: 60, y: 60), timestamp: 0)
+    _ = graph.render(surface: surface, in: size)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // A secondary press opens the menu below the pointer, 6 pt under it and centered on it: "Paste" is 39 pt wide at
+    // the default measurer, so the menu is 39 + 28 pt wide, and two rows and the padding make it 52 pt tall.
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .secondary, position: Point(x: 60, y: 60), timestamp: 0.5))
+    _ = graph.render(surface: surface, in: size)
+    var tree = try #require(graph.accessibilityTree(for: surface))
+    var popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.info.bounds == Rect(x: 26.5, y: 66, width: 67, height: 52))
+    #expect(popover.children.map(\.info.label) == ["Copy", "Paste", "popover"])
+    #expect(popover.children.map(\.info.actions) == [[.press, .focus], [.press, .focus], []])
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: size)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // Near the right edge, the menu is moved 8 pt inside it.
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .secondary, position: Point(x: 225, y: 60), timestamp: 1))
+    _ = graph.render(surface: surface, in: size)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.info.bounds == Rect(x: 185, y: 66, width: 67, height: 52))
+    #expect(popover.info.bounds.maxX == 260 - PresentationMetrics.surfaceInset)
+    #expect(graph.sendKey(surface: surface, .escape))
+    _ = graph.render(surface: surface, in: size)
+
+    // Near the bottom, where it would leave the surface, the menu opens above the pointer instead.
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .secondary, position: Point(x: 60, y: 140), timestamp: 1.5))
+    _ = graph.render(surface: surface, in: size)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.info.bounds == Rect(x: 26.5, y: 82, width: 67, height: 52))
+
+    // Its items are MenuList's: a click on one runs it and closes the menu.
+    let paste = try #require(findNode("Paste", in: tree)).info.bounds
+    click(graph, surface: surface, at: center(of: paste), timestamp: 2)
+    #expect(log.pastes == 1)
+    _ = graph.render(surface: surface, in: size)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // And its keys are too: Tab moves the focus into it, Down to the next item, Return picks it.
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .secondary, position: Point(x: 60, y: 60), timestamp: 2.5))
+    _ = graph.render(surface: surface, in: size)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(log.pastes == 2)
+    _ = graph.render(surface: surface, in: size)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    #expect(log.copies == 0)
+  }
+
+  @Test
+  func
+    `the open menu draws the material with its shadow and hairline, the highlight and the separator, Light and Dark`()
+    throws
+  {
+    for theme in [SequoiaTheme.light, .dark] {
+      let scheme = Comment("\(theme.colorScheme)")
+      let graph = ViewGraph()
+      let surface = graph.addSurface(ActionsMenu(log: MenuLog()), environment: themed(theme))
+      _ = graph.render(surface: surface, in: surfaceSize)
+      let trigger = try #require(
+        findNode("Actions", in: graph.accessibilityTree(for: surface))
+      ).info.bounds
+
+      try openActionsMenuByKeyboard(graph, surface: surface)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      let popover = try #require(findNode("Popover", in: tree)).info.bounds
+      let duplicate = try #require(findNode("Duplicate", in: tree)).info.bounds
+      let separator = try #require(findNode("Separator", in: tree)).info.bounds
+      let locked = try #require(findNode("Locked", in: tree)).info.bounds
+      let delete = try #require(findNode("Delete", in: tree)).info.bounds
+      let ops = graph.render(surface: surface, in: surfaceSize)
+
+      // Below the button, 6 pt under it and centered on it; as wide as the widest title, "Duplicate" at 70.2 pt, and
+      // the padding; the rows span the menu's width from its top padding, 22 pt an item and 1 pt a separator.
+      #expect(popover.y == trigger.maxY + PresentationMetrics.popoverSpacing, scheme)
+      #expect(popover.x + popover.width / 2 == trigger.x + trigger.width / 2, scheme)
+      #expect(popover.width == 70.2 + 28, scheme)
+      #expect(popover.height == 22 * 3 + 1 + 8, scheme)
+      #expect(
+        duplicate == Rect(x: popover.x, y: popover.y + 4, width: popover.width, height: 22), scheme)
+      #expect(
+        separator == Rect(x: popover.x, y: popover.y + 26, width: popover.width, height: 1), scheme)
+      #expect(
+        locked == Rect(x: popover.x, y: popover.y + 27, width: popover.width, height: 22), scheme)
+      #expect(
+        delete == Rect(x: popover.x, y: popover.y + 49, width: popover.width, height: 22), scheme)
+
+      // The button is drawn pressed while its menu is open.
+      let material = SequoiaMaterialSurface().style(for: .popover, theme: theme)
+      #expect(
+        squircleFills(of: theme.colors.controlFillPressed, in: ops) == [trigger], scheme)
+      // The material of the popover role at the panel's corner radius: one shadow, the blur and the hairline.
+      var shadows = 0
+      for op in ops {
+        if case .blurShadow = op { shadows += 1 }
+      }
+      #expect(shadows == 1, scheme)
+      #expect(
+        ops.contains(
+          .blurShadow(
+            popover, cornerRadius: theme.radii.panel, continuous: true,
+            offset: material.shadowOffset,
+            blurSigma: material.shadowBlurSigma, spread: material.shadowSpread,
+            material.shadowColor)),
+        scheme)
+      #expect(
+        ops.contains(
+          .backdropBlur(
+            popover, cornerRadius: theme.radii.panel, sigma: material.sigma, tint: material.tint)),
+        scheme)
+      #expect(
+        ops.contains(
+          .strokeSquircle(
+            popover, cornerRadius: theme.radii.panel, lineWidth: material.borderWidth,
+            material.borderColor)),
+        scheme)
+      // The highlight over the first item, in the accent color, its title on it; the separator a 1 pt line of the
+      // separator color 10 pt from each end of the menu; the other items in their colors.
+      #expect(
+        squircleFills(of: theme.colors.accent, in: ops) == [highlightRect(of: duplicate)], scheme)
+      #expect(
+        ops.contains(
+          .fillSquircle(highlightRect(of: duplicate), cornerRadius: 5, theme.colors.accent)), scheme
+      )
+      let colors = textColors(in: ops)
+      #expect(colors["Duplicate"] == theme.colors.labelOnAccent, scheme)
+      #expect(colors["Locked"] == theme.colors.labelDisabled, scheme)
+      #expect(colors["Delete"] == theme.colors.destructive, scheme)
+      #expect(colors["Actions"] == theme.colors.labelPrimary, scheme)
+      #expect(
+        ops.contains(
+          .fillRect(
+            Rect(x: popover.x + 10, y: separator.y, width: popover.width - 20, height: 1),
+            theme.colors.separator)),
+        scheme)
+    }
+
+    // The two themes draw differently.
+    func openOps(_ theme: SequoiaTheme) throws -> [DrawOp] {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(ActionsMenu(log: MenuLog()), environment: themed(theme))
+      _ = graph.render(surface: surface, in: surfaceSize)
+      try openActionsMenuByKeyboard(graph, surface: surface)
+      return graph.render(surface: surface, in: surfaceSize)
+    }
+    #expect(try openOps(.light).snapshot != openOps(.dark).snapshot)
+  }
+
+  @Test
+  func
+    `the button's title and each item's have their capitals centered in their row, by the graph's measurer`()
+    throws
+  {
+    // A measurer whose lines are 26 pt tall at 13 pt, where the default's are 17: the button and each row put a
+    // title's capitals in their middle by what the graph's measurer says of them, not by a line height of their own.
+    let measurer = FixedWidthTextMeasurer(lineHeightFactor: 2)
+    let theme = SequoiaTheme.light
+    let metrics = theme.metrics(for: .regular)
+    let style = TextStyle(
+      families: theme.typography.families,
+      size: metrics.fontSize,
+      weight: .regular,
+      color: theme.colors.labelPrimary)
+    let graph = ViewGraph(textMeasurer: measurer)
+    let surface = graph.addSurface(ActionsMenu(log: MenuLog()), environment: themed(theme))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let trigger = try #require(
+      findNode("Actions", in: graph.accessibilityTree(for: surface))
+    ).info.bounds
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let ops = graph.render(surface: surface, in: surfaceSize)
+
+    #expect(
+      textPoint("Actions", in: ops)?.y
+        == centeredTitleY(
+          "Actions", style: style, top: trigger.y, height: trigger.height, measurer: measurer))
+    for title in ["Duplicate", "Locked", "Delete"] {
+      let row = try #require(findNode(title, in: tree)).info.bounds
+      #expect(
+        textPoint(title, in: ops)?.y
+          == centeredTitleY(
+            title, style: style, top: row.y, height: row.height, measurer: measurer),
+        "\(title)")
+    }
+    // What tells the measurer apart: by this one a title of a 22 pt row starts 2 pt above the row's top, its
+    // capitals 9.458 pt high over a first baseline 17.729 pt down; by the default's it starts 2.5 pt below it.
+    #expect(
+      centeredTitleY(
+        "Duplicate", style: style, top: 0, height: 22, measurer: FixedWidthTextMeasurer()
+      ) == 2.5)
+  }
+
+  @Test
+  func
+    `accessibility names the button and its state, and each item with its disabled state, from every content spelling`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(editedMenu(log), environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+
+    // A Group, an if and a Text are read: the Text is a disabled item, and the if by its condition.
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    var tree = try #require(graph.accessibilityTree(for: surface))
+    var popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.info.role == .group)
+    #expect(
+      popover.children.map(\.info.label) == ["Cut", "Copy", "Paste", "Nothing to undo", "popover"])
+    #expect(popover.children.map(\.info.role) == [.button, .button, .button, .button, .group])
+    #expect(
+      popover.children.map(\.info.actions) == [[.press, .focus], [.press, .focus], [], [], []])
+    #expect(popover.children[2].info.bounds.height == popover.children[0].info.bounds.height)
+    #expect(popover.children[3].info.bounds.height == popover.children[0].info.bounds.height)
+    #expect(findNode("Edit", in: tree)?.info.value == "expanded")
+
+    // Return picks the highlighted first item; Down moves to the second and no further, past the disabled item and
+    // the Text, which run nothing.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(log.cuts == 1)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(log.copies == 1)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(log.pastes == 0)
+
+    // Read again as the condition turns false.
+    log.hasSelection = false
+    graph.updateSurface(surface, with: editedMenu(log))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.children.map(\.info.label) == ["Cut", "Copy", "Nothing to undo", "popover"])
+  }
+
+  @Test
+  func
+    `a label of any other view is laid out over the button's chrome and opens the menu, and a Divider draws a line`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Menu {
+        Button("Duplicate") { log.duplicates += 1 }
+      } label: {
+        HStack(spacing: 4) {
+          Text("Options")
+          Circle().fill(SequoiaTheme.light.colors.accent).frame(width: 8, height: 8)
+        }
+      },
+      environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    var tree = try #require(graph.accessibilityTree(for: surface))
+    let options = try #require(findNode("Options", in: tree)).info.bounds
+    let button = try #require(findNode(role: .button, value: "collapsed", in: tree)).info.bounds
+    let metrics = SequoiaTheme.light.metrics(for: .regular)
+    // The chrome is at least the control's height, with the control's padding on either side of the label.
+    #expect(button.height >= metrics.height)
+    #expect(options.x == button.x + metrics.horizontalPadding)
+    #expect(button.width == options.width + 4 + 8 + metrics.horizontalPadding * 2)
+
+    // A click on the label opens the menu, and picking the item runs it.
+    click(graph, surface: surface, at: center(of: options), timestamp: 0)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(findNode(role: .button, value: "expanded", in: tree) != nil)
+    #expect(findNode("Popover", in: tree)?.children.map(\.info.label) == ["Duplicate", "popover"])
+    let duplicate = try #require(findNode("Duplicate", in: tree)).info.bounds
+    click(graph, surface: surface, at: center(of: duplicate), timestamp: 1)
+    #expect(log.duplicates == 1)
+
+    // Outside a menu, a Divider is a 1 pt line as wide as its stack, in the separator color, named for a screen reader.
+    let plain = graph.addSurface(
+      VStack(spacing: 0) {
+        Text("Above")
+        Divider()
+        Text("Below")
+      },
+      environment: themed(.dark))
+    let ops = graph.render(surface: plain, in: Size(width: 100, height: 60))
+    let plainTree = try #require(graph.accessibilityTree(for: plain))
+    #expect(allLabels(plainTree) == ["", "Above", "Separator", "Below"])
+    let divider = try #require(findNode("Separator", in: plainTree)).info.bounds
+    // Two lines of 17 pt and the divider's 1 pt, centered: the line is 29.5 pt down, as wide as the surface.
+    #expect(divider == Rect(x: 0, y: 29.5, width: 100, height: 1))
+    #expect(ops.contains(.fillRect(divider, SequoiaTheme.dark.colors.separator)))
+  }
+}
