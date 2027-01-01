@@ -104,7 +104,9 @@ import Testing
             .innerBorder(_, let opRadius, _, _, _):
             #expect(opRadius == radius)
           default:
-            Issue.record("Not a container op: \(op)")
+            Issue.record(
+              "Not a container op: \(op); expected .fillSquircle, .fillLinearGradient or .innerBorder for the field's container, found: \(ops.snapshot)"
+            )
           }
         }
       }

@@ -163,7 +163,7 @@ public struct SequoiaRadioRenderer: Sendable {
           weight: .regular,
           color: state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary)
         let textMetrics = textMeasurer.measureMetrics(label, style: textStyle, proposedWidth: nil)
-        let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+        let textY = frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: textMetrics)
         ops.append(.text(label, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
     }
@@ -239,7 +239,7 @@ private struct RadioPalette: Hashable, Sendable {
     unselectedFill: sequoiaSRGB(0xFFFFFF),
     unselectedBorder: VerticalGradient(top: sequoiaSRGB(0xDCDCDC), bottom: sequoiaSRGB(0xBBBBBB)),
     selectedFill: VerticalGradient(top: sequoiaSRGB(0x258FFF), bottom: sequoiaSRGB(0x047CFF)),
-    selectedBorder: accentShading,
+    selectedBorder: sequoiaAccentShading,
     dot: sequoiaSRGB(0xFFFFFF))
 
   static let dark = RadioPalette(
@@ -249,14 +249,11 @@ private struct RadioPalette: Hashable, Sendable {
     selectedBorder: VerticalGradient(top: sequoiaSRGB(0x4A8CEB), bottom: sequoiaSRGB(0x1049A6)),
     dot: sequoiaSRGB(0xF0F5FD))
 
-  private static let accentShading = VerticalGradient(
-    top: Color.white.opacity(0.18), bottom: Color.black.opacity(0.12))
-
   static func of(_ theme: SequoiaTheme) -> RadioPalette {
     var palette = theme.colorScheme == .light ? light : dark
     if theme.accentColor != .blue {
       palette.selectedFill = VerticalGradient(theme.colors.accent)
-      palette.selectedBorder = accentShading
+      palette.selectedBorder = sequoiaAccentShading
     }
     return palette
   }

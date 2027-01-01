@@ -174,7 +174,7 @@ import Testing
       // With shadow: blurShadow -> backdropBlur -> innerBorder.
       #expect(lightOps.count == 3)
       guard case .blurShadow(let sRect, _, let continuous, _, let blur, _, _) = lightOps[0] else {
-        Issue.record("expected blurShadow first for \(role)")
+        Issue.record("expected blurShadow first for \(role), found: \(lightOps.snapshot)")
         return
       }
       #expect(sRect == frame)
@@ -182,7 +182,7 @@ import Testing
       #expect(blur > 0)
 
       guard case .backdropBlur(let bRect, let bRadius, let sigma, let tint) = lightOps[1] else {
-        Issue.record("expected backdropBlur second for \(role)")
+        Issue.record("expected backdropBlur second for \(role), found: \(lightOps.snapshot)")
         return
       }
       #expect(bRect == frame)
@@ -193,7 +193,8 @@ import Testing
       #expect((tint.opacity == 1) == (role == .popover))
 
       guard case .innerBorder(let kRect, let kRadius, true, let lineWidth, _) = lightOps[2] else {
-        Issue.record("expected a continuous innerBorder third for \(role)")
+        Issue.record(
+          "expected a continuous innerBorder third for \(role), found: \(lightOps.snapshot)")
         return
       }
       #expect(kRect == frame)

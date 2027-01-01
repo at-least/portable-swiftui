@@ -307,6 +307,79 @@ import Testing
           Rect(x: 10, y: 16, width: 100, height: 6), cornerRadius: 3, srgb(0x0A82FF)))
   }
 
+  /// A slider and a progress bar of an accent other than blue fill the filled part of their track with the theme's
+  /// accent, as `SequoiaRadioRenderer` fills a selected radio button: nothing is measured of any other accent. The
+  /// unfilled track and the hairline are the measured ones whatever the accent; disabled fades the accent to 0.35 of
+  /// its opacity; an inactive window grays it; and a theme of the blue accent draws as the static one.
+  @Test
+  func
+    `a slider and a progress bar of another accent than blue fill their tracks with that accent`()
+  {
+    func slider(_ state: ControlState, _ theme: SequoiaTheme) -> [DrawOp] {
+      SequoiaSliderRenderer().render(
+        label: "Volume", value: 0.5, state: state, frame: Self.sliderFrame, theme: theme
+      ).drawOps
+    }
+    func bar(_ value: SequoiaProgressValue, appearsActive: Bool = true, theme: SequoiaTheme)
+      -> [DrawOp]
+    {
+      SequoiaProgressRenderer().render(
+        label: "Download", value: value, appearsActive: appearsActive, frame: Self.progressFrame,
+        theme: theme
+      ).drawOps
+    }
+    let sweepRect = Rect(x: -2.5, y: 3, width: 70, height: 6)
+
+    for base in [SequoiaTheme.light, .dark] {
+      let scheme = "\(base.colorScheme)"
+      let theme = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .purple)
+      let accent = AccentColor.purple.color(for: base.colorScheme)
+
+      #expect(
+        slider(.normal, theme)[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, accent),
+        "\(scheme) slider")
+      #expect(
+        slider(.normal, theme)[2] != slider(.normal, base)[2],
+        "\(scheme) slider: not the blue accent")
+      #expect(
+        slider(.normal, theme)[0] == slider(.normal, base)[0], "\(scheme) slider: unfilled track")
+      #expect(slider(.normal, theme)[1] == slider(.normal, base)[1], "\(scheme) slider: hairline")
+      #expect(
+        slider(.disabled, theme)[2]
+          == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, scaleAlpha(accent, by: 0.35)),
+        "\(scheme) disabled slider")
+      #expect(
+        slider(ControlState(appearsActive: false), theme)[2]
+          == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, base.colors.trackInactive),
+        "\(scheme) inactive slider")
+
+      #expect(
+        bar(.determinate(0.5), theme: theme)[4]
+          == .fillRoundedRect(Self.halfBar, cornerRadius: 3, accent),
+        "\(scheme) progress bar")
+      #expect(
+        bar(.determinate(0.5), theme: theme)[4] != bar(.determinate(0.5), theme: base)[4],
+        "\(scheme) progress bar: not the blue accent")
+      #expect(
+        bar(.determinate(0.5), theme: theme)[0...1] == bar(.determinate(0.5), theme: base)[0...1],
+        "\(scheme) progress bar: unfilled track and hairline")
+      #expect(
+        bar(.indeterminate(phase: 0.25), theme: theme)[4]
+          == .fillRoundedRect(sweepRect, cornerRadius: 3, accent),
+        "\(scheme) progress bar sweep")
+      #expect(
+        bar(.determinate(0.5), appearsActive: false, theme: theme)[4]
+          == .fillRoundedRect(Self.halfBar, cornerRadius: 3, base.colors.trackInactive),
+        "\(scheme) inactive progress bar")
+
+      let blue = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .blue)
+      #expect(slider(.normal, blue) == slider(.normal, base), "\(scheme) slider")
+      #expect(
+        bar(.determinate(0.5), theme: blue) == bar(.determinate(0.5), theme: base),
+        "\(scheme) progress bar")
+    }
+  }
+
   private func accessibilityNode(labelled label: String, in root: AccessibilityNode)
     -> AccessibilityNode?
   {

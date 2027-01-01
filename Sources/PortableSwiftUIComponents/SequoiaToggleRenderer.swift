@@ -82,7 +82,7 @@ public struct SequoiaToggleRenderer: Sendable {
   ) {
     guard !label.isEmpty, rect.width > 0 else { return }
     let textMetrics = measurer.measureMetrics(label, style: style, proposedWidth: nil)
-    let textY = rect.y + (rect.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+    let textY = rect.y + sequoiaVerticallyCenteredTextY(in: rect.height, metrics: textMetrics)
     ops.append(.text(label, style, at: Point(x: rect.x, y: textY), width: rect.width))
   }
 
@@ -131,7 +131,8 @@ public struct SequoiaToggleRenderer: Sendable {
         stops: fill.stops))
     ops.append(
       .innerBorder(
-        trackRect, cornerRadius: trackRadius, continuous: false, width: 0.5, stops: border.stops))
+        trackRect, cornerRadius: trackRadius, continuous: false, width: sequoiaHairlineWidth,
+        stops: border.stops))
 
     if state.showsFocusRing {
       let outset = theme.radii.focusRingOutset
@@ -178,7 +179,7 @@ public struct SequoiaToggleRenderer: Sendable {
         stops: VerticalGradient(knobFill).stops))
     ops.append(
       .innerBorder(
-        knobRect, cornerRadius: knobRadius, continuous: false, width: 0.5,
+        knobRect, cornerRadius: knobRadius, continuous: false, width: sequoiaHairlineWidth,
         stops: palette.knobBorder.stops))
     return trackRect
   }
@@ -237,7 +238,8 @@ public struct SequoiaToggleRenderer: Sendable {
         stops: fill.stops))
     ops.append(
       .innerBorder(
-        boxRect, cornerRadius: boxRadius, continuous: true, width: 0.5, stops: border.stops))
+        boxRect, cornerRadius: boxRadius, continuous: true, width: sequoiaHairlineWidth,
+        stops: border.stops))
 
     if state.showsFocusRing {
       let outset = theme.radii.focusRingOutset
@@ -260,34 +262,9 @@ public struct SequoiaToggleRenderer: Sendable {
       let glyphColor = scaleAlpha(
         glyphBaseColor,
         by: progress * (state.isDisabled ? 0.5 : 1.0))
-      let stroke = max(1.3, boxSize * 0.13)
-      let corner = stroke * 0.5
-      let pivotX = boxRect.x + boxSize * 0.42
-      let pivotY = boxRect.y + boxSize * 0.67
-      let shortLength = boxSize * 0.28
-      let longLength = boxSize * 0.50
-
-      // Short left leg angled downward-right to the checkmark vertex.
-      ops.append(.save)
-      ops.append(.translate(x: pivotX, y: pivotY))
-      ops.append(.rotate(degrees: 45))
       ops.append(
-        .fillRoundedRect(
-          Rect(x: -shortLength + corner, y: -corner, width: shortLength, height: stroke),
-          cornerRadius: corner,
-          glyphColor))
-      ops.append(.restore)
-
-      // Long right leg angled upward-right from the checkmark vertex.
-      ops.append(.save)
-      ops.append(.translate(x: pivotX, y: pivotY))
-      ops.append(.rotate(degrees: -45))
-      ops.append(
-        .fillRoundedRect(
-          Rect(x: -corner, y: -corner, width: longLength, height: stroke),
-          cornerRadius: corner,
-          glyphColor))
-      ops.append(.restore)
+        contentsOf: SequoiaGlyphs.checkmark(
+          in: boxRect, color: glyphColor, lineWidth: max(1.3, boxSize * 0.13)))
     }
 
     return boxRect
@@ -295,7 +272,8 @@ public struct SequoiaToggleRenderer: Sendable {
 }
 
 /// The fills and hairlines of a switch, its knob and a checkbox in Light and Dark, as macOS 15.7.7
-/// draws them.
+/// draws them with the blue accent. Of any other accent nothing is measured: a switch on and a checkbox on are the
+/// theme's accent, one color, within the hairline that shades any accent.
 private struct TogglePalette: Hashable, Sendable {
   var switchOffFill: Color
   var switchOffFillHover: Color
@@ -339,6 +317,14 @@ private struct TogglePalette: Hashable, Sendable {
     checkboxOnBorder: VerticalGradient(top: sequoiaSRGB(0x4A8CEB), bottom: sequoiaSRGB(0x1049A6)))
 
   static func of(_ theme: SequoiaTheme) -> TogglePalette {
-    theme.colorScheme == .light ? .light : .dark
+    var palette = theme.colorScheme == .light ? light : dark
+    if theme.accentColor != .blue {
+      let accent = VerticalGradient(theme.colors.accent)
+      palette.switchOnFill = accent
+      palette.switchOnBorder = sequoiaAccentShading
+      palette.checkboxOnFill = accent
+      palette.checkboxOnBorder = sequoiaAccentShading
+    }
+    return palette
   }
 }

@@ -123,7 +123,7 @@ private let bezelStates: [(name: String, state: ControlState)] = [
   func `the bezel is the whole frame at every height`(height: Double) {
     let frame = Rect(x: 10, y: 20, width: 96, height: height)
     #expect(SequoiaButtonRenderer.bezelRect(for: frame) == frame)
-    #expect(SequoiaButtonRenderer.borderWidth == 0.5)
+    #expect(sequoiaHairlineWidth == 0.5)
   }
 
   /// Every op that paints a bezel paints it on the whole frame, and the focus ring goes around
@@ -322,12 +322,89 @@ private let bezelStates: [(name: String, state: ControlState)] = [
     // The gradient runs from the bezel's top to its bottom, the same x.
     for op in [light, dark].flatMap({ $0.drawOps }) where isGradientFill(op) {
       guard case .fillLinearGradient(_, _, let continuous, let start, let end, _) = op else {
-        Issue.record("expected a gradient fill")
+        Issue.record("expected a gradient fill, found: \(op)")
         continue
       }
       #expect(continuous)
       #expect(start == Point(x: bezel.x, y: bezel.y))
       #expect(end == Point(x: bezel.x, y: bezel.maxY))
+    }
+  }
+
+  /// A prominent button of an accent other than blue is the theme's accent, one color from the bezel's top to its
+  /// bottom, within the hairline that shades any accent, as `SequoiaRadioRenderer` draws a selected radio button:
+  /// nothing is measured of any other accent. In Light its shadow is the accent's own color at the blue shadow's
+  /// opacity; in Dark it stays black. Hover lightens and press darkens the accent as they do the blue, a bordered or
+  /// plain button looks the same whatever the accent, and a theme of the blue accent draws as the static one.
+  @MainActor
+  @Test
+  func `a prominent button of another accent than blue is filled with that accent`() {
+    let shading = vertical(
+      Color(red: 1, green: 1, blue: 1, opacity: 0.18),
+      Color(red: 0, green: 0, blue: 0, opacity: 0.12))
+    for base in [SequoiaTheme.light, .dark] {
+      let scheme = "\(base.colorScheme)"
+      let theme = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .purple)
+      let accent = AccentColor.purple.color(for: base.colorScheme)
+      let purple = render(.borderedProminent, theme: theme)
+      let shadowColor =
+        base.colorScheme == .light
+        ? Color(red: accent.red, green: accent.green, blue: accent.blue, opacity: 0.24)
+        : Color(red: 0, green: 0, blue: 0, opacity: 0.42)
+      #expect(
+        chrome(purple.drawOps)
+          == [
+            .blurShadow(
+              bezel, cornerRadius: radius, continuous: true, offset: Point(x: 0, y: 0.5),
+              blurSigma: 1.5, spread: 0, shadowColor),
+            .fillLinearGradient(
+              bezel, cornerRadius: radius, continuous: true,
+              start: Point(x: bezel.x, y: bezel.y), end: Point(x: bezel.x, y: bezel.maxY),
+              stops: vertical(accent, accent)),
+            .innerBorder(
+              bezel, cornerRadius: radius, continuous: true, width: sequoiaHairlineWidth,
+              stops: shading),
+          ],
+        Comment(rawValue: scheme))
+      #expect(
+        purple.drawOps != render(.borderedProminent, theme: base).drawOps, Comment(rawValue: scheme)
+      )
+      #expect(
+        !purple.drawOps.contains { mentions($0, base.colors.accent) }, Comment(rawValue: scheme))
+      #expect(
+        titleStyle(purple.drawOps)?.color == base.colors.labelOnAccent, Comment(rawValue: scheme))
+      #expect(
+        render(
+          .borderedProminent, theme: SequoiaTheme(colorScheme: base.colorScheme, accentColor: .blue)
+        )
+        .drawOps
+          == render(.borderedProminent, theme: base).drawOps,
+        Comment(rawValue: scheme))
+
+      // Hover lightens every stop a tenth of the way to white, and press darkens it 12 % of the way to black.
+      let lightened = blendColors(accent, .white, t: 0.10)
+      let darkened = blendColors(accent, .black, t: 0.12)
+      #expect(
+        gradientStops(
+          chrome(
+            render(.borderedProminent, state: ControlState(isHovered: true), theme: theme).drawOps)[
+              1]
+        ) == vertical(lightened, lightened),
+        Comment(rawValue: scheme))
+      #expect(
+        gradientStops(
+          chrome(
+            render(.borderedProminent, state: ControlState(isPressed: true), theme: theme).drawOps)[
+              0]
+        ) == vertical(darkened, darkened),
+        Comment(rawValue: scheme))
+
+      // A bordered or a plain button keeps its look whatever the accent.
+      for style in [SequoiaButtonStyle.bordered, .plain] {
+        #expect(
+          render(style, theme: theme).drawOps == render(style, theme: base).drawOps,
+          Comment(rawValue: "\(scheme) \(style)"))
+      }
     }
   }
 

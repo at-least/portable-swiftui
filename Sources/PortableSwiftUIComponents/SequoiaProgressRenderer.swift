@@ -10,7 +10,8 @@ public enum SequoiaProgressValue: Hashable, Sendable {
 
 /// The colors of a linear track, as a slider's and a determinate progress bar's are drawn in
 /// macOS 15: the fill of the filled part of an active window, the fill of the unfilled track, and
-/// the hairline inside the unfilled track, from its top to its bottom.
+/// the hairline inside the unfilled track, from its top to its bottom. Of an accent other than
+/// blue nothing is measured: the filled part is then the theme's accent.
 package struct SequoiaTrackColors: Hashable, Sendable {
   package var filled: Color
   package var unfilled: Color
@@ -22,10 +23,11 @@ package struct SequoiaTrackColors: Hashable, Sendable {
     self.unfilledBorder = unfilledBorder
   }
 
-  package static func of(_ scheme: ColorScheme) -> SequoiaTrackColors {
-    switch scheme {
+  package static func of(_ theme: SequoiaTheme) -> SequoiaTrackColors {
+    let colors: SequoiaTrackColors
+    switch theme.colorScheme {
     case .light:
-      SequoiaTrackColors(
+      colors = SequoiaTrackColors(
         filled: sequoiaSRGB(0x0A82FF),
         unfilled: sequoiaSRGB(0xE8E8E8),
         unfilledBorder: [
@@ -33,7 +35,7 @@ package struct SequoiaTrackColors: Hashable, Sendable {
           GradientStop(color: sequoiaSRGB(0xE2E2E2), location: 1),
         ])
     case .dark:
-      SequoiaTrackColors(
+      colors = SequoiaTrackColors(
         filled: sequoiaSRGB(0x177BE5),
         unfilled: sequoiaSRGB(0x3F3F3F),
         unfilledBorder: [
@@ -41,11 +43,13 @@ package struct SequoiaTrackColors: Hashable, Sendable {
           GradientStop(color: sequoiaSRGB(0x484848), location: 1),
         ])
     }
+    return theme.accentColor == .blue
+      ? colors
+      : SequoiaTrackColors(
+        filled: theme.colors.accent, unfilled: colors.unfilled,
+        unfilledBorder: colors.unfilledBorder)
   }
 }
-
-/// The width of the hairline inside a track and a knob.
-package let sequoiaHairlineWidth = 0.5
 
 /// Pure-Swift renderer for macOS 15 Sequoia determinate and indeterminate linear progress bars.
 public struct SequoiaProgressRenderer: Sendable {
@@ -66,7 +70,7 @@ public struct SequoiaProgressRenderer: Sendable {
       y: frame.y + (frame.height - trackH) * 0.5,
       width: frame.width,
       height: trackH)
-    let trackColors = SequoiaTrackColors.of(theme.colorScheme)
+    let trackColors = SequoiaTrackColors.of(theme)
     let fillColor = appearsActive ? trackColors.filled : theme.colors.trackInactive
 
     var ops: [DrawOp] = [

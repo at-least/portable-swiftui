@@ -131,7 +131,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
         end: Point(x: frame.x, y: frame.maxY),
         stops: colors.trackFill),
       .innerBorder(
-        frame, cornerRadius: outerRadius, continuous: true, width: 0.5, stops: colors.trackBorder),
+        frame, cornerRadius: outerRadius, continuous: true, width: sequoiaHairlineWidth,
+        stops: colors.trackBorder),
     ]
 
     // Dividers between adjacent unselected segments (Sequoia hides dividers touching the selected pill).
@@ -206,7 +207,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
           pillRect,
           cornerRadius: innerRadius,
           continuous: true,
-          width: 0.5,
+          width: sequoiaHairlineWidth,
           stops: state.isDisabled ? colors.pillBorderDisabled : colors.pillBorder))
     }
 
@@ -247,7 +248,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
         let textX =
           seg.x + max(horizontalPad, (seg.width - textMetrics.size.width) * 0.5)
         let textWidth = max(0, seg.maxX - horizontalPad - textX)
-        let textY = seg.y + (seg.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+        let textY = seg.y + sequoiaVerticallyCenteredTextY(in: seg.height, metrics: textMetrics)
         ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
 

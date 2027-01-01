@@ -119,7 +119,7 @@ public struct SequoiaSliderRenderer: Sendable {
       y: frame.y + (frame.height - trackH) * 0.5,
       width: frame.width,
       height: trackH)
-    let trackColors = SequoiaTrackColors.of(theme.colorScheme)
+    let trackColors = SequoiaTrackColors.of(theme)
     let knobColors = SliderKnobColors.of(theme.colorScheme)
 
     var ops: [DrawOp] = []
@@ -186,13 +186,7 @@ public struct SequoiaSliderRenderer: Sendable {
     } else {
       knobFill = knobColors.fill
     }
-    // A gradient of one color, as its rect is put on whole device pixels like the hairline's, at any value.
-    ops.append(
-      .fillLinearGradient(
-        knob, cornerRadius: knobRadius, continuous: false,
-        start: Point(x: knob.x, y: knob.y),
-        end: Point(x: knob.x, y: knob.maxY),
-        stops: VerticalGradient(knobFill).stops))
+    ops.append(sequoiaFlatFill(knob, cornerRadius: knobRadius, knobFill))
     ops.append(
       .innerBorder(
         knob, cornerRadius: knobRadius, continuous: false, width: sequoiaHairlineWidth,

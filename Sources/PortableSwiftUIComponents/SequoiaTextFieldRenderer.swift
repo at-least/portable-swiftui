@@ -133,8 +133,8 @@ public struct SequoiaTextFieldRenderer: Sendable {
     // as high as that line and no higher than the frame lets.
     let textMetrics = textMeasurer.measureMetrics(
       (showPlaceholder || isSecure) ? "M" : text, style: textStyle, proposedWidth: nil)
-    let baselineY = frame.y + (frame.height + textMetrics.capHeight) / 2
-    let textY = baselineY - textMetrics.firstBaseline
+    let textY = frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: textMetrics)
+    let baselineY = textY + textMetrics.firstBaseline
     let lineHeight = max(metrics.fontSize, textMetrics.size.height)
     let caretWidth = 1.5
     let caretHeight = min(max(0, frame.height - 6), max(metrics.fontSize + 2, lineHeight))
@@ -366,7 +366,9 @@ public struct SequoiaTextFieldRenderer: Sendable {
   ) -> [DrawOp] {
     let fill: (Color) -> DrawOp = { .fillSquircle(frame, cornerRadius: cornerRadius, $0) }
     let innerBorder: ([GradientStop]) -> DrawOp = { stops in
-      .innerBorder(frame, cornerRadius: cornerRadius, continuous: true, width: 0.5, stops: stops)
+      .innerBorder(
+        frame, cornerRadius: cornerRadius, continuous: true, width: sequoiaHairlineWidth,
+        stops: stops)
     }
     let verticalGradient: ([GradientStop]) -> DrawOp = { stops in
       .fillLinearGradient(

@@ -14,12 +14,11 @@ public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
 ///
 /// The bezel, the fill with its inner border, fills the whole frame, with its shadow below it and the focus ring around
 /// it; the title's capitals are centered in it. The colors are the sRGB ones measured of macOS 15.7.7, Light and Dark.
-/// In a window that is not active a prominent button is painted as a bordered one.
+/// Of an accent other than blue nothing is measured: a prominent button is then filled with the theme's accent within
+/// the hairline that shades any accent, as `SequoiaRadioRenderer` draws a selected radio button. In a window that is
+/// not active a prominent button is painted as a bordered one.
 public struct SequoiaButtonRenderer: Sendable {
   public init() {}
-
-  /// The width of the inner border of every bezel that has one.
-  public static let borderWidth: Double = 0.5
 
   /// The rect of the bezel: the whole of `frame`, as macOS 15.7.7 paints a push button as tall as it lays it out.
   public static func bezelRect(for frame: Rect) -> Rect {
@@ -79,7 +78,7 @@ public struct SequoiaButtonRenderer: Sendable {
     if let border = bezel.border {
       ops.append(
         .innerBorder(
-          bezelRect, cornerRadius: cornerRadius, continuous: true, width: Self.borderWidth,
+          bezelRect, cornerRadius: cornerRadius, continuous: true, width: sequoiaHairlineWidth,
           stops: border))
     }
 
@@ -108,7 +107,7 @@ public struct SequoiaButtonRenderer: Sendable {
       let textWidth = max(0, frame.width - metrics.buttonHorizontalPadding * 2)
       let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
       let textY =
-        bezelRect.y + (bezelRect.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+        bezelRect.y + sequoiaVerticallyCenteredTextY(in: bezelRect.height, metrics: textMetrics)
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
     }
 
@@ -165,7 +164,9 @@ public struct SequoiaButtonRenderer: Sendable {
   }
 
   /// The colors of one appearance, measured of macOS 15.7.7 in sRGB; the Light hover and pressed fills of a bordered
-  /// button are the theme's own shades.
+  /// button are the theme's own shades. Of an accent other than blue a prominent button is the theme's accent, one
+  /// color, within the hairline that shades any accent, and in Light casts its shadow in the accent's own color at the
+  /// blue one's opacity.
   private struct Palette {
     var borderedFill: Color
     var borderedFillHover: Color
@@ -178,36 +179,51 @@ public struct SequoiaButtonRenderer: Sendable {
     var prominentBorder: [GradientStop]
     var prominentShadow: Color
 
+    /// The opacity of a Light prominent button's shadow, which one of another accent keeps in the accent's color.
+    private static let lightProminentShadowOpacity = 0.24
+
     static func of(_ theme: SequoiaTheme) -> Palette {
-      switch theme.colorScheme {
-      case .light:
-        Palette(
-          borderedFill: sequoiaSRGB(0xFFFFFF),
-          borderedFillHover: theme.colors.controlFillHover,
-          borderedFillPressed: theme.colors.controlFillPressed,
-          borderedFillDisabled: sequoiaSRGB(0xF6F6F6),
-          borderedBorder: vertical(sequoiaSRGB(0xDCDCDC), sequoiaSRGB(0xBBBBBB)),
-          borderedBorderDisabled: vertical(sequoiaSRGB(0xE0E0E0), sequoiaSRGB(0xD0D0D0)),
-          borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.10),
-          prominentStops: vertical(sequoiaSRGB(0x287DFF), sequoiaSRGB(0x0164FF)),
-          prominentBorder: vertical(
-            Color(red: 1, green: 1, blue: 1, opacity: 0.18),
-            Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
-          prominentShadow: Color(red: 0, green: 0.306, blue: 0.769, opacity: 0.24))
-      case .dark:
-        Palette(
-          borderedFill: sequoiaSRGB(0x5F5F5F),
-          borderedFillHover: sequoiaSRGB(0x6B6B6B),
-          borderedFillPressed: sequoiaSRGB(0x787878),
-          borderedFillDisabled: sequoiaSRGB(0x4C4C4C),
-          borderedBorder: vertical(sequoiaSRGB(0x7F7F7F), sequoiaSRGB(0x555555)),
-          borderedBorderDisabled: vertical(sequoiaSRGB(0x5B5B5B), sequoiaSRGB(0x444444)),
-          borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.38),
-          prominentStops: vertical(sequoiaSRGB(0x1768E5), sequoiaSRGB(0x145CCC)),
-          prominentBorder: vertical(sequoiaSRGB(0x5D96EE), sequoiaSRGB(0x1049A6)),
-          prominentShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.42))
+      var palette = theme.colorScheme == .light ? light(theme) : dark
+      if theme.accentColor != .blue {
+        let accent = theme.colors.accent
+        palette.prominentStops = vertical(accent, accent)
+        palette.prominentBorder = sequoiaAccentShading.stops
+        if theme.colorScheme == .light {
+          palette.prominentShadow = scaleAlpha(accent, by: lightProminentShadowOpacity)
+        }
       }
+      return palette
     }
+
+    /// Light, a bordered button's hover and pressed fills being the theme's own shades.
+    private static func light(_ theme: SequoiaTheme) -> Palette {
+      Palette(
+        borderedFill: sequoiaSRGB(0xFFFFFF),
+        borderedFillHover: theme.colors.controlFillHover,
+        borderedFillPressed: theme.colors.controlFillPressed,
+        borderedFillDisabled: sequoiaSRGB(0xF6F6F6),
+        borderedBorder: vertical(sequoiaSRGB(0xDCDCDC), sequoiaSRGB(0xBBBBBB)),
+        borderedBorderDisabled: vertical(sequoiaSRGB(0xE0E0E0), sequoiaSRGB(0xD0D0D0)),
+        borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.10),
+        prominentStops: vertical(sequoiaSRGB(0x287DFF), sequoiaSRGB(0x0164FF)),
+        prominentBorder: vertical(
+          Color(red: 1, green: 1, blue: 1, opacity: 0.18),
+          Color(red: 0, green: 0, blue: 0, opacity: 0.12)),
+        prominentShadow: Color(
+          red: 0, green: 0.306, blue: 0.769, opacity: lightProminentShadowOpacity))
+    }
+
+    private static let dark = Palette(
+      borderedFill: sequoiaSRGB(0x5F5F5F),
+      borderedFillHover: sequoiaSRGB(0x6B6B6B),
+      borderedFillPressed: sequoiaSRGB(0x787878),
+      borderedFillDisabled: sequoiaSRGB(0x4C4C4C),
+      borderedBorder: vertical(sequoiaSRGB(0x7F7F7F), sequoiaSRGB(0x555555)),
+      borderedBorderDisabled: vertical(sequoiaSRGB(0x5B5B5B), sequoiaSRGB(0x444444)),
+      borderedShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.38),
+      prominentStops: vertical(sequoiaSRGB(0x1768E5), sequoiaSRGB(0x145CCC)),
+      prominentBorder: vertical(sequoiaSRGB(0x5D96EE), sequoiaSRGB(0x1049A6)),
+      prominentShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.42))
   }
 
   /// How far a hovered prominent gradient is blended toward white, and a pressed one toward black. Not measured: a

@@ -230,7 +230,9 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
       })
     guard case .strokeSquircle(let ringRect, let ringRadius, let lineWidth, let ringColor) = ring
     else {
-      Issue.record("expected the focused switch's ring as a .strokeSquircle DrawOp")
+      Issue.record(
+        "expected the focused switch's ring as a .strokeSquircle DrawOp, found: \(focused.snapshot)"
+      )
       return
     }
     #expect(
@@ -529,6 +531,73 @@ private func midY(_ rect: Rect) -> Double { rect.y + rect.height * 0.5 }
 
       // The box casts no shadow.
       #expect(shadows(checkboxOps(isOn: true, theme: theme)).isEmpty)
+    }
+  }
+
+  /// A switch and a checkbox of an accent other than blue are filled with the theme's accent, one color from top to
+  /// bottom, within the hairline that shades any accent, as `SequoiaRadioRenderer` draws a selected radio button:
+  /// nothing is measured of any other accent. Pressed, the accent goes 16 % toward black in Light and toward white in
+  /// Dark, as the blue does; halfway, each stop is the blend of the off color and the accent; off, the knob and the
+  /// empty box look as they do with the blue; and a theme of the blue accent draws as the static one.
+  @Test func `a switch and a checkbox of another accent than blue are filled with that accent`()
+    throws
+  {
+    let shading = stops(Color.white.opacity(0.18), Color.black.opacity(0.12))
+    for base in [SequoiaTheme.light, .dark] {
+      let name = base.colorScheme == .light ? "Light" : "Dark"
+      let theme = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .purple)
+      let accent = AccentColor.purple.color(for: base.colorScheme)
+
+      let (onTrack, onTrackBorder) = try track(switchOps(isOn: true, theme: theme))
+      #expect(onTrack.stops == stops(accent, accent), "\(name) switch on: track fill")
+      #expect(onTrackBorder.shape.stops == shading, "\(name) switch on: track hairline")
+      #expect(
+        try onTrack.stops != track(switchOps(isOn: true, theme: base)).fill.stops,
+        "\(name) switch on: not the blue accent's fill")
+      let (onBox, onBoxBorder) = try box(checkboxOps(isOn: true, theme: theme))
+      #expect(onBox.stops == stops(accent, accent), "\(name) checkbox on: fill")
+      #expect(onBoxBorder.shape.stops == shading, "\(name) checkbox on: hairline")
+      #expect(
+        try onBox.stops != box(checkboxOps(isOn: true, theme: base)).fill.stops,
+        "\(name) checkbox on: not the blue accent's fill")
+
+      let toward = base.colorScheme == .light ? Color.black : Color.white
+      let pressedAccent = blendColors(accent, toward, t: 0.16)
+      #expect(
+        try track(switchOps(isOn: true, state: ControlState(isPressed: true), theme: theme)).fill
+          .stops == stops(pressedAccent, pressedAccent),
+        "\(name) pressed switch on: track fill")
+      #expect(
+        try box(checkboxOps(isOn: true, state: ControlState(isPressed: true), theme: theme)).fill
+          .stops
+          == stops(pressedAccent, pressedAccent),
+        "\(name) pressed checkbox on: fill")
+
+      let (offTrack, _) = try track(switchOps(isOn: false, theme: theme))
+      #expect(
+        try track(switchOps(isOn: true, thumbProgress: 0.5, theme: theme)).fill.stops == [
+          GradientStop(color: blendColors(offTrack.stops[0].color, accent, t: 0.5), location: 0),
+          GradientStop(color: blendColors(offTrack.stops[1].color, accent, t: 0.5), location: 1),
+        ],
+        "\(name) switch halfway: track fill")
+
+      #expect(
+        try track(switchOps(isOn: false, theme: theme)).fill.stops
+          == track(switchOps(isOn: false, theme: base)).fill.stops,
+        "\(name) switch off: track fill")
+      #expect(
+        try knob(switchOps(isOn: true, theme: theme)).fill.stops
+          == knob(switchOps(isOn: true, theme: base)).fill.stops,
+        "\(name) knob fill")
+      #expect(
+        try box(checkboxOps(isOn: false, theme: theme)).fill.stops
+          == box(checkboxOps(isOn: false, theme: base)).fill.stops,
+        "\(name) checkbox off: fill")
+
+      let blue = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .blue)
+      #expect(switchOps(isOn: true, theme: blue) == switchOps(isOn: true, theme: base), "\(name)")
+      #expect(
+        checkboxOps(isOn: true, theme: blue) == checkboxOps(isOn: true, theme: base), "\(name)")
     }
   }
 
