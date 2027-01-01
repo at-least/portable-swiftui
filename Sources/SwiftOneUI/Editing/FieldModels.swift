@@ -383,6 +383,27 @@ public struct SearchFieldModel: Equatable, Sendable {
     engine.cancelPreedit()
   }
 
+  /// The text around the caret that an input method reads, cut to `maxUTF8Bytes` at character boundaries.
+  public func surroundingText(
+    maxUTF8Bytes: Int = TextInputSurroundingText.defaultMaxUTF8Bytes
+  ) -> TextInputSurroundingText {
+    engine.surroundingText(maxUTF8Bytes: maxUTF8Bytes)
+  }
+
+  /// Deletes what an input method asks for around the selection (`TextEditEngine.deleteSurroundingText`), scheduling
+  /// the debounced query when the text changed. Returns `false` when nothing was deleted.
+  @discardableResult
+  public mutating func deleteSurroundingText(
+    beforeUTF8: Int, afterUTF8: Int, at now: Double = 0
+  ) -> Bool {
+    let previous = engine.text
+    let deleted = engine.deleteSurroundingText(beforeUTF8: beforeUTF8, afterUTF8: afterUTF8)
+    if deleted {
+      scheduleDebounceIfChanged(from: previous, at: now)
+    }
+    return deleted
+  }
+
   @discardableResult
   public mutating func undo(at now: Double = 0) -> Bool {
     let previous = engine.text

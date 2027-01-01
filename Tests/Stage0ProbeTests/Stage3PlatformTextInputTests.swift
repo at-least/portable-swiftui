@@ -1,4 +1,5 @@
 import SwiftOneUI
+import SwiftOneUIComponents
 import TestSupport
 import Testing
 
@@ -18,6 +19,12 @@ private final class TextInputSpy {
   var handlePasteResult = true
   var copyCalls = 0
   var cutCalls = 0
+  var purpose: TextInputPurpose = .normal
+  var surrounding: TextInputSurroundingText?
+  var resetToken: UInt64 = 0
+  var deleteRequests: [(beforeUTF8: Int, afterUTF8: Int)] = []
+  var deleteResult = true
+  var textInputEndedCount = 0
 
   var caretOffset: Double {
     Double((text.count + preedit.count) * 8)
@@ -106,6 +113,21 @@ private struct SpyTextInputControl: CustomPrimitiveView {
   ) -> Rect? {
     Rect(x: frame.x + 4 + spy.caretOffset, y: frame.y + 3, width: 1, height: 18)
   }
+
+  var textInputPurpose: TextInputPurpose { spy.purpose }
+
+  func textInputSurroundingText() -> TextInputSurroundingText? { spy.surrounding }
+
+  var textInputResetToken: UInt64 { spy.resetToken }
+
+  func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool {
+    spy.deleteRequests.append((beforeUTF8, afterUTF8))
+    return spy.deleteResult
+  }
+
+  func handleTextInputEnded() {
+    spy.textInputEndedCount += 1
+  }
 }
 
 @MainActor
@@ -139,8 +161,9 @@ private struct SpyButtonControl: CustomPrimitiveView {
 }
 
 private enum SessionCall: Equatable {
-  case start(Rect)
-  case update(Rect)
+  case start(TextInputSession)
+  case update(TextInputSession)
+  case reset(TextInputSession)
   case stop
 }
 
@@ -387,114 +410,298 @@ struct Stage3PlatformTextInputTests {
     #expect(spy.keys[1].1 == [.control, .option])
   }
 
-  @Test func syncTextInputTracksStartCaretUpdateAndStopTransitions() throws {
+  @Test func `dispatchEvent routes textDeleteSurrounding to the focused text input`() throws {
     let spy = TextInputSpy()
     let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
+    let surface = graph.addSurface(SpyTextInputControl(label: "Editor", spy: spy))
+    _ = graph.render(surface: surface, in: Size(width: 200, height: 60))
+
+    // Unfocused: refused, nothing deleted.
+    #expect(
+      !ViewWindowHost.dispatchEvent(
+        .textDeleteSurrounding(beforeUTF8: 3, afterUTF8: 0),
+        to: graph,
+        surfaceID: surface,
+        timestamp: 0.0))
+    #expect(spy.deleteRequests.isEmpty)
+
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.01))
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .textDeleteSurrounding(beforeUTF8: 3, afterUTF8: 6),
+        to: graph,
+        surfaceID: surface,
+        timestamp: 0.02))
+    let request = try #require(spy.deleteRequests.first)
+    #expect(spy.deleteRequests.count == 1)
+    #expect(request.beforeUTF8 == 3)
+    #expect(request.afterUTF8 == 6)
+
+    // The field's answer is the event's.
+    spy.deleteResult = false
+    #expect(
+      !ViewWindowHost.dispatchEvent(
+        .textDeleteSurrounding(beforeUTF8: 0, afterUTF8: 1),
+        to: graph,
+        surfaceID: surface,
+        timestamp: 0.03))
+    #expect(spy.deleteRequests.count == 2)
+  }
+
+  @Test func `syncTextInput starts, updates, resets and stops the session by what changed in it`()
+    throws
+  {
+    let nameSpy = TextInputSpy()
+    let querySpy = TextInputSpy()
+    let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
     let root = HStack(spacing: 8) {
-      SpyTextInputControl(label: "Name", spy: spy)
+      SpyTextInputControl(label: "Name", spy: nameSpy)
+      SpyTextInputControl(label: "Query", spy: querySpy)
       SpyButtonControl(label: "Next")
     }
     let surface = graph.addSurface(root)
-    _ = graph.render(surface: surface, in: Size(width: 260, height: 60))
+    _ = graph.render(surface: surface, in: Size(width: 420, height: 60))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    _ = tree
 
-    var isStarted = false
-    var lastCaret: Rect?
+    var lastSession: TextInputSession?
     var calls: [SessionCall] = []
 
-    func sync(overrideCaret: Rect?? = nil) {
-      let caret = overrideCaret ?? graph.activeTextInputCaretRect(for: surface)
+    func sync(session override: TextInputSession?? = nil) {
       ViewWindowHost.syncTextInput(
-        caret: caret,
-        isStarted: &isStarted,
-        lastReportedCaret: &lastCaret,
+        session: override ?? graph.activeTextInputSession(for: surface),
+        lastSession: &lastSession,
         start: { calls.append(.start($0)) },
-        updateCaret: { calls.append(.update($0)) },
+        update: { calls.append(.update($0)) },
+        reset: { calls.append(.reset($0)) },
         stop: { calls.append(.stop) })
     }
 
     // Initially unfocused: no session started.
     sync()
     #expect(calls.isEmpty)
-    #expect(!isStarted)
-    #expect(lastCaret == nil)
+    #expect(lastSession == nil)
 
-    // Focus the text input via Tab -> starts IME session with initial caret.
+    // Focus the text input via Tab -> starts the session with its caret.
     #expect(
       ViewWindowHost.dispatchEvent(
         .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.0))
-    let initialCaret = try #require(graph.activeTextInputCaretRect(for: surface))
+    let initial = try #require(graph.activeTextInputSession(for: surface))
+    #expect(initial.purpose == .normal)
     sync()
-    #expect(calls == [.start(initialCaret)])
-    #expect(isStarted)
-    #expect(lastCaret == initialCaret)
+    #expect(calls == [.start(initial)])
+    #expect(lastSession == initial)
 
-    // Re-syncing with the same caret emits nothing.
+    // Re-syncing with the same session emits nothing.
     sync()
     #expect(calls.count == 1)
 
-    // Editing committed text moves the caret -> emits update.
+    // Editing committed text moves the caret -> update.
     #expect(
       ViewWindowHost.dispatchEvent(
         .textCommitted("ab"), to: graph, surfaceID: surface, timestamp: 0.1))
-    let afterCommitCaret = try #require(graph.activeTextInputCaretRect(for: surface))
-    #expect(afterCommitCaret.x > initialCaret.x)
+    let afterCommit = try #require(graph.activeTextInputSession(for: surface))
+    #expect(afterCommit.caretRect.x > initial.caretRect.x)
+    #expect(afterCommit.focusID == initial.focusID)
     sync()
-    #expect(calls == [.start(initialCaret), .update(afterCommitCaret)])
+    #expect(calls == [.start(initial), .update(afterCommit)])
+    #expect(lastSession == afterCommit)
 
-    // Active composition also moves the caret -> emits update.
+    // Active composition moves the caret -> update.
     #expect(
       ViewWindowHost.dispatchEvent(
         .textComposing("zu", selection: nil), to: graph, surfaceID: surface, timestamp: 0.2))
-    let afterComposingCaret = try #require(graph.activeTextInputCaretRect(for: surface))
-    #expect(afterComposingCaret.x > afterCommitCaret.x)
+    let afterComposing = try #require(graph.activeTextInputSession(for: surface))
+    #expect(afterComposing.caretRect.x > afterCommit.caretRect.x)
     sync()
     #expect(
       calls == [
-        .start(initialCaret),
-        .update(afterCommitCaret),
-        .update(afterComposingCaret),
+        .start(initial),
+        .update(afterCommit),
+        .update(afterComposing),
       ])
 
-    // Losing window activation stops the IME session; duplicate syncs stay silent.
+    // The field ended the composition itself: the reset count changed -> reset, even at the same caret.
+    nameSpy.resetToken &+= 1
+    let afterReset = try #require(graph.activeTextInputSession(for: surface))
+    #expect(afterReset.resetToken == 1)
+    sync()
+    #expect(calls.last == .reset(afterReset))
+    #expect(calls.count == 4)
+    #expect(lastSession == afterReset)
+
+    // Tab to the second text input: another field -> reset with its session.
     #expect(
       ViewWindowHost.dispatchEvent(
-        .focusChanged(false), to: graph, surfaceID: surface, timestamp: 0.3))
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.3))
+    let querySession = try #require(graph.activeTextInputSession(for: surface))
+    #expect(querySession.focusID != afterReset.focusID)
+    sync()
+    #expect(calls.last == .reset(querySession))
+    #expect(calls.count == 5)
+
+    // Losing window activation stops the session; duplicate syncs stay silent.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .focusChanged(false), to: graph, surfaceID: surface, timestamp: 0.4))
     sync()
     sync()
     #expect(calls.last == .stop)
-    #expect(calls.count == 4)
-    #expect(!isStarted)
-    #expect(lastCaret == nil)
+    #expect(calls.count == 6)
+    #expect(lastSession == nil)
 
-    // Regaining window activation restarts the session with the current caret.
+    // Regaining window activation starts the session again.
     #expect(
       ViewWindowHost.dispatchEvent(
-        .focusChanged(true), to: graph, surfaceID: surface, timestamp: 0.4))
+        .focusChanged(true), to: graph, surfaceID: surface, timestamp: 0.5))
     sync()
-    #expect(calls.count == 5)
-    #expect(calls.last == .start(afterComposingCaret))
-    #expect(isStarted)
+    #expect(calls.count == 7)
+    #expect(calls.last == .start(querySession))
 
     // Moving focus to the non-text button stops the session.
     #expect(
       ViewWindowHost.dispatchEvent(
-        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.5))
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.6))
     sync()
-    #expect(calls.count == 6)
-    #expect(calls.last == .stop)
-    #expect(!isStarted)
-
-    // Shift+Tab back to the text input restarts, then close (nil caret) stops.
-    #expect(
-      ViewWindowHost.dispatchEvent(
-        .keyDown(.tab, [.shift]), to: graph, surfaceID: surface, timestamp: 0.6))
-    sync()
-    #expect(calls.count == 7)
-    #expect(calls.last == .start(afterComposingCaret))
-    sync(overrideCaret: .some(nil))
     #expect(calls.count == 8)
     #expect(calls.last == .stop)
-    #expect(!isStarted)
-    #expect(lastCaret == nil)
+
+    // Shift+Tab back to the text input restarts, then close (nil session) stops.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, [.shift]), to: graph, surfaceID: surface, timestamp: 0.7))
+    sync()
+    #expect(calls.count == 9)
+    #expect(calls.last == .start(querySession))
+    sync(session: .some(nil))
+    #expect(calls.count == 10)
+    #expect(calls.last == .stop)
+    #expect(lastSession == nil)
+    sync(session: .some(nil))
+    #expect(calls.count == 10)
+  }
+
+  @Test
+  func
+    `syncTextInput resets when the purpose changes and sends no surrounding text for a password`()
+    throws
+  {
+    let plainSpy = TextInputSpy()
+    let secretSpy = TextInputSpy()
+    secretSpy.purpose = .password
+    secretSpy.surrounding = TextInputSurroundingText(text: "hunter2", cursorUTF8: 7, anchorUTF8: 0)
+    let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
+    let surface = graph.addSurface(
+      HStack(spacing: 8) {
+        SpyTextInputControl(label: "Plain", spy: plainSpy)
+        SpyTextInputControl(label: "Secret", spy: secretSpy)
+      })
+    _ = graph.render(surface: surface, in: Size(width: 360, height: 60))
+
+    var lastSession: TextInputSession?
+    var calls: [SessionCall] = []
+    func sync() {
+      ViewWindowHost.syncTextInput(
+        session: graph.activeTextInputSession(for: surface),
+        lastSession: &lastSession,
+        start: { calls.append(.start($0)) },
+        update: { calls.append(.update($0)) },
+        reset: { calls.append(.reset($0)) },
+        stop: { calls.append(.stop) })
+    }
+
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.0))
+    sync()
+    let plain = try #require(graph.activeTextInputSession(for: surface))
+    #expect(calls == [.start(plain)])
+
+    // Tab to the password field: its session has another purpose, no surrounding text, and resets the platform.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.1))
+    let secret = try #require(graph.activeTextInputSession(for: surface))
+    #expect(secret.purpose == .password)
+    #expect(secret.surroundingText == nil)
+    #expect(secret.focusID != plain.focusID)
+    sync()
+    #expect(calls.last == .reset(secret))
+
+    // With the same field, purpose and reset count, a moved caret is an update even for a password.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .textCommitted("x"), to: graph, surfaceID: surface, timestamp: 0.2))
+    let moved = try #require(graph.activeTextInputSession(for: surface))
+    #expect(moved.surroundingText == nil)
+    sync()
+    #expect(calls.last == .update(moved))
+  }
+
+  @Test func `syncTextInput resets when focus moves from a TextField to a SecureField`() throws {
+    var name = ""
+    var secret = ""
+    let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
+    let surface = graph.addSurface(
+      VStack(spacing: 8) {
+        TextField("Name", text: Binding(get: { name }, set: { name = $0 }))
+          .frame(width: 200, height: 22)
+        SecureField("Password", text: Binding(get: { secret }, set: { secret = $0 }))
+          .frame(width: 200, height: 22)
+      })
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 60))
+
+    var lastSession: TextInputSession?
+    var calls: [SessionCall] = []
+    func sync() {
+      ViewWindowHost.syncTextInput(
+        session: graph.activeTextInputSession(for: surface),
+        lastSession: &lastSession,
+        start: { calls.append(.start($0)) },
+        update: { calls.append(.update($0)) },
+        reset: { calls.append(.reset($0)) },
+        stop: { calls.append(.stop) })
+    }
+
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.0))
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .textCommitted("Ada"), to: graph, surfaceID: surface, timestamp: 0.1))
+    sync()
+    let nameSession = try #require(graph.activeTextInputSession(for: surface))
+    #expect(nameSession.purpose == .normal)
+    #expect(nameSession.surroundingText?.text == "Ada")
+    #expect(calls == [.start(nameSession)])
+
+    // Tab to the password field: the session is reset for its purpose, and the input method is given no surrounding text
+    // even once the secret grows.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .keyDown(.tab, []), to: graph, surfaceID: surface, timestamp: 0.2))
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .textCommitted("s3cret"), to: graph, surfaceID: surface, timestamp: 0.3))
+    #expect(secret == "s3cret")
+    sync()
+    let secretSession = try #require(graph.activeTextInputSession(for: surface))
+    #expect(secretSession.purpose == .password)
+    #expect(secretSession.surroundingText == nil)
+    #expect(calls.last == .reset(secretSession))
+    #expect(calls.count == 2)
+
+    // The caret moves with the typing: an update, still without surrounding text.
+    #expect(
+      ViewWindowHost.dispatchEvent(
+        .textCommitted("!"), to: graph, surfaceID: surface, timestamp: 0.4))
+    sync()
+    let moved = try #require(graph.activeTextInputSession(for: surface))
+    #expect(moved.surroundingText == nil)
+    #expect(moved.caretRect.x > secretSession.caretRect.x)
+    #expect(calls.last == .update(moved))
+    #expect(calls.count == 3)
   }
 }

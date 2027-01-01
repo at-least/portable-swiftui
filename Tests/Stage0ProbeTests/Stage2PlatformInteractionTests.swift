@@ -116,6 +116,42 @@ private let minimalSpaceKeymap = """
   };
   """
 
+/// A keymap with the acute dead key, which only the locale's compose table turns into a character.
+private let deadKeyKeymap = """
+  xkb_keymap {
+    xkb_keycodes "(unnamed)" {
+      minimum = 8;
+      maximum = 255;
+      <ESC>  = 9;
+      <E>    = 26;
+      <LCTL> = 37;
+      <DEAD> = 100;
+    };
+    xkb_types "(unnamed)" {
+      type "ONE_LEVEL" {
+        modifiers = none;
+        level_name[Level1] = "Any";
+      };
+      type "TWO_LEVEL" {
+        modifiers = Shift;
+        map[Shift] = Level2;
+        level_name[Level1] = "Base";
+        level_name[Level2] = "Shift";
+      };
+    };
+    xkb_compatibility "(unnamed)" {
+      interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
+    };
+    xkb_symbols "(unnamed)" {
+      key <ESC>  { [ Escape ] };
+      key <E>    { type = "TWO_LEVEL", [ e, E ] };
+      key <DEAD> { [ dead_acute ] };
+      key <LCTL> { [ Control_L ] };
+      modifier_map Control { <LCTL> };
+    };
+  };
+  """
+
 @MainActor
 @Suite(.serialized)
 struct Stage2PlatformInteractionTests {
@@ -135,6 +171,55 @@ struct Stage2PlatformInteractionTests {
     keyboard.applyModifiers(depressed: 0x04, latched: 0, locked: 0, group: 0)
     let ctrlPressEvents = keyboard.handleKey(evdevKeycode: 57, pressed: true)
     #expect(ctrlPressEvents == [.keyDown(.space, [.control])])
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func waylandKeyboardComposesADeadKeyWithTheLocaleComposeTable() throws {
+    let keyboard = try WaylandKeyboard()
+    // Debian's libx11-data holds the Compose files under /usr/share/X11/locale, which weston and labwc pull in.
+    #expect(
+      keyboard.hasComposeTable,
+      "xkbcommon found no compose table for the locale; the Compose files of /usr/share/X11/locale are missing"
+    )
+    #expect(keyboard.loadKeymap(string: deadKeyKeymap))
+    // Linux evdev codes: <DEAD> is xkb keycode 100 (evdev 92), <E> is xkb keycode 26 (evdev 18).
+    let deadKey: UInt32 = 92
+    let eKey: UInt32 = 18
+
+    // The dead key alone commits nothing: it waits for the key it composes with.
+    #expect(keyboard.handleKey(evdevKeycode: deadKey, pressed: true).isEmpty)
+    #expect(keyboard.handleKey(evdevKeycode: deadKey, pressed: false).isEmpty)
+
+    // The key it was waiting for: "é" is committed, and the key after it is itself again.
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("é")])
+    _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
+    _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
+
+    // Shift pressed while the dead key waits keeps it waiting: the shifted key composes "É".
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: true)
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
+    keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0)  // Shift_L
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("É")])
+    _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
+    keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0)
+
+    // A key that composes nothing with the dead key cancels the sequence, and commits nothing itself.
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: true)
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
+    // <ESC> is xkb keycode 9, evdev 1.
+    #expect(keyboard.handleKey(evdevKeycode: 1, pressed: true) == [.keyDown(.escape, [])])
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
+    _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
+
+    // Control pressed while the dead key waits drops it: the key under Control is not composed, nor is the next one.
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: true)
+    _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
+    keyboard.applyModifiers(depressed: 0x04, latched: 0, locked: 0, group: 0)  // Control_L
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true).isEmpty)
+    _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
+    keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0)
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
   }
 
   @Test func viewWindowHostForwardsPointerHoverPressDragReleaseAndLeave() throws {

@@ -129,3 +129,88 @@ public struct Win32SurrogateAssembler: Hashable, Sendable {
     pendingHighSurrogate = nil
   }
 }
+
+/// What `Window` and the Win32 message loop compute for IMM32 from values of `SwiftOneUI`, in pure Swift, so that both
+/// systems test them.
+public enum Win32ImeMapping: Sendable {
+  /// `ISC_SHOWUICOMPOSITIONWINDOW`: the `WM_IME_SETCONTEXT` flag that asks the system to draw its own composition
+  /// window over the preedit the field draws itself.
+  public static let iscShowUICompositionWindow: Int64 = 0x8000_0000
+
+  /// `WM_IME_SETCONTEXT`'s `lParam` without the flag that shows the system's composition window; every other bit, the
+  /// ones that say which parts of the UI the context shows, stays as it was.
+  public static func strippedSetContextLParam(_ lParam: Int64) -> Int64 {
+    lParam & ~iscShowUICompositionWindow
+  }
+
+  /// The caret rectangle in surface points, scaled to the window's pixels, as the `RECT` (left, top, right, bottom) that
+  /// `CFS_EXCLUDE` keeps the candidate window out of. A caret of no width or height, or beyond a quarter of the pixels
+  /// per point, still gives a rectangle of at least one pixel, so the candidate window has a place to stand.
+  public static func candidateExcludeRect(
+    caretInSurface: Rect, scale: Double
+  ) -> (left: Int32, top: Int32, right: Int32, bottom: Int32) {
+    let pixelsPerPoint = max(scale, 0.25)
+    let left = Int32((caretInSurface.x * pixelsPerPoint).rounded())
+    let top = Int32((caretInSurface.y * pixelsPerPoint).rounded())
+    let width = max(1, Int32((caretInSurface.width * pixelsPerPoint).rounded()))
+    let height = max(1, Int32((caretInSurface.height * pixelsPerPoint).rounded()))
+    return (left: left, top: top, right: left + width, bottom: top + height)
+  }
+
+  /// `ATTR_TARGET_CONVERTED`: a character the input method is converting, as the one a candidate list picks for.
+  static let attrTargetConverted: UInt8 = 0x01
+  /// `ATTR_TARGET_NOTCONVERTED`: a character the input method is converting, before its reading is chosen.
+  static let attrTargetNotConverted: UInt8 = 0x03
+
+  /// The range of the composition `text` that the input method is converting: the first run of `attributes`, one byte
+  /// per UTF-16 code unit of `text`, whose byte is `ATTR_TARGET_CONVERTED` or `ATTR_TARGET_NOTCONVERTED`. Its ends are
+  /// clamped to `text` and rounded up to the end of the character they fall inside. With no such run, the collapsed
+  /// caret at UTF-16 code unit `utf16Cursor`, when it is given and not negative; otherwise `nil`.
+  public static func compositionSelection(
+    attributes: [UInt8], utf16Cursor: Int32?, in text: String
+  ) -> TextRange? {
+    let unitCount = text.utf16.count
+    var runStart: Int?
+    var runEnd: Int?
+    for (offset, attribute) in attributes.enumerated() where offset < unitCount {
+      guard attribute == attrTargetConverted || attribute == attrTargetNotConverted else {
+        if runStart != nil { break }
+        continue
+      }
+      if runStart == nil { runStart = offset }
+      runEnd = offset + 1
+    }
+    if let runStart, let runEnd,
+      let start = position(utf16Offset: runStart, in: text),
+      let end = position(utf16Offset: runEnd, in: text)
+    {
+      return TextRange(start, end)
+    }
+    guard let utf16Cursor, utf16Cursor >= 0,
+      let caret = position(utf16Offset: Int(utf16Cursor), in: text)
+    else {
+      return nil
+    }
+    return TextRange(caret, caret)
+  }
+
+  /// The place in `text` at UTF-16 code unit `offset`, clamped to its end: the end of the character that the place
+  /// falls inside, so that a surrogate pair or a combining sequence is never cut. `nil` when `offset` is negative.
+  private static func position(utf16Offset offset: Int, in text: String) -> TextPosition? {
+    guard offset >= 0 else { return nil }
+    let unitCount = text.utf16.count
+    let place = try? TextPosition(UTF16Offset(min(offset, unitCount)), in: text)
+    let scalarAligned: TextPosition
+    if let place {
+      scalarAligned = place
+    } else if offset < unitCount,
+      let next = try? TextPosition(UTF16Offset(offset + 1), in: text)
+    {
+      // Inside a surrogate pair: its end.
+      scalarAligned = next
+    } else {
+      scalarAligned = TextPosition(endOf: text)
+    }
+    return (try? scalarAligned.roundedUpToCaretStop(in: text)) ?? scalarAligned
+  }
+}
