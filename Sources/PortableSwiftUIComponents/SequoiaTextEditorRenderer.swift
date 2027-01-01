@@ -57,13 +57,11 @@ public struct SequoiaTextEditorRenderer: Sendable {
   /// The shortest thumb the scrollbar shows, so that it stays a holdable pill however long the text grows.
   public static let minimumThumbHeight: Double = 16
 
-  /// The height of one line in `style`: the calibrated Sequoia line height, or what the measurer gives a line when that
-  /// is taller, so that the glyphs of a line never reach into the next.
+  /// The height of one line in `style`: what the measurer gives a line of an M, and at least the font size, so that
+  /// the glyphs of a line never reach into the next.
   @MainActor
   public static func lineHeight(for style: TextStyle, textMeasurer: any TextMeasurer) -> Double {
-    max(
-      sequoiaControlLineHeight(for: style.size),
-      textMeasurer.measure("M", style: style, proposedWidth: nil).height)
+    max(style.size, textMeasurer.measure("M", style: style, proposedWidth: nil).height)
   }
 
   /// The viewport of an editor drawn in `frame`: the frame inset by the text padding, never of negative size.

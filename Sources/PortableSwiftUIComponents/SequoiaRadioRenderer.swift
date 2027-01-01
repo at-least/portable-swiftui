@@ -39,17 +39,20 @@ public struct RenderedRadioGroup: Hashable, Sendable {
   }
 }
 
-/// Pure-Swift renderer for a single macOS 15 Sequoia radio button and its label.
+/// Pure-Swift renderer for a single macOS 15 Sequoia radio button and its label, whose capital letters are centered
+/// beside the button by what the `textMeasurer` given to `render` measures of them.
 public struct SequoiaRadioRenderer: Sendable {
   public init() {}
 
+  @MainActor
   public func render(
     label: String,
     isSelected: Bool,
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
-    theme: SequoiaTheme = .light
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let metrics = theme.metrics(for: size)
     let diameter = metrics.checkboxSize
@@ -115,12 +118,13 @@ public struct SequoiaRadioRenderer: Sendable {
       let textX = circleRect.maxX + labelGap
       let textWidth = max(0, frame.maxX - textX)
       if textWidth > 0 {
-        let textY = frame.y + max(0, (frame.height - metrics.fontSize) * 0.5)
         let textStyle = TextStyle(
           families: theme.typography.families,
           size: metrics.fontSize,
           weight: .regular,
           color: state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary)
+        let textMetrics = textMeasurer.measureMetrics(label, style: textStyle, proposedWidth: nil)
+        let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
         ops.append(.text(label, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
     }
@@ -184,7 +188,8 @@ public struct SequoiaRadioRenderer: Sendable {
   }
 }
 
-/// Pure-Swift layout, hit-tester, and renderer for vertical or horizontal macOS 15 Sequoia radio groups.
+/// Pure-Swift layout, hit-tester, and renderer for vertical or horizontal macOS 15 Sequoia radio groups, each option
+/// drawn by `SequoiaRadioRenderer` with the `textMeasurer` given to `render`.
 public struct SequoiaRadioGroupRenderer: Sendable {
   public init() {}
 
@@ -236,6 +241,7 @@ public struct SequoiaRadioGroupRenderer: Sendable {
     return nil
   }
 
+  @MainActor
   public func render(
     label: String,
     options: [SequoiaRadioOption],
@@ -248,7 +254,8 @@ public struct SequoiaRadioGroupRenderer: Sendable {
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
-    theme: SequoiaTheme = .light
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> RenderedRadioGroup {
     let rects = optionRects(count: options.count, axis: axis, spacing: spacing, in: frame)
     let itemRenderer = SequoiaRadioRenderer()
@@ -274,7 +281,8 @@ public struct SequoiaRadioGroupRenderer: Sendable {
         size: size,
         state: optionState,
         frame: rect,
-        theme: theme)
+        theme: theme,
+        textMeasurer: textMeasurer)
       ops.append(contentsOf: rendered.drawOps)
       optionA11y.append(rendered.accessibility)
     }

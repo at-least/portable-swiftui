@@ -3,31 +3,39 @@ import PortableSwiftUIComponents
 import Testing
 
 @Suite struct SequoiaRadioAndMaterialTests {
+  @MainActor
   @Test func `radio renderer covers light and dark modes, selection, active, focus, and disabled`()
   {
     let renderer = SequoiaRadioRenderer()
+    let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 10, y: 20, width: 140, height: 22)
 
     let unselectedLight = renderer.render(
-      label: "Automatic", isSelected: false, state: .normal, frame: frame, theme: .light)
+      label: "Automatic", isSelected: false, state: .normal, frame: frame, theme: .light,
+      textMeasurer: measurer)
     let selectedLight = renderer.render(
-      label: "Automatic", isSelected: true, state: .normal, frame: frame, theme: .light)
+      label: "Automatic", isSelected: true, state: .normal, frame: frame, theme: .light,
+      textMeasurer: measurer)
     let selectedDark = renderer.render(
-      label: "Automatic", isSelected: true, state: .normal, frame: frame, theme: .dark)
+      label: "Automatic", isSelected: true, state: .normal, frame: frame, theme: .dark,
+      textMeasurer: measurer)
     let inactiveSelected = renderer.render(
       label: "Automatic", isSelected: true,
-      state: ControlState(isFocused: true, appearsActive: false), frame: frame, theme: .light)
+      state: ControlState(isFocused: true, appearsActive: false), frame: frame, theme: .light,
+      textMeasurer: measurer)
     let focusedSelected = renderer.render(
       label: "Automatic", isSelected: true,
-      state: ControlState(isFocused: true, appearsActive: true), frame: frame, theme: .light)
+      state: ControlState(isFocused: true, appearsActive: true), frame: frame, theme: .light,
+      textMeasurer: measurer)
     let disabledSelected = renderer.render(
-      label: "Automatic", isSelected: true, state: .disabled, frame: frame, theme: .light)
+      label: "Automatic", isSelected: true, state: .disabled, frame: frame, theme: .light,
+      textMeasurer: measurer)
     let hoveredUnselected = renderer.render(
       label: "Automatic", isSelected: false,
-      state: ControlState(isHovered: true), frame: frame, theme: .light)
+      state: ControlState(isHovered: true), frame: frame, theme: .light, textMeasurer: measurer)
     let pressedSelected = renderer.render(
       label: "Automatic", isSelected: true,
-      state: ControlState(isPressed: true), frame: frame, theme: .light)
+      state: ControlState(isPressed: true), frame: frame, theme: .light, textMeasurer: measurer)
 
     // Accessibility metadata matches button role and selected/unselected value.
     #expect(unselectedLight.accessibility.role == .button)
@@ -80,6 +88,7 @@ import Testing
     #expect(selectedLight.drawOps.snapshot != disabledSelected.drawOps.snapshot)
   }
 
+  @MainActor
   @Test
   func
     `radio group lays out vertical and horizontal stacks with accurate hit rects and per-option states`()
@@ -134,7 +143,8 @@ import Testing
       spacing: 6,
       state: ControlState(isFocused: true),
       frame: verticalFrame,
-      theme: .light)
+      theme: .light,
+      textMeasurer: FixedWidthTextMeasurer())
 
     #expect(rendered.accessibility.role == .group)
     #expect(rendered.accessibility.label == "Mode")

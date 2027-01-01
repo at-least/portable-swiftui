@@ -95,6 +95,7 @@ import Testing
     #expect(lightLights.inactiveFill != darkLights.inactiveFill)
   }
 
+  @MainActor
   @Test func `theme tokens expose valid opacities and propagate into blurShadow and squircle ops`()
   {
     let light = SequoiaTheme.light
@@ -113,7 +114,7 @@ import Testing
 
     let buttonOps = SequoiaButtonRenderer().render(
       title: "OK", style: .borderedProminent, frame: Rect(x: 0, y: 0, width: 64, height: 22),
-      theme: dark
+      theme: dark, textMeasurer: FixedWidthTextMeasurer()
     ).drawOps
     let shadowMatchesTheme = buttonOps.contains {
       if case .blurShadow(_, _, let continuous, _, _, _, let color) = $0 {

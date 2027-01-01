@@ -61,6 +61,7 @@ struct TitleButton: CustomPrimitiveView {
   var action: @MainActor () -> Void
 
   @Environment(\.buttonStyle) private var buttonStyle
+  @State private var measurerBox = TextMeasurerBox()
 
   var isFocusable: Bool { true }
 
@@ -69,6 +70,7 @@ struct TitleButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
+    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     let textWidth: Double
@@ -127,7 +129,8 @@ struct TitleButton: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment))
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer)
   }
 }
 
@@ -192,6 +195,8 @@ struct ButtonChrome: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment))
+      theme: resolvedSequoiaTheme(in: environment),
+      // The chrome draws no title, so nothing is measured of it.
+      textMeasurer: FixedWidthTextMeasurer())
   }
 }

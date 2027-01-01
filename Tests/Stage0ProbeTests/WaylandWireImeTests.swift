@@ -23,14 +23,16 @@ struct WaylandWireImeTests {
     #expect(try report.text("driver") == "wayland")
 
     // 1. The focus of the Note field reaches the input method as an activation, with the caret's rectangle in
-    //    surface coordinates: the caret's place in the content, the 28 pt titlebar above it. labwc places the popup
-    //    under the caret, so the rectangle it sends comes relative to the popup.
+    //    surface coordinates: the caret's place in the content (its bottom on the text's line, a fraction of a point
+    //    down), the 28 pt titlebar above it, both floored to the whole points of the wire's rectangle. labwc places the
+    //    popup under the caret, so the rectangle it sends comes relative to the popup.
     #expect(try report.text("activated") == "true")
     let caretY = try report.number("caret_y")
     let titlebar = try report.number("titlebar_height")
     let cursorY = try report.number("cursor_rect_y")
     #expect(titlebar == 28)
-    #expect(cursorY == caretY + titlebar)
+    #expect(caretY != caretY.rounded(.down))
+    #expect(cursorY == (caretY + titlebar).rounded(.down))
     let cursor = try report.text("cursor_rect").split(separator: ",").compactMap { Int($0) }
     let popup = try report.text("ime_rect").split(separator: ",").compactMap { Int($0) }
     #expect(cursor.count == 4)
@@ -44,12 +46,12 @@ struct WaylandWireImeTests {
       let same = ".set_cursor_rectangle(\(cursor[0]), \(cursor[1]), \(cursor[2]), \(cursor[3]))"
       #expect(sent("set_cursor_rectangle", in: report).contains { $0.contains(same) })
     }
-    // Every cursor rectangle the client sent lies below the titlebar: the fields are all below it in the content.
+    // Every cursor rectangle the client sent lies at or below the Note field's caret, the highest of them.
     let sentYs = sent("set_cursor_rectangle", in: report).compactMap {
       Int($0.firstMatch(of: cursorRectangle)?.output.2 ?? "-1")
     }
     #expect(!sentYs.isEmpty)
-    #expect(sentYs.allSatisfy { Double($0) >= titlebar + caretY })
+    #expect(sentYs.allSatisfy { Double($0) >= (caretY + titlebar).rounded(.down) })
 
     // 2. and 3. Preedits cross as sent: Bopomofo, then one with a 4-byte character.
     #expect(try report.text("preedit_bopomofo") == "ㄋㄧˇ")

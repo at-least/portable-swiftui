@@ -7,13 +7,15 @@ public enum SequoiaToggleStyle: String, CaseIterable, Hashable, Sendable {
 }
 
 /// Pure-Swift renderer for macOS 15 Sequoia switches and checkboxes, supporting continuous `thumbProgress` (`0...1`)
-/// for smooth transitions driven by `AnimationTicker`.
+/// for smooth transitions driven by `AnimationTicker`. The label's capital letters are centered beside the indicator by
+/// what the `textMeasurer` given to `render` measures of them.
 public struct SequoiaToggleRenderer: Sendable {
   /// The space between the indicator and the label beside it.
   public static let labelGap: Double = 6
 
   public init() {}
 
+  @MainActor
   public func render(
     label: String,
     isOn: Bool,
@@ -22,7 +24,8 @@ public struct SequoiaToggleRenderer: Sendable {
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
-    theme: SequoiaTheme = .light
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let progress = min(1, max(0, thumbProgress ?? (isOn ? 1 : 0)))
     let metrics = theme.metrics(for: size)
@@ -53,12 +56,13 @@ public struct SequoiaToggleRenderer: Sendable {
       let textX = indicatorMaxX + Self.labelGap
       let textWidth = max(0, frame.maxX - textX)
       if textWidth > 0 {
-        let textY = frame.y + max(0, (frame.height - metrics.fontSize) * 0.5)
         let textStyle = TextStyle(
           families: theme.typography.families,
           size: metrics.fontSize,
           weight: .regular,
           color: state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary)
+        let textMetrics = textMeasurer.measureMetrics(label, style: textStyle, proposedWidth: nil)
+        let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
         ops.append(.text(label, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
     }

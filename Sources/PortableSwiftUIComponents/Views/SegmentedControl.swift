@@ -8,6 +8,7 @@ public struct SegmentedControl: CustomPrimitiveView {
   public var selectedIndex: Binding<Int>
 
   @State private var pressedIndex: Int?
+  @State private var measurerBox = TextMeasurerBox()
 
   public init(
     label: String = "",
@@ -26,6 +27,7 @@ public struct SegmentedControl: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
+    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     guard !segments.isEmpty else { return Size(width: 0, height: metrics.height) }
@@ -60,7 +62,8 @@ public struct SegmentedControl: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer
     ).drawOps
   }
 
@@ -78,7 +81,8 @@ public struct SegmentedControl: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer
     ).accessibility
   }
 

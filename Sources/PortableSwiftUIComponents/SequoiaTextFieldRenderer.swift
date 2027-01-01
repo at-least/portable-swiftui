@@ -128,17 +128,16 @@ public struct SequoiaTextFieldRenderer: Sendable {
       color: textColor)
     let dotMetrics = Self.secureDotMetrics(fontSize: metrics.fontSize)
 
-    let lineHeight = max(
-      metrics.fontSize,
-      textMeasurer.measure(
-        (showPlaceholder || isSecure) ? "M" : text,
-        style: textStyle,
-        proposedWidth: nil
-      ).height)
-    let textY = frame.y + max(0, (frame.height - lineHeight) * 0.5)
+    // The text is centered by its capital letters. The caret and the selection stand on the bottom of the text's line,
+    // as high as that line and no higher than the frame lets.
+    let textMetrics = textMeasurer.measureMetrics(
+      (showPlaceholder || isSecure) ? "M" : text, style: textStyle, proposedWidth: nil)
+    let baselineY = frame.y + (frame.height + textMetrics.capHeight) / 2
+    let textY = baselineY - textMetrics.firstBaseline
+    let lineHeight = max(metrics.fontSize, textMetrics.size.height)
     let caretWidth = 1.5
     let caretHeight = min(max(0, frame.height - 6), max(metrics.fontSize + 2, lineHeight))
-    let caretY = frame.y + max(0, (frame.height - caretHeight) * 0.5)
+    let caretY = baselineY + (textMetrics.size.height - textMetrics.firstBaseline) - caretHeight
 
     let caretOffsetX =
       showPlaceholder

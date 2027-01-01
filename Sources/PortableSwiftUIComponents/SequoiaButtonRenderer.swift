@@ -14,8 +14,10 @@ public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
 public struct SequoiaButtonRenderer: Sendable {
   public init() {}
 
-  /// Draws the button titled `title` in `frame`. A `role` of `.destructive` recolors the fill of a prominent button and
-  /// the title of a bordered or plain one, as `SequoiaButtonStyle` says; `.cancel` and `nil` look the same.
+  /// Draws the button titled `title` in `frame`, the title's capital letters centered in it by what `textMeasurer`
+  /// measures of them. A `role` of `.destructive` recolors the fill of a prominent button and the title of a bordered or
+  /// plain one, as `SequoiaButtonStyle` says; `.cancel` and `nil` look the same.
+  @MainActor
   public func render(
     title: String,
     style: SequoiaButtonStyle = .bordered,
@@ -23,7 +25,8 @@ public struct SequoiaButtonRenderer: Sendable {
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
-    theme: SequoiaTheme = .light
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let metrics = theme.metrics(for: size)
     let cornerRadius = theme.radii.control(for: size)
@@ -79,8 +82,8 @@ public struct SequoiaButtonRenderer: Sendable {
         color: textColor)
       let textX = frame.x + metrics.horizontalPadding
       let textWidth = max(0, frame.width - metrics.horizontalPadding * 2)
-      let lineHeight = sequoiaControlLineHeight(for: metrics.fontSize)
-      let textY = frame.y + max(0, (frame.height - lineHeight) * 0.5)
+      let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
+      let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
     }
 

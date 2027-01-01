@@ -1,11 +1,16 @@
 import CImpeller
 
 /// What Impeller measured of one line of a paragraph, copied out of its line metrics.
+///
+/// A line's glyphs are drawn with their baseline at `ascent.rounded()` below the line's own top, which is the sum of
+/// the heights of the lines before it. `baseline` is not where they are drawn: it holds the excess of the rounding of
+/// `height` too, which puts it 0.65 pt below the drawn baseline of Inter at 11 pt, and 0.9 pt above it at 17 pt.
 public struct LineMetrics: Hashable, Sendable {
   public var unscaledAscent: Double
   public var ascent: Double
   public var descent: Double
-  /// From the paragraph's top down to the line's baseline.
+  /// From the paragraph's top down to where the line metrics put the line's baseline, which is below where its glyphs
+  /// are drawn (see `LineMetrics`).
   public var baseline: Double
   public var isHardBreak: Bool
   public var width: Double
@@ -16,7 +21,8 @@ public struct LineMetrics: Hashable, Sendable {
   public var endExcludingWhitespace: Int
   public var endIncludingNewline: Int
 
-  /// From the paragraph's top down to the line's.
+  /// From the paragraph's top down to the line, as its metrics count it: `baseline` less `ascent`, so with the excess
+  /// of its own height's rounding in it and without that of the lines before.
   public var top: Double { baseline - ascent }
 }
 

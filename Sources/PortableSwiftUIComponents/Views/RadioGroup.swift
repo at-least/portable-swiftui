@@ -10,6 +10,7 @@ public struct RadioGroup: CustomPrimitiveView {
   public var spacing: Double
 
   @State private var pressedID: String?
+  @State private var measurerBox = TextMeasurerBox()
 
   public init(
     label: String = "",
@@ -32,6 +33,7 @@ public struct RadioGroup: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
+    measurerBox.measurer = textMeasurer
     guard !options.isEmpty else { return Size(width: 0, height: 0) }
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
@@ -81,7 +83,8 @@ public struct RadioGroup: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer
     ).drawOps
   }
 
@@ -102,7 +105,8 @@ public struct RadioGroup: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer
     ).accessibility
   }
 

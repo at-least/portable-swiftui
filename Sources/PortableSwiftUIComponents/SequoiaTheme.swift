@@ -463,8 +463,3 @@ public struct SequoiaTheme: Hashable, Sendable {
       inactiveBorder: inactiveBorder)
   }
 }
-
-/// Line height calibrated to macOS 15.7.7 `NSFont.preferredFont` metrics (13 pt -> 16 pt, 11 pt -> 14 pt, 10 pt -> 13 pt).
-package func sequoiaControlLineHeight(for fontSize: Double) -> Double {
-  (fontSize * 1.23).rounded(.up)
-}

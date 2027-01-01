@@ -1,9 +1,11 @@
+import Impeller
 import PortableSwiftUI
-import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
-private let black = Color(red: 0, green: 0, blue: 0)
+@testable import PortableSwiftUIImpeller
+
+private let black = PortableSwiftUI.Color(red: 0, green: 0, blue: 0)
 
 /// P0-3, as an editor asks it: the caret and the selection of the same texts.
 @MainActor
@@ -14,7 +16,7 @@ struct TextLayoutTests {
       fonts: try TestFonts.registry())
   }
 
-  private func carets(_ layout: TextLayout) throws -> [Rect] {
+  private func carets(_ layout: TextLayout) throws -> [PortableSwiftUI.Rect] {
     var position = TextPosition.start
     var rects = [layout.caretRect(at: position)]
     while position < TextPosition(endOf: layout.text) {
@@ -96,6 +98,37 @@ struct TextLayoutTests {
     let text = try layout("Greet\n")
     #expect(text.selectionRects(for: try range(2, 2, in: text.text)) == [])
     #expect(text.selectionRects(for: try range(5, 6, in: text.text)) == [])
+  }
+
+  /// A caret and a selection stand around the baseline Impeller draws, a line's `ascent` rounded below the line's top,
+  /// and not around the `baseline` of its line metrics, which lies 0.65 to 0.9 pt off for Inter at 11 and 17 pt.
+  @Test(arguments: [11.0, 13, 17])
+  func theCaretStandsAscentAboveTheDrawnBaseline(size: Double) throws {
+    let layout = try TextLayout(
+      "Hg\nHg\nHg", style: TextStyle(families: [TestFonts.inter], size: size, color: black),
+      width: 1_000, fonts: try TestFonts.registryWithInter())
+    let lines = try layout.paragraph.lineMetrics()
+    #expect(lines.count == 3)
+    #expect(layout.firstBaseline == lines[0].ascent.rounded())
+    #expect(lines[0].baseline != lines[0].ascent.rounded())
+
+    var top = 0.0
+    for (index, line) in lines.enumerated() {
+      // The caret's top is `ascent` above the drawn baseline, and it is the line's height tall.
+      let expectedY = top + line.ascent.rounded() - line.ascent
+      #expect(
+        layout.caretRect(at: try TextPosition(UTF16Offset(3 * index), in: layout.text)).y
+          == expectedY)
+      #expect(
+        layout.caretRect(at: try TextPosition(UTF16Offset(3 * index + 2), in: layout.text)).y
+          == expectedY)
+      let selection = layout.selectionRects(
+        for: try range(3 * index, 3 * index + 2, in: layout.text))
+      #expect(selection.count == 1)
+      #expect(selection.first?.y == expectedY)
+      #expect(selection.first?.height == line.height)
+      top += line.height
+    }
   }
 
   @Test(arguments: ["Greet", "哈囉世界", "fi fl ->", "A👨‍👩‍👧‍👦B", "שלום"])

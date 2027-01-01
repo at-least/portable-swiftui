@@ -45,6 +45,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
     return min(count - 1, max(0, rawIndex))
   }
 
+  /// Each segment's title has its capital letters centered in the segment by what `textMeasurer` measures of them.
+  @MainActor
   public func render(
     label: String,
     segments: [String],
@@ -54,7 +56,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
-    theme: SequoiaTheme = .light
+    theme: SequoiaTheme = .light,
+    textMeasurer: any TextMeasurer
   ) -> RenderedSegmentedControl {
     let metrics = theme.metrics(for: size)
     let outerRadius = theme.radii.control(for: size)
@@ -180,8 +183,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
           color: color)
         let textX = seg.x + horizontalPad
         let textWidth = max(0, seg.width - horizontalPad * 2)
-        let lineHeight = sequoiaControlLineHeight(for: metrics.fontSize)
-        let textY = seg.y + max(0, (seg.height - lineHeight) * 0.5)
+        let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
+        let textY = seg.y + (seg.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
         ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }
 

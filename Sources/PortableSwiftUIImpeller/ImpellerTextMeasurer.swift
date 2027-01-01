@@ -14,7 +14,7 @@ public final class ImpellerTextMeasurer: TextMeasurer {
 
   private let fonts: FontRegistry
   private let maxEntries: Int
-  private var cache: [CacheKey: Size] = [:]
+  private var cache: [CacheKey: TextMetrics] = [:]
   private var insertionOrder: [CacheKey] = []
   private var recordedError: (any Error)?
 
@@ -23,24 +23,37 @@ public final class ImpellerTextMeasurer: TextMeasurer {
     self.maxEntries = max(1, maxEntries)
   }
 
-  public func measure(_ text: String, style: TextStyle, proposedWidth: Double?) -> Size {
+  /// The text's size, where its first line's baseline is drawn (`TextLayout.firstBaseline`), and the cap height of
+  /// its style's first family, which stands for the whole line where a Latin family is followed by others.
+  public func measureMetrics(_ text: String, style: TextStyle, proposedWidth: Double?)
+    -> TextMetrics
+  {
     let wrapWidth = (proposedWidth.flatMap { $0.isFinite ? max(1, $0) : nil }) ?? 1_000_000
     let key = CacheKey(text: text, style: style, wrapWidthBits: wrapWidth.bitPattern)
     if let cached = cache[key] {
       return cached
     }
+    let capHeight = fonts.capHeightRatio(of: style.families.first ?? "") * style.size
 
     do {
       let layout = try TextLayout(text, style: style, width: wrapWidth, fonts: fonts)
       // Round width up to whole points so SceneEncoder never re-wraps from float precision drift.
       let measured = Size(width: layout.width.rounded(.up), height: layout.height)
-      store(measured, for: key)
-      return measured
+      let metrics = TextMetrics(
+        size: measured,
+        // A text of no line, as an empty one, has no baseline: that of a line of the style's size.
+        firstBaseline: layout.firstBaseline ?? (style.size * 0.8).rounded(),
+        capHeight: capHeight)
+      store(metrics, for: key)
+      return metrics
     } catch {
       if recordedError == nil {
         recordedError = error
       }
-      return Size(width: 0, height: style.size)
+      return TextMetrics(
+        size: Size(width: 0, height: style.size),
+        firstBaseline: (style.size * 0.8).rounded(),
+        capHeight: capHeight)
     }
   }
 
@@ -51,9 +64,9 @@ public final class ImpellerTextMeasurer: TextMeasurer {
     throw error
   }
 
-  private func store(_ size: Size, for key: CacheKey) {
+  private func store(_ metrics: TextMetrics, for key: CacheKey) {
     if cache[key] != nil {
-      cache[key] = size
+      cache[key] = metrics
       return
     }
     if insertionOrder.count >= maxEntries {
@@ -61,6 +74,6 @@ public final class ImpellerTextMeasurer: TextMeasurer {
       cache.removeValue(forKey: evicted)
     }
     insertionOrder.append(key)
-    cache[key] = size
+    cache[key] = metrics
   }
 }

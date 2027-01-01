@@ -3,12 +3,14 @@ import PortableSwiftUIComponents
 import Testing
 
 @Suite struct SequoiaControlsTests {
+  @MainActor
   @Test
   func
     `button renderer produces distinct DrawOps for all three styles and both roles, and for accessibility`()
     throws
   {
     let renderer = SequoiaButtonRenderer()
+    let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 10, y: 20, width: 96, height: 22)
 
     var snapshots: Set<String> = []
@@ -21,7 +23,7 @@ import Testing
           size: .regular,
           state: .normal,
           frame: frame,
-          theme: .light)
+          theme: .light, textMeasurer: measurer)
         snapshots.insert(result.drawOps.snapshot)
         #expect(result.accessibility.role == .button)
         #expect(result.accessibility.label == "Confirm")
@@ -34,7 +36,8 @@ import Testing
     #expect(snapshots.count == SequoiaButtonStyle.allCases.count * 2)
 
     // Plain button in normal state emits only its text op (no background bezel).
-    let plainNormal = renderer.render(title: "Close", style: .plain, frame: frame)
+    let plainNormal = renderer.render(
+      title: "Close", style: .plain, frame: frame, textMeasurer: measurer)
     #expect(plainNormal.drawOps.count == 1)
 
     // Focused active button adds continuous squircle focus ring; inactive window suppresses focus ring.
@@ -42,12 +45,12 @@ import Testing
       title: "Save",
       style: .bordered,
       state: ControlState(isFocused: true, appearsActive: true),
-      frame: frame)
+      frame: frame, textMeasurer: measurer)
     let focusedInactive = renderer.render(
       title: "Save",
       style: .bordered,
       state: ControlState(isFocused: true, appearsActive: false),
-      frame: frame)
+      frame: frame, textMeasurer: measurer)
     #expect(focusedActive.drawOps.count == focusedInactive.drawOps.count + 1)
 
     // Buttons use continuous squircle fills/strokes/focus rings and soft blurShadow (no flat .shadow).
@@ -74,16 +77,19 @@ import Testing
 
     // Disabled button exposes no interactive accessibility actions.
     let disabled = renderer.render(
-      title: "Delete", style: .borderedProminent, role: .destructive, state: .disabled, frame: frame
+      title: "Delete", style: .borderedProminent, role: .destructive, state: .disabled,
+      frame: frame, textMeasurer: measurer
     )
     #expect(disabled.accessibility.actions.isEmpty)
 
     // An accent prominent button casts the deeper shadow and writes its title in semibold with a hairline of the
     // on-accent label color; a destructive prominent one is filled with the destructive color, writes its title in
     // medium weight and casts the shallower shadow; a bordered one writes in regular.
-    let accentProminent = renderer.render(title: "OK", style: .borderedProminent, frame: frame)
+    let accentProminent = renderer.render(
+      title: "OK", style: .borderedProminent, frame: frame, textMeasurer: measurer)
     let destructiveProminent = renderer.render(
-      title: "OK", style: .borderedProminent, role: .destructive, frame: frame)
+      title: "OK", style: .borderedProminent, role: .destructive, frame: frame,
+      textMeasurer: measurer)
     let accentText = try #require(
       accentProminent.drawOps.first { op in
         if case .text = op { return true }
@@ -95,10 +101,11 @@ import Testing
         return false
       })
     let borderedText = try #require(
-      renderer.render(title: "OK", style: .bordered, frame: frame).drawOps.first {
-        if case .text = $0 { return true }
-        return false
-      })
+      renderer.render(title: "OK", style: .bordered, frame: frame, textMeasurer: measurer).drawOps
+        .first {
+          if case .text = $0 { return true }
+          return false
+        })
     guard case .text(_, let accentStyle, _, _) = accentText,
       case .text(_, let destructiveStyle, _, _) = destructiveText,
       case .text(_, let borderedStyle, _, _) = borderedText
@@ -173,7 +180,7 @@ import Testing
 
     // A destructive bordered or plain button writes its title in the destructive color, and keeps its style's fill.
     let destructiveBordered = renderer.render(
-      title: "OK", style: .bordered, role: .destructive, frame: frame)
+      title: "OK", style: .bordered, role: .destructive, frame: frame, textMeasurer: measurer)
     guard
       case .text(_, let destructiveBorderedStyle, _, _) = try #require(
         destructiveBordered.drawOps.first { op in
@@ -192,19 +199,24 @@ import Testing
       })
   }
 
+  @MainActor
   @Test
   func
     `toggle renderer smoothly interpolates switch knob position and checkbox checkmark across progress`()
   {
     let renderer = SequoiaToggleRenderer()
+    let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 0, y: 0, width: 120, height: 22)
 
     let switchOff = renderer.render(
-      label: "Sync", isOn: false, style: .switch, thumbProgress: 0.0, frame: frame, theme: .light)
+      label: "Sync", isOn: false, style: .switch, thumbProgress: 0.0, frame: frame, theme: .light,
+      textMeasurer: measurer)
     let switchMid = renderer.render(
-      label: "Sync", isOn: true, style: .switch, thumbProgress: 0.5, frame: frame, theme: .light)
+      label: "Sync", isOn: true, style: .switch, thumbProgress: 0.5, frame: frame, theme: .light,
+      textMeasurer: measurer)
     let switchOn = renderer.render(
-      label: "Sync", isOn: true, style: .switch, thumbProgress: 1.0, frame: frame, theme: .light)
+      label: "Sync", isOn: true, style: .switch, thumbProgress: 1.0, frame: frame, theme: .light,
+      textMeasurer: measurer)
 
     #expect(switchOff.accessibility.value == "off")
     #expect(switchOn.accessibility.value == "on")
@@ -233,9 +245,10 @@ import Testing
     // Checkbox emits checkmark text op only when thumbProgress > 0 and uses squircle geometry.
     let unchecked = renderer.render(
       label: "Auto", isOn: false, style: .checkbox, thumbProgress: 0.0,
-      state: ControlState(isFocused: true), frame: frame, theme: .dark)
+      state: ControlState(isFocused: true), frame: frame, theme: .dark, textMeasurer: measurer)
     let checked = renderer.render(
-      label: "Auto", isOn: true, style: .checkbox, thumbProgress: 1.0, frame: frame, theme: .dark)
+      label: "Auto", isOn: true, style: .checkbox, thumbProgress: 1.0, frame: frame, theme: .dark,
+      textMeasurer: measurer)
     let hasCheckmark: ([DrawOp]) -> Bool = { ops in
       ops.contains { op in
         if case .rotate(let degrees) = op { return degrees == 45 }
@@ -264,7 +277,7 @@ import Testing
 
     let switchFocused = renderer.render(
       label: "Sync", isOn: true, style: .switch, state: ControlState(isFocused: true),
-      frame: frame, theme: .light)
+      frame: frame, theme: .light, textMeasurer: measurer)
     #expect(
       switchFocused.drawOps.contains {
         if case .strokeSquircle = $0 { return true }
@@ -367,11 +380,65 @@ import Testing
       })
   }
 
+  /// A title's capital letters are centered in the control by what the measurer says of them: the text's top is
+  /// `(height + capHeight) / 2 - firstBaseline` below the frame's top, the same for every renderer of a one-line control.
+  @MainActor
+  @Test func `a title's capitals are centered in its control by the text metrics`() throws {
+    let measurer = FixedWidthTextMeasurer()
+    let theme = SequoiaTheme.light
+    let fontSize = theme.metrics(for: .regular).fontSize
+    let capHeight = fontSize * FixedWidthTextMeasurer.capHeightRatio
+    let firstBaseline = (17 + capHeight) / 2
+    let frame = Rect(x: 0, y: 3, width: 120, height: 22)
+    let centeredY = frame.y + (frame.height + capHeight) / 2 - firstBaseline
+
+    func textY(_ ops: [DrawOp], _ title: String) -> Double? {
+      for op in ops {
+        if case .text(let string, _, let point, _) = op, string == title { return point.y }
+      }
+      return nil
+    }
+
+    #expect(
+      textY(
+        SequoiaButtonRenderer().render(
+          title: "OK", frame: frame, theme: theme, textMeasurer: measurer
+        ).drawOps, "OK") == centeredY)
+    #expect(
+      textY(
+        SequoiaToggleRenderer().render(
+          label: "Sync", isOn: true, frame: frame, theme: theme, textMeasurer: measurer
+        ).drawOps, "Sync") == centeredY)
+    #expect(
+      textY(
+        SequoiaRadioRenderer().render(
+          label: "Auto", isSelected: true, frame: frame, theme: theme, textMeasurer: measurer
+        ).drawOps, "Auto") == centeredY)
+    let segments = SequoiaSegmentedRenderer().render(
+      label: "Mode", segments: ["Day", "Night"], selectedIndex: nil, frame: frame, theme: theme,
+      textMeasurer: measurer)
+    #expect(textY(segments.drawOps, "Day") == centeredY)
+    #expect(textY(segments.drawOps, "Night") == centeredY)
+    // 13 pt under the fixed-width measurer: the capitals are 9.458 pt high and the first baseline 13.229 pt down.
+    #expect(capHeight == 9.4580078125)
+    #expect(centeredY == 3 + 2.5)
+
+    // A control too short for its text still centers the capitals on the frame's middle.
+    let short = Rect(x: 0, y: 0, width: 60, height: 8)
+    #expect(
+      textY(
+        SequoiaButtonRenderer().render(
+          title: "OK", frame: short, theme: theme, textMeasurer: measurer
+        ).drawOps, "OK") == (8 + capHeight) / 2 - firstBaseline)
+  }
+
+  @MainActor
   @Test
   func
     `segmented renderer lays out N segments, hit-tests cleanly, and hides dividers adjacent to selection`()
   {
     let renderer = SequoiaSegmentedRenderer()
+    let measurer = FixedWidthTextMeasurer()
     let frame = Rect(x: 10, y: 20, width: 240, height: 22)
     let labels = ["List", "Grid", "Column", "Gallery"]
 
@@ -397,7 +464,8 @@ import Testing
       size: .regular,
       state: ControlState(isFocused: true),
       frame: frame,
-      theme: .light)
+      theme: .light,
+      textMeasurer: measurer)
 
     let dividerCount = rendered.drawOps.filter { op in
       if case .fillRect = op { return true }

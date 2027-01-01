@@ -45,6 +45,7 @@ struct TitleToggle: CustomPrimitiveView {
   var isOn: Binding<Bool>
 
   @Environment(\.toggleStyle) private var toggleStyle
+  @State private var measurerBox = TextMeasurerBox()
 
   var isFocusable: Bool { true }
 
@@ -53,6 +54,7 @@ struct TitleToggle: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
+    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     let indicatorWidth =
@@ -117,7 +119,8 @@ struct TitleToggle: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment))
+      theme: resolvedSequoiaTheme(in: environment),
+      textMeasurer: measurerBox.measurer)
   }
 }
 
@@ -186,6 +189,8 @@ struct ToggleIndicator: CustomPrimitiveView {
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment))
+      theme: resolvedSequoiaTheme(in: environment),
+      // The indicator draws no label, so nothing is measured of it.
+      textMeasurer: FixedWidthTextMeasurer())
   }
 }
