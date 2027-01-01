@@ -453,27 +453,61 @@ extension Text: GraphReconcilable {
   }
 }
 
-/// A view that displays an RGBA8888 `ImageBuffer`.
+/// What an `Image` shows: the pixels of an `ImageBuffer`, or a symbol `SystemIcons` draws.
+public enum ImageSource: Hashable, Sendable {
+  /// The pixels, `scale` of them in a point.
+  case buffer(ImageBuffer, scale: Double)
+  /// The symbol of that name, as `Image(systemName:)` names it.
+  case systemSymbol(name: String)
+}
+
+/// A view that displays an RGBA8888 `ImageBuffer` at its size, or one of the `SystemIcons` symbols.
+///
+/// A symbol is a square `SystemIcons.defaultSize` (14 pt) on a side under the default body font, and the size of
+/// `EnvironmentValues.font` otherwise, drawn in `EnvironmentValues.foregroundStyle`; one of a name that is no symbol
+/// draws `SystemIcons.unknownSymbol(in:color:)`. `resizable()` lets either fill the size the view is proposed.
 @MainActor
 public struct Image: View, Equatable {
-  public var buffer: ImageBuffer
-  public var scale: Double
+  public var source: ImageSource
   public var isResizable: Bool
 
   public init(_ buffer: ImageBuffer, scale: Double = 1) {
-    self.buffer = buffer
-    self.scale = max(scale, 0.0001)
+    self.source = .buffer(buffer, scale: max(scale, 0.0001))
     self.isResizable = false
   }
 
-  private init(buffer: ImageBuffer, scale: Double, isResizable: Bool) {
-    self.buffer = buffer
-    self.scale = scale
+  /// Creates an image of the symbol `systemName`, one of `SystemIcons.supportedNames`, drawn as
+  /// `SystemIcons.drawOps(for:in:color:)` draws it; any other name draws its placeholder.
+  public init(systemName: String) {
+    self.source = .systemSymbol(name: systemName)
+    self.isResizable = false
+  }
+
+  private init(source: ImageSource, isResizable: Bool) {
+    self.source = source
     self.isResizable = isResizable
   }
 
+  /// The pixels the image shows, or `nil` for a symbol.
+  public var buffer: ImageBuffer? {
+    if case .buffer(let buffer, _) = source { return buffer }
+    return nil
+  }
+
+  /// How many pixels of the buffer make a point, or 1 for a symbol.
+  public var scale: Double {
+    if case .buffer(_, let scale) = source { return scale }
+    return 1
+  }
+
+  /// The name of the symbol the image shows, or `nil` for pixels.
+  public var systemName: String? {
+    if case .systemSymbol(let name) = source { return name }
+    return nil
+  }
+
   public func resizable() -> Image {
-    Image(buffer: buffer, scale: scale, isResizable: true)
+    Image(source: source, isResizable: true)
   }
 
   public var body: Never {
@@ -483,16 +517,26 @@ public struct Image: View, Equatable {
 
 extension Image: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    let buffer = self.buffer
-    let intrinsic = Size(width: Double(buffer.width) / scale, height: Double(buffer.height) / scale)
     let resizable = isResizable
+    let intrinsic: Size
+    switch source {
+    case .buffer(let buffer, let scale):
+      intrinsic = Size(width: Double(buffer.width) / scale, height: Double(buffer.height) / scale)
+      node.paintSpec = .leaf { frame in [.image(buffer, in: frame)] }
+    case .systemSymbol(let name):
+      let side = environment.font == Font.body ? SystemIcons.defaultSize : environment.font.size
+      intrinsic = Size(width: side, height: side)
+      let color = environment.foregroundStyle
+      node.paintSpec = .leaf { frame in
+        SystemIcons.drawOps(for: name, in: frame, color: color)
+      }
+      node.intrinsicAccessibility = AccessibilityInfo(
+        role: .group, label: name, value: nil, bounds: node.frame, actions: [])
+    }
     node.layoutSpec = .leaf { proposal in
       guard resizable else { return intrinsic }
       let resolved = proposal.replacingUnspecifiedDimensions(by: intrinsic)
       return Size(width: max(0, resolved.width), height: max(0, resolved.height))
-    }
-    node.paintSpec = .leaf { frame in
-      [.image(buffer, in: frame)]
     }
     graph.finalizeChildren(of: node, activeKeys: [])
   }
