@@ -1,21 +1,25 @@
 public import SwiftOneUI
 
-/// Visual roles for macOS 15 Sequoia buttons.
+/// The looks of a macOS 15 Sequoia button: a bordered one on the control fill, a prominent one filled with the accent
+/// color, and a plain one with no fill until it is hovered or pressed. What a destructive button looks like is its
+/// `ButtonRole`, not a style: a prominent one is filled with the destructive color, and a bordered or plain one
+/// writes its title in it.
 public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
-  case `default`
   case bordered
   case borderedProminent
   case plain
-  case destructive
 }
 
 /// Pure-Swift renderer for macOS 15 Sequoia push buttons, emitting `[DrawOp]` and `AccessibilityInfo`.
 public struct SequoiaButtonRenderer: Sendable {
   public init() {}
 
+  /// Draws the button titled `title` in `frame`. A `role` of `.destructive` recolors the fill of a prominent button and
+  /// the title of a bordered or plain one, as `SequoiaButtonStyle` says; `.cancel` and `nil` look the same.
   public func render(
     title: String,
     style: SequoiaButtonStyle = .bordered,
+    role: ButtonRole? = nil,
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
@@ -25,20 +29,22 @@ public struct SequoiaButtonRenderer: Sendable {
     let cornerRadius = theme.radii.control(for: size)
     var ops: [DrawOp] = []
 
-    let fillColor = resolveFillColor(style: style, state: state, theme: theme)
-    let borderColor = resolveBorderColor(style: style, state: state, theme: theme)
-    let textColor = resolveTextColor(style: style, state: state, theme: theme)
+    let fillColor = resolveFillColor(style: style, role: role, state: state, theme: theme)
+    let borderColor = resolveBorderColor(style: style, role: role, state: state, theme: theme)
+    let textColor = resolveTextColor(style: style, role: role, state: state, theme: theme)
 
     if let fillColor {
       if style != .plain && !state.isDisabled && !state.isPressed {
-        let isProminent = style == .default || style == .borderedProminent
+        // An accent prominent button casts the deeper shadow of the two; a bordered button and a destructive prominent
+        // one the shallower.
+        let castsProminentShadow = style == .borderedProminent && role != .destructive
         ops.append(
           .blurShadow(
             frame,
             cornerRadius: cornerRadius,
             continuous: true,
-            offset: Point(x: 0, y: isProminent ? 1.0 : 0.5),
-            blurRadius: isProminent ? 2.5 : 1.5,
+            offset: Point(x: 0, y: castsProminentShadow ? 1.0 : 0.5),
+            blurRadius: castsProminentShadow ? 2.5 : 1.5,
             spread: 0,
             theme.colors.shadowColor))
       }
@@ -66,16 +72,10 @@ public struct SequoiaButtonRenderer: Sendable {
     }
 
     if !title.isEmpty {
-      let weight: FontWeight =
-        switch style {
-        case .default: .semibold
-        case .borderedProminent, .destructive: .medium
-        case .bordered, .plain: .regular
-        }
       let textStyle = TextStyle(
         families: theme.typography.families,
         size: metrics.fontSize,
-        weight: weight,
+        weight: titleWeight(for: style, role: role),
         color: textColor)
       let textX = frame.x + metrics.horizontalPadding
       let textWidth = max(0, frame.width - metrics.horizontalPadding * 2)
@@ -95,13 +95,40 @@ public struct SequoiaButtonRenderer: Sendable {
     return RenderedControl(drawOps: ops, accessibility: accessibility)
   }
 
+  /// The weight of the title: semibold on an accent prominent button, medium on a destructive prominent one, and
+  /// regular on a bordered or plain one.
+  public func titleWeight(for style: SequoiaButtonStyle, role: ButtonRole? = nil) -> FontWeight {
+    switch style {
+    case .borderedProminent:
+      role == .destructive ? .medium : .semibold
+    case .bordered, .plain:
+      .regular
+    }
+  }
+
   private func resolveFillColor(
     style: SequoiaButtonStyle,
+    role: ButtonRole?,
     state: ControlState,
     theme: SequoiaTheme
   ) -> Color? {
     switch style {
-    case .default, .borderedProminent:
+    case .borderedProminent where role == .destructive:
+      if state.isDisabled {
+        return scaleAlpha(theme.colors.destructive, by: 0.35)
+      }
+      if !state.appearsActive {
+        return theme.colors.controlFill
+      }
+      if state.isPressed {
+        return theme.colors.destructivePressed
+      }
+      if state.isHovered {
+        return blendColors(theme.colors.destructive, theme.colors.labelOnAccent, t: 0.08)
+      }
+      return theme.colors.destructive
+
+    case .borderedProminent:
       if state.isDisabled {
         return theme.colors.controlFillDisabled
       }
@@ -139,38 +166,24 @@ public struct SequoiaButtonRenderer: Sendable {
         return theme.colors.segmentedBackground
       }
       return nil
-
-    case .destructive:
-      if state.isDisabled {
-        return scaleAlpha(theme.colors.destructive, by: 0.35)
-      }
-      if !state.appearsActive {
-        return theme.colors.controlFill
-      }
-      if state.isPressed {
-        return theme.colors.destructivePressed
-      }
-      if state.isHovered {
-        return blendColors(theme.colors.destructive, theme.colors.labelOnAccent, t: 0.08)
-      }
-      return theme.colors.destructive
     }
   }
 
   private func resolveBorderColor(
     style: SequoiaButtonStyle,
+    role: ButtonRole?,
     state: ControlState,
     theme: SequoiaTheme
   ) -> Color? {
     switch style {
-    case .default:
-      if state.isDisabled { return theme.colors.controlBorderDisabled }
-      if !state.appearsActive { return theme.colors.controlBorder }
-      return scaleAlpha(theme.colors.labelOnAccent, by: 0.22)
-    case .borderedProminent, .destructive:
+    case .borderedProminent where role == .destructive:
       if state.isDisabled { return theme.colors.controlBorderDisabled }
       if !state.appearsActive { return theme.colors.controlBorder }
       return nil
+    case .borderedProminent:
+      if state.isDisabled { return theme.colors.controlBorderDisabled }
+      if !state.appearsActive { return theme.colors.controlBorder }
+      return scaleAlpha(theme.colors.labelOnAccent, by: 0.22)
     case .bordered:
       return state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder
     case .plain:
@@ -180,6 +193,7 @@ public struct SequoiaButtonRenderer: Sendable {
 
   private func resolveTextColor(
     style: SequoiaButtonStyle,
+    role: ButtonRole?,
     state: ControlState,
     theme: SequoiaTheme
   ) -> Color {
@@ -187,10 +201,10 @@ public struct SequoiaButtonRenderer: Sendable {
       return theme.colors.labelDisabled
     }
     switch style {
-    case .default, .borderedProminent, .destructive:
+    case .borderedProminent:
       return state.appearsActive ? theme.colors.labelOnAccent : theme.colors.labelPrimary
     case .bordered, .plain:
-      return theme.colors.labelPrimary
+      return role == .destructive ? theme.colors.destructive : theme.colors.labelPrimary
     }
   }
 }

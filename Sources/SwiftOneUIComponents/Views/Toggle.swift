@@ -1,34 +1,62 @@
 public import SwiftOneUI
 
-/// A declarative macOS 15 Sequoia switch or checkbox backed by `SequoiaToggleRenderer`.
+/// A macOS 15 Sequoia switch or checkbox that shows `isOn` and flips it when clicked, or pressed with Space or
+/// Return while it has the keyboard focus.
+///
+/// How it looks comes from `toggleStyle(_:)` in its environment, `.switch` where none is set.
+///
+/// A label that is one `Text` is drawn by `SequoiaToggleRenderer` beside the indicator in one place. A label of any
+/// other view is laid out beside the indicator, `SequoiaToggleRenderer.labelGap` after it, and a click on it flips the
+/// toggle too.
 @MainActor
-public struct Toggle: CustomPrimitiveView {
-  public var title: String
+public struct Toggle<Label: View>: View {
   public var isOn: Binding<Bool>
-  public var style: SequoiaToggleStyle?
+  public var label: Label
 
-  public init(
-    _ title: String,
-    isOn: Binding<Bool>,
-    style: SequoiaToggleStyle? = nil
-  ) {
-    self.title = title
+  public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
     self.isOn = isOn
-    self.style = style
+    self.label = label()
   }
 
-  public var isFocusable: Bool { true }
+  public var body: some View {
+    if let text = label as? Text {
+      TitleToggle(title: text.content, isOn: isOn)
+    } else {
+      HStack(spacing: SequoiaToggleRenderer.labelGap) {
+        ToggleIndicator(isOn: isOn)
+        label.onTapGesture { isOn.wrappedValue.toggle() }
+      }
+    }
+  }
+}
 
-  public func sizeThatFits(
+extension Toggle where Label == Text {
+  /// Creates a toggle titled `title`.
+  public init(_ title: String, isOn: Binding<Bool>) {
+    self.init(isOn: isOn) { Text(title) }
+  }
+}
+
+/// The toggle whose label is one `Text`: `SequoiaToggleRenderer` draws the indicator and the title beside it in one
+/// place. The golden images of the controls are of this drawing.
+@MainActor
+struct TitleToggle: CustomPrimitiveView {
+  var title: String
+  var isOn: Binding<Bool>
+
+  @Environment(\.toggleStyle) private var toggleStyle
+
+  var isFocusable: Bool { true }
+
+  func sizeThatFits(
     _ proposal: ProposedViewSize,
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
-    let resolvedStyle = style ?? environment.toggleStyle
     let indicatorWidth =
-      switch resolvedStyle {
+      switch toggleStyle {
       case .switch: metrics.switchWidth
       case .checkbox: metrics.checkboxSize
       }
@@ -41,54 +69,123 @@ public struct Toggle: CustomPrimitiveView {
         size: metrics.fontSize,
         weight: .regular,
         color: theme.colors.labelPrimary)
-      labelWidth = 6.0 + textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
+      labelWidth =
+        SequoiaToggleRenderer.labelGap
+        + textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
     return Size(width: indicatorWidth + labelWidth, height: metrics.height)
   }
 
-  public func draw(
+  func draw(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    SequoiaToggleRenderer().render(
-      label: title,
-      isOn: isOn.wrappedValue,
-      style: style ?? environment.toggleStyle,
-      thumbProgress: nil,
-      size: environment.controlSize,
-      state: controlState(from: interaction),
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).drawOps
+    render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
-  public func accessibility(
+  func accessibility(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    SequoiaToggleRenderer().render(
-      label: title,
-      isOn: isOn.wrappedValue,
-      style: style ?? environment.toggleStyle,
-      thumbProgress: nil,
-      size: environment.controlSize,
-      state: controlState(from: interaction),
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).accessibility
+    render(frame: frame, environment: environment, interaction: interaction).accessibility
   }
 
-  public func handlePointer(_ action: PointerAction, in frame: Rect) {
+  func handlePointer(_ action: PointerAction, in frame: Rect) {
     if case .clicked(_, .primary, _, _) = action {
       isOn.wrappedValue.toggle()
     }
   }
 
-  public func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
+  func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
     guard key == .space || key == .enter else { return false }
     isOn.wrappedValue.toggle()
     return true
+  }
+
+  private func render(
+    frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> RenderedControl {
+    SequoiaToggleRenderer().render(
+      label: title,
+      isOn: isOn.wrappedValue,
+      style: toggleStyle,
+      thumbProgress: nil,
+      size: environment.controlSize,
+      state: controlState(from: interaction),
+      frame: frame,
+      theme: resolvedSequoiaTheme(in: environment))
+  }
+}
+
+/// The indicator of a toggle around a label of any other view: the switch or the checkbox alone, as
+/// `SequoiaToggleRenderer` draws it with no title. It takes the pointer and the keys for the toggle.
+@MainActor
+struct ToggleIndicator: CustomPrimitiveView {
+  var isOn: Binding<Bool>
+
+  @Environment(\.toggleStyle) private var toggleStyle
+
+  var isFocusable: Bool { true }
+
+  func sizeThatFits(
+    _ proposal: ProposedViewSize,
+    environment: EnvironmentValues,
+    textMeasurer: any TextMeasurer
+  ) -> Size {
+    let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
+    let indicatorWidth =
+      switch toggleStyle {
+      case .switch: metrics.switchWidth
+      case .checkbox: metrics.checkboxSize
+      }
+    return Size(width: indicatorWidth, height: metrics.height)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> [DrawOp] {
+    render(frame: frame, environment: environment, interaction: interaction).drawOps
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> AccessibilityInfo {
+    render(frame: frame, environment: environment, interaction: interaction).accessibility
+  }
+
+  func handlePointer(_ action: PointerAction, in frame: Rect) {
+    if case .clicked(_, .primary, _, _) = action {
+      isOn.wrappedValue.toggle()
+    }
+  }
+
+  func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
+    guard key == .space || key == .enter else { return false }
+    isOn.wrappedValue.toggle()
+    return true
+  }
+
+  private func render(
+    frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> RenderedControl {
+    SequoiaToggleRenderer().render(
+      label: "",
+      isOn: isOn.wrappedValue,
+      style: toggleStyle,
+      thumbProgress: nil,
+      size: environment.controlSize,
+      state: controlState(from: interaction),
+      frame: frame,
+      theme: resolvedSequoiaTheme(in: environment))
   }
 }

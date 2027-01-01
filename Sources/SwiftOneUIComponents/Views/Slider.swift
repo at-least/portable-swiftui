@@ -1,31 +1,77 @@
 public import SwiftOneUI
 
-/// A declarative macOS 15 Sequoia horizontal slider backed by `SequoiaSliderRenderer`.
+/// A macOS 15 Sequoia horizontal slider over `bounds`, showing `value` and setting it where the user drags the knob
+/// or, while it has the keyboard focus, presses the arrow, Home and End keys. A `step`, where given, snaps the value
+/// to its multiples; without one the arrow keys move it by a tenth of `bounds`.
+///
+/// `label` names the slider for accessibility and is drawn nowhere: a `Text` by its content, and a view of any other
+/// type by nothing, as no text is read from it.
 @MainActor
-public struct Slider: CustomPrimitiveView {
-  public var label: String
+public struct Slider<Label: View>: View {
   public var value: Binding<Double>
   public var range: ClosedRange<Double>
   public var step: Double?
+  public var label: Label
+
+  public init(
+    value: Binding<Double>,
+    in bounds: ClosedRange<Double> = 0...1,
+    @ViewBuilder label: () -> Label
+  ) {
+    self.value = value
+    self.range = bounds
+    self.step = nil
+    self.label = label()
+  }
+
+  public init(
+    value: Binding<Double>,
+    in bounds: ClosedRange<Double> = 0...1,
+    step: Double,
+    @ViewBuilder label: () -> Label
+  ) {
+    self.value = value
+    self.range = bounds
+    self.step = step
+    self.label = label()
+  }
+
+  public var body: some View {
+    SliderControl(
+      label: (label as? Text)?.content ?? "",
+      value: value,
+      range: range,
+      step: step)
+  }
+}
+
+extension Slider where Label == EmptyView {
+  /// Creates a slider that accessibility names by nothing.
+  public init(value: Binding<Double>, in bounds: ClosedRange<Double> = 0...1) {
+    self.init(value: value, in: bounds) { EmptyView() }
+  }
+
+  /// Creates a slider that snaps to the multiples of `step` and that accessibility names by nothing.
+  public init(value: Binding<Double>, in bounds: ClosedRange<Double> = 0...1, step: Double) {
+    self.init(value: value, in: bounds, step: step) { EmptyView() }
+  }
+}
+
+/// The slider itself, named `label` for accessibility: `SequoiaSliderRenderer` draws it in one place. The golden
+/// images of the controls are of this drawing.
+@MainActor
+struct SliderControl: CustomPrimitiveView {
+  var label: String
+  var value: Binding<Double>
+  var range: ClosedRange<Double>
+  var step: Double?
 
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
 
-  public init(
-    _ label: String = "",
-    value: Binding<Double>,
-    in range: ClosedRange<Double> = 0...1,
-    step: Double? = nil
-  ) {
-    self.label = label
-    self.value = value
-    self.range = range
-    self.step = step
-  }
+  var isFocusable: Bool { true }
 
-  public var isFocusable: Bool { true }
-
-  public func sizeThatFits(
+  func sizeThatFits(
     _ proposal: ProposedViewSize,
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
@@ -36,41 +82,23 @@ public struct Slider: CustomPrimitiveView {
     return Size(width: width, height: max(metrics.height, metrics.sliderKnobDiameter))
   }
 
-  public func draw(
+  func draw(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    SequoiaSliderRenderer().render(
-      label: label,
-      value: value.wrappedValue,
-      in: range,
-      step: step,
-      size: environment.controlSize,
-      state: controlState(from: interaction),
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).drawOps
+    render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
-  public func accessibility(
+  func accessibility(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    SequoiaSliderRenderer().render(
-      label: label,
-      value: value.wrappedValue,
-      in: range,
-      step: step,
-      size: environment.controlSize,
-      state: controlState(from: interaction),
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).accessibility
+    render(frame: frame, environment: environment, interaction: interaction).accessibility
   }
 
-  public func handlePointer(_ action: PointerAction, in frame: Rect) {
+  func handlePointer(_ action: PointerAction, in frame: Rect) {
     switch action {
     case .pressed(_, .primary, let position, _),
       .dragged(_, .primary, let position, _),
@@ -87,7 +115,7 @@ public struct Slider: CustomPrimitiveView {
     }
   }
 
-  public func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
+  func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
     let renderer = SequoiaSliderRenderer()
     let increment: Double
     if let step, step > 0, step.isFinite {
@@ -113,5 +141,21 @@ public struct Slider: CustomPrimitiveView {
     default:
       return false
     }
+  }
+
+  private func render(
+    frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> RenderedControl {
+    SequoiaSliderRenderer().render(
+      label: label,
+      value: value.wrappedValue,
+      in: range,
+      step: step,
+      size: environment.controlSize,
+      state: controlState(from: interaction),
+      frame: frame,
+      theme: resolvedSequoiaTheme(in: environment))
   }
 }

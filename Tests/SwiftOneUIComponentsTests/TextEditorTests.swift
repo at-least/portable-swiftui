@@ -13,13 +13,11 @@ private var editorLineHeight: Double {
     textMeasurer: FixedWidthTextMeasurer())
 }
 
-private func findAccessibilityNode(
-  label: String,
-  in root: AccessibilityNode
-) -> AccessibilityNode? {
-  if root.info.label == label { return root }
+/// The one text field of `root`, which a `TextEditor` is: the editor names itself by nothing, so its role finds it.
+private func textFieldNode(in root: AccessibilityNode) -> AccessibilityNode? {
+  if root.info.role == .textField { return root }
   for child in root.children {
-    if let found = findAccessibilityNode(label: label, in: child) { return found }
+    if let found = textFieldNode(in: child) { return found }
   }
   return nil
 }
@@ -95,7 +93,7 @@ struct TextEditorTests {
     var value = ""
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 100))
@@ -139,7 +137,7 @@ struct TextEditorTests {
     var value = "abcdef\nab\nabcdef"
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 100))
@@ -177,7 +175,7 @@ struct TextEditorTests {
     var value = "alpha beta\ngamma delta\nepsilon"
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 100))
@@ -211,14 +209,14 @@ struct TextEditorTests {
     var value = (0..<35).map { "L\($0)" }.joined(separator: "\n")
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 60)
     )
     let size = Size(width: 260, height: 80)
     _ = graph.render(surface: surface, in: size)
     let node = try #require(
       graph.accessibilityTree(for: surface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
     let bounds = node.info.bounds
     let padding = SequoiaTextEditorRenderer.textPadding
     #expect(graph.sendKey(surface: surface, .tab))
@@ -268,7 +266,7 @@ struct TextEditorTests {
     var value = (0..<35).map { "L\($0)" }.joined(separator: "\n")
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 100)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 120))
@@ -299,13 +297,13 @@ struct TextEditorTests {
     var value = "alpha beta\ngamma delta\nepsilon"
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 100))
     let node = try #require(
       graph.accessibilityTree(for: surface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
 
     // Press before "beta" on line 1 and drag to the same column on line 2.
     let start = editorPoint(node, row: 0, columns: 6.25)
@@ -344,14 +342,14 @@ struct TextEditorTests {
     var value = "alpha\nbeta"
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     let size = Size(width: 260, height: 100)
     _ = graph.render(surface: surface, in: size)
     let node = try #require(
       graph.accessibilityTree(for: surface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
 
     // Unfocused: no session, and no deletion.
     #expect(graph.activeTextInputSession(for: surface) == nil)
@@ -401,14 +399,14 @@ struct TextEditorTests {
     var value = "alphabeta"
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      TextEditor(text: Binding(get: { value }, set: { value = $0 }), placeholder: "Notes")
+      TextEditor(text: Binding(get: { value }, set: { value = $0 }))
         .frame(width: 240, height: 80)
     )
     let size = Size(width: 260, height: 100)
     _ = graph.render(surface: surface, in: size)
     let node = try #require(
       graph.accessibilityTree(for: surface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
     #expect(graph.sendKey(surface: surface, .tab))
 
     func token() throws -> UInt64 {
@@ -465,12 +463,12 @@ struct TextEditorTests {
     var value = "alpha\ngamma"
     let binding = Binding(get: { value }, set: { value = $0 })
     let lightSurface = graph.addSurface(
-      TextEditor(text: binding, placeholder: "Notes").frame(width: 240, height: 80))
+      TextEditor(text: binding).frame(width: 240, height: 80))
     let darkSurface = graph.addSurface(
-      TextEditor(text: binding, placeholder: "Notes").sequoiaTheme(.dark).frame(
+      TextEditor(text: binding).sequoiaTheme(.dark).frame(
         width: 240, height: 80))
     let emptySurface = graph.addSurface(
-      TextEditor(text: .constant(""), placeholder: "Write here").frame(width: 240, height: 80))
+      TextEditor(text: .constant("")).frame(width: 240, height: 80))
     let size = Size(width: 260, height: 100)
 
     let lightOps = graph.render(surface: lightSurface, in: size)
@@ -478,10 +476,10 @@ struct TextEditorTests {
     #expect(lightOps.snapshot != darkOps.snapshot)
     let lightNode = try #require(
       graph.accessibilityTree(for: lightSurface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
     let darkNode = try #require(
       graph.accessibilityTree(for: darkSurface)
-        .flatMap { findAccessibilityNode(label: "Notes", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
     let bounds = lightNode.info.bounds
     #expect(bounds == darkNode.info.bounds)
     #expect(lightNode.info.role == .textField)
@@ -536,23 +534,25 @@ struct TextEditorTests {
     #expect(!hasFocusRing(in: inactiveOps, color: SequoiaTheme.light.colors.focusRing))
     #expect(graph.activeTextInputCaretRect(for: lightSurface) == nil)
 
-    // Empty, the editor draws its placeholder in the secondary label color.
+    // Empty, the editor draws its container and no text.
     let emptyOps = graph.render(surface: emptySurface, in: size)
-    let emptyTexts = textOps(in: emptyOps)
-    #expect(emptyTexts.map(\.string) == ["Write here"])
-    #expect(emptyTexts[0].color == SequoiaTheme.light.colors.labelSecondary)
+    #expect(textOps(in: emptyOps).isEmpty)
+    #expect(
+      hasSquircleFill(
+        in: emptyOps, rect: Rect(x: 10, y: 10, width: 240, height: 80),
+        color: SequoiaTheme.light.colors.controlBackground))
 
     // A disabled editor takes no focus and no paste, exposes no actions and draws its text in the disabled color.
     var locked = "locked"
     let disabledSurface = graph.addSurface(
-      TextEditor(text: Binding(get: { locked }, set: { locked = $0 }), placeholder: "Locked")
+      TextEditor(text: Binding(get: { locked }, set: { locked = $0 }))
         .disabled(true)
         .frame(width: 240, height: 80)
     )
     let disabledOps = graph.render(surface: disabledSurface, in: size)
     let disabledNode = try #require(
       graph.accessibilityTree(for: disabledSurface)
-        .flatMap { findAccessibilityNode(label: "Locked", in: $0) })
+        .flatMap { textFieldNode(in: $0) })
     #expect(disabledNode.info.actions.isEmpty)
     #expect(!graph.sendKey(surface: disabledSurface, .tab))
     #expect(!graph.performClipboardPaste(surface: disabledSurface, text: "X"))

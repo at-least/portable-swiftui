@@ -52,9 +52,9 @@ struct TextFieldViewsTests {
     let surface = graph.addSurface(
       TextField(
         "Display Name",
-        text: Binding(get: { value }, set: { value = $0 }),
-        onSubmit: { submitCount += 1 }
+        text: Binding(get: { value }, set: { value = $0 })
       )
+      .onSubmit { submitCount += 1 }
       .frame(width: 240, height: 22)
     )
     _ = graph.render(surface: surface, in: Size(width: 280, height: 60))
@@ -268,9 +268,9 @@ struct TextFieldViewsTests {
     let surface = graph.addSurface(
       SecureField(
         "Password",
-        text: Binding(get: { secret }, set: { secret = $0 }),
-        onSubmit: { submitted = true }
+        text: Binding(get: { secret }, set: { secret = $0 })
       )
+      .onSubmit { submitted = true }
       .frame(width: 240, height: 22)
     )
     _ = graph.render(surface: surface, in: Size(width: 280, height: 60))
@@ -369,9 +369,9 @@ struct TextFieldViewsTests {
     let surface = graph.addSurface(
       SearchField(
         "Filter",
-        text: Binding(get: { query }, set: { query = $0 }),
-        onSubmit: { submittedQuery = query }
+        text: Binding(get: { query }, set: { query = $0 })
       )
+      .onSubmit(of: .search) { submittedQuery = query }
       .frame(width: 220, height: 22)
     )
     _ = graph.render(surface: surface, in: Size(width: 260, height: 60))
@@ -424,6 +424,51 @@ struct TextFieldViewsTests {
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(query == "")
     #expect(!graph.sendKey(surface: surface, .escape))
+  }
+
+  @Test
+  func
+    `Enter runs, the innermost first, the onSubmit handlers around a field that take its trigger`()
+    throws
+  {
+    var runs: [String] = []
+    var text = ""
+    var secret = ""
+    var query = ""
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 6) {
+        TextField("Name", text: Binding(get: { text }, set: { text = $0 }))
+          .onSubmit { runs.append("name inner") }
+          .onSubmit(of: .search) { runs.append("name search-only") }
+        SecureField("Passcode", text: Binding(get: { secret }, set: { secret = $0 }))
+          .onSubmit(of: [.text, .search]) { runs.append("passcode both") }
+        SearchField("Find", text: Binding(get: { query }, set: { query = $0 }))
+          .onSubmit { runs.append("find text-only") }
+          .onSubmit(of: .search) { runs.append("find search") }
+      }
+      .onSubmit { runs.append("outer") }
+      .onSubmit(of: .search) { runs.append("outer search") }
+      .frame(width: 240, height: 90)
+    )
+    _ = graph.render(surface: surface, in: Size(width: 280, height: 120))
+
+    // A text field submits with .text: the handlers on .search alone around it do not run.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(runs == ["name inner", "outer"])
+
+    // A secure field submits with .text too, through a handler taking both triggers.
+    runs = []
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(runs == ["passcode both", "outer"])
+
+    // A search field submits with .search alone: the handler on .text alone around it does not run.
+    runs = []
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(runs == ["find search", "outer search"])
   }
 
   @Test func `text field style modifier, light and dark mode, and disabled state`() throws {

@@ -651,18 +651,22 @@ private struct Stage2ControlsProbeView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .center, spacing: 10) {
-        Button("Increment", style: .borderedProminent) {
+        Button("Increment") {
           clicks += 1
         }
+        .buttonStyle(.borderedProminent)
         Text("Clicks: \(clicks)")
           .font(.body)
           .accessibilityLabel("ClicksValue")
           .accessibilityValue("\(clicks)")
         Spacer()
-        Toggle("Sync", isOn: $toggleOn, style: .switch)
+        Toggle("Sync", isOn: $toggleOn)
+          .toggleStyle(.switch)
       }
-      Slider("Level", value: $sliderValue, in: 0...1)
-        .frame(width: 240)
+      Slider(value: $sliderValue, in: 0...1) {
+        Text("Level")
+      }
+      .frame(width: 240)
       HStack(alignment: .center, spacing: 12) {
         SegmentedControl(label: "Mode", segments: ["One", "Two"], selectedIndex: $segmentIndex)
         RadioGroup(

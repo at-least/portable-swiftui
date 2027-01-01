@@ -9,7 +9,6 @@ public import SwiftOneUI
 @MainActor
 public struct TextEditor: CustomPrimitiveView {
   public var text: Binding<String>
-  public var placeholder: String
 
   @State private var engine = TextEditEngine(mode: .multiLine)
   @State private var scrollOffsetY: Double = 0
@@ -23,9 +22,9 @@ public struct TextEditor: CustomPrimitiveView {
   @Environment(\.sequoiaTheme) private var sequoiaTheme
   @Environment(\.defaultFontFamilies) private var defaultFontFamilies
 
-  public init(text: Binding<String>, placeholder: String = "") {
+  /// Creates an editor of `text`. An empty editor shows nothing in place of its text.
+  public init(text: Binding<String>) {
     self.text = text
-    self.placeholder = placeholder
   }
 
   public var isFocusable: Bool { true }
@@ -335,7 +334,7 @@ public struct TextEditor: CustomPrimitiveView {
   ) -> RenderedTextEditor {
     SequoiaTextEditorRenderer().render(
       text: current.displayedText,
-      placeholder: placeholder,
+      placeholder: "",
       selection: current.displayedSelection,
       preedit: current.displayedPreedit,
       caret: current.displayedCaret,

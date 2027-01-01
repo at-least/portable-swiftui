@@ -36,6 +36,18 @@ private func textFamilies(in ops: [DrawOp]) -> [[String]] {
   }
 }
 
+/// The node of `root` with `role` and `value`, depth first, which a control's own node is found by where its label
+/// names nothing.
+private func findNode(
+  role: AccessibilityRole, value: String? = nil, in root: AccessibilityNode
+) -> AccessibilityNode? {
+  if root.info.role == role, root.info.value == value { return root }
+  for child in root.children {
+    if let found = findNode(role: role, value: value, in: child) { return found }
+  }
+  return nil
+}
+
 @MainActor
 struct ControlViewsTests {
   @Test func `environment defaults, modifiers, theme resolution, and control state conversion`() {
@@ -100,7 +112,7 @@ struct ControlViewsTests {
     var tapCount = 0
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      Button("Save", style: .borderedProminent) { tapCount += 1 }
+      Button("Save") { tapCount += 1 }.buttonStyle(.borderedProminent)
     )
     let idleOps = graph.render(surface: surface, in: Size(width: 200, height: 80))
     let bounds = try #require(
@@ -160,14 +172,10 @@ struct ControlViewsTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       VStack(spacing: 8) {
-        Toggle(
-          "Auto Save",
-          isOn: Binding(get: { switchValue }, set: { switchValue = $0 }),
-          style: .switch)
-        Toggle(
-          "Spell Check",
-          isOn: Binding(get: { checkboxValue }, set: { checkboxValue = $0 }),
-          style: .checkbox)
+        Toggle("Auto Save", isOn: Binding(get: { switchValue }, set: { switchValue = $0 }))
+          .toggleStyle(.switch)
+        Toggle("Spell Check", isOn: Binding(get: { checkboxValue }, set: { checkboxValue = $0 }))
+          .toggleStyle(.checkbox)
       }
     )
     _ = graph.render(surface: surface, in: Size(width: 240, height: 100))
@@ -273,11 +281,12 @@ struct ControlViewsTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       Slider(
-        "Volume",
         value: Binding(get: { sliderValue }, set: { sliderValue = $0 }),
         in: 0...100,
         step: 10
-      )
+      ) {
+        Text("Volume")
+      }
       .frame(width: 216, height: 22)
     )
     _ = graph.render(surface: surface, in: Size(width: 240, height: 60))
@@ -322,6 +331,170 @@ struct ControlViewsTests {
     #expect(sliderValue == 100)
     #expect(graph.sendKey(surface: surface, .home))
     #expect(sliderValue == 0)
+  }
+
+  @Test
+  func
+    `button, toggle and slider take a label of any view, drawn beside or over the control's own chrome`()
+    throws
+  {
+    var presses = 0
+    var isOn = false
+    var level = 0.5
+    let theme = SequoiaTheme.light
+    let metrics = theme.metrics(for: .regular)
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(alignment: .leading, spacing: 8) {
+        Button(role: .destructive) {
+          presses += 1
+        } label: {
+          HStack(spacing: 4) {
+            Text("Remove")
+            Circle().fill(theme.colors.destructive).frame(width: 8, height: 8)
+          }
+        }
+        .buttonStyle(.borderedProminent)
+        Toggle(isOn: Binding(get: { isOn }, set: { isOn = $0 })) {
+          HStack(spacing: 2) {
+            Text("Auto")
+            Text("Sync")
+          }
+        }
+        .toggleStyle(.checkbox)
+        Slider(value: Binding(get: { level }, set: { level = $0 }), in: 0...1, step: 0.25) {
+          HStack {
+            Text("Level")
+          }
+        }
+        .frame(width: 160, height: 22)
+      }
+      .frame(width: 240, height: 120)
+    )
+    let ops = graph.render(surface: surface, in: Size(width: 280, height: 160))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // The button is the chrome behind its label: a destructive prominent fill under the label's own views, at least
+    // the control's height and the control's padding on either side of the label.
+    let button = try #require(findNode(role: .button, in: tree))
+    let remove = try #require(findAccessibilityNode(label: "Remove", in: tree))
+    #expect(button.info.bounds.height >= metrics.height)
+    #expect(button.info.bounds.width >= remove.info.bounds.width + metrics.horizontalPadding * 2)
+    #expect(remove.info.bounds.x == button.info.bounds.x + metrics.horizontalPadding)
+    #expect(button.info.actions == [.press, .focus])
+    let buttonFill = ops.contains { op in
+      guard case .fillSquircle(let rect, _, let color) = op else { return false }
+      return rect == button.info.bounds && color == theme.colors.destructive
+    }
+    #expect(buttonFill)
+    #expect(
+      ops.contains { op in
+        guard case .text(let string, _, _, _) = op else { return false }
+        return string == "Remove"
+      })
+
+    // A click anywhere on the button presses it, over the label too, and so do Space and Return once it is focused.
+    let buttonCenter = center(of: remove.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: buttonCenter, timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: buttonCenter, timestamp: 0.1))
+    #expect(presses == 1)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .space))
+    #expect(presses == 2)
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(presses == 3)
+
+    // The toggle's indicator is a checkbox beside its label, flipping on a click on either, and on Space when focused.
+    let indicator = try #require(findNode(role: .button, value: "off", in: tree))
+    let autoSync = try #require(findAccessibilityNode(label: "Auto", in: tree))
+    #expect(indicator.info.bounds.width == metrics.checkboxSize)
+    #expect(indicator.info.bounds.height == metrics.height)
+    #expect(center(of: indicator.info.bounds).y == center(of: autoSync.info.bounds).y)
+    #expect(autoSync.info.bounds.x == indicator.info.bounds.maxX + SequoiaToggleRenderer.labelGap)
+    let indicatorCenter = center(of: indicator.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: indicatorCenter, timestamp: 0.2))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: indicatorCenter, timestamp: 0.3))
+    #expect(isOn)
+    let labelCenter = center(of: autoSync.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: labelCenter, timestamp: 0.4))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: labelCenter, timestamp: 0.5))
+    #expect(!isOn)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(isOn)
+
+    // The slider of a label that is not one Text names itself by nothing, and still drags and steps.
+    let slider = try #require(findNode(role: .group, value: "0.5", in: tree))
+    #expect(slider.info.label == "")
+    #expect(slider.info.bounds.width == 160)
+    #expect(
+      !ops.contains { op in
+        guard case .text(let string, _, _, _) = op else { return false }
+        return string == "Level"
+      })
+    let sliderMid = center(of: slider.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: sliderMid, timestamp: 0.6))
+    _ = graph.sendPointerEvent(
+      surface: surface,
+      .move(position: Point(x: slider.info.bounds.maxX, y: sliderMid.y), timestamp: 0.7))
+    _ = graph.sendPointerEvent(
+      surface: surface,
+      .up(
+        button: .primary, position: Point(x: slider.info.bounds.maxX, y: sliderMid.y),
+        timestamp: 0.8))
+    #expect(level == 1)
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .left))
+    #expect(level == 0.75)
+
+    // The slider of a label that is one Text names itself by it, as `Slider(value:in:label:)` promises.
+    let textLabeled = graph.addSurface(
+      Slider(value: .constant(0.25), in: 0...1) {
+        Text("Balance")
+      }
+      .frame(width: 100, height: 22)
+    )
+    _ = graph.render(surface: textLabeled, in: Size(width: 120, height: 40))
+    let balance = try #require(
+      graph.accessibilityTree(for: textLabeled).flatMap {
+        findAccessibilityNode(label: "Balance", in: $0)
+      })
+    #expect(balance.info.role == .group)
+    #expect(balance.info.value == "0.25")
+
+    // A disabled button of any label presses nothing.
+    var disabledPresses = 0
+    let disabled = graph.addSurface(
+      Button {
+        disabledPresses += 1
+      } label: {
+        Text("Locked")
+      }
+      .disabled(true)
+      .frame(width: 100, height: 40)
+    )
+    _ = graph.render(surface: disabled, in: Size(width: 120, height: 60))
+    let locked = try #require(
+      graph.accessibilityTree(for: disabled).flatMap {
+        findAccessibilityNode(label: "Locked", in: $0)
+      })
+    let lockedCenter = center(of: locked.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: disabled, .down(button: .primary, position: lockedCenter, timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: disabled, .up(button: .primary, position: lockedCenter, timestamp: 0.1))
+    #expect(disabledPresses == 0)
+    let chrome = try #require(
+      graph.accessibilityTree(for: disabled).flatMap { findNode(role: .button, in: $0) })
+    #expect(chrome.info.actions.isEmpty)
+    #expect(!graph.sendKey(surface: disabled, .tab))
   }
 
   @Test func `progress view renders determinate and animated indeterminate states`() throws {
@@ -478,10 +651,9 @@ struct ControlViewsTests {
           selection: Binding(get: { radioValue }, set: { radioValue = $0 })
         )
         .disabled(true)
-        Slider(
-          "DisabledSlider",
-          value: Binding(get: { sliderValue }, set: { sliderValue = $0 })
-        )
+        Slider(value: Binding(get: { sliderValue }, set: { sliderValue = $0 })) {
+          Text("DisabledSlider")
+        }
         .disabled(true)
         SegmentedControl(
           label: "DisabledSeg",
@@ -537,13 +709,15 @@ struct ControlViewsTests {
     let graph = ViewGraph()
     func build(_ theme: SequoiaTheme) -> some View {
       VStack(spacing: 6) {
-        Button("OK", style: .default) {}
-        Toggle("Sync", isOn: .constant(true), style: .switch)
+        Button("OK") {}.buttonStyle(.borderedProminent)
+        Toggle("Sync", isOn: .constant(true)).toggleStyle(.switch)
         RadioGroup(
           label: "Mode",
           options: [SequoiaRadioOption(id: "a", label: "Auto")],
           selection: .constant("a"))
-        Slider("Level", value: .constant(0.6))
+        Slider(value: .constant(0.6)) {
+          Text("Level")
+        }
         ProgressView("Progress", value: 0.4)
         SegmentedControl(label: "Tabs", segments: ["A", "B"], selectedIndex: .constant(0))
       }

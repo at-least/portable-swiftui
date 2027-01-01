@@ -4,27 +4,34 @@ import Testing
 
 @Suite struct SequoiaControlsTests {
   @Test
-  func `button renderer produces distinct DrawOps for all five styles, states, and accessibility`()
+  func
+    `button renderer produces distinct DrawOps for all three styles and both roles, and for accessibility`()
+    throws
   {
     let renderer = SequoiaButtonRenderer()
     let frame = Rect(x: 10, y: 20, width: 96, height: 22)
 
     var snapshots: Set<String> = []
     for style in SequoiaButtonStyle.allCases {
-      let result = renderer.render(
-        title: "Confirm",
-        style: style,
-        size: .regular,
-        state: .normal,
-        frame: frame,
-        theme: .light)
-      snapshots.insert(result.drawOps.snapshot)
-      #expect(result.accessibility.role == .button)
-      #expect(result.accessibility.label == "Confirm")
-      #expect(result.accessibility.bounds == frame)
-      #expect(result.accessibility.actions == [.press, .focus])
+      for role in [ButtonRole?.none, .destructive, .cancel] {
+        let result = renderer.render(
+          title: "Confirm",
+          style: style,
+          role: role,
+          size: .regular,
+          state: .normal,
+          frame: frame,
+          theme: .light)
+        snapshots.insert(result.drawOps.snapshot)
+        #expect(result.accessibility.role == .button)
+        #expect(result.accessibility.label == "Confirm")
+        #expect(result.accessibility.bounds == frame)
+        #expect(result.accessibility.actions == [.press, .focus])
+      }
     }
-    #expect(snapshots.count == SequoiaButtonStyle.allCases.count)
+    // Each style looks its own, a destructive button looks apart from the others of its style, and a cancel button
+    // looks like one of no role.
+    #expect(snapshots.count == SequoiaButtonStyle.allCases.count * 2)
 
     // Plain button in normal state emits only its text op (no background bezel).
     let plainNormal = renderer.render(title: "Close", style: .plain, frame: frame)
@@ -67,8 +74,122 @@ import Testing
 
     // Disabled button exposes no interactive accessibility actions.
     let disabled = renderer.render(
-      title: "Delete", style: .destructive, state: .disabled, frame: frame)
+      title: "Delete", style: .borderedProminent, role: .destructive, state: .disabled, frame: frame
+    )
     #expect(disabled.accessibility.actions.isEmpty)
+
+    // An accent prominent button casts the deeper shadow and writes its title in semibold with a hairline of the
+    // on-accent label color; a destructive prominent one is filled with the destructive color, writes its title in
+    // medium weight and casts the shallower shadow; a bordered one writes in regular.
+    let accentProminent = renderer.render(title: "OK", style: .borderedProminent, frame: frame)
+    let destructiveProminent = renderer.render(
+      title: "OK", style: .borderedProminent, role: .destructive, frame: frame)
+    let accentText = try #require(
+      accentProminent.drawOps.first { op in
+        if case .text = op { return true }
+        return false
+      })
+    let destructiveText = try #require(
+      destructiveProminent.drawOps.first { op in
+        if case .text = op { return true }
+        return false
+      })
+    let borderedText = try #require(
+      renderer.render(title: "OK", style: .bordered, frame: frame).drawOps.first {
+        if case .text = $0 { return true }
+        return false
+      })
+    guard case .text(_, let accentStyle, _, _) = accentText,
+      case .text(_, let destructiveStyle, _, _) = destructiveText,
+      case .text(_, let borderedStyle, _, _) = borderedText
+    else {
+      Issue.record("expected each button's title as a .text DrawOp")
+      return
+    }
+    #expect(accentStyle.weight == .semibold)
+    #expect(destructiveStyle.weight == .medium)
+    #expect(borderedStyle.weight == .regular)
+    // Both write their title in the on-accent label color over their fill.
+    #expect(destructiveStyle.color == SequoiaTheme.light.colors.labelOnAccent)
+    #expect(accentStyle.color == SequoiaTheme.light.colors.labelOnAccent)
+
+    let accentShadow = try #require(
+      accentProminent.drawOps.first { op in
+        if case .blurShadow = op { return true }
+        return false
+      })
+    let destructiveShadow = try #require(
+      destructiveProminent.drawOps.first { op in
+        if case .blurShadow = op { return true }
+        return false
+      })
+    guard case .blurShadow(_, _, _, let accentOffset, let accentRadius, _, _) = accentShadow,
+      case .blurShadow(_, _, _, let destructiveOffset, let destructiveRadius, _, _) =
+        destructiveShadow
+    else {
+      Issue.record("expected each enabled button's shadow as a .blurShadow DrawOp")
+      return
+    }
+    #expect(accentOffset == Point(x: 0, y: 1.0))
+    #expect(accentRadius == 2.5)
+    #expect(destructiveOffset == Point(x: 0, y: 0.5))
+    #expect(destructiveRadius == 1.5)
+
+    // The prominent fills: the accent color for a button of no role, the destructive color for a destructive one.
+    let accentFill = accentProminent.drawOps.first { op in
+      if case .fillSquircle = op { return true }
+      return false
+    }
+    let destructiveFill = destructiveProminent.drawOps.first {
+      if case .fillSquircle = $0 { return true }
+      return false
+    }
+    guard case .fillSquircle(_, _, let accentFillColor) = accentFill,
+      case .fillSquircle(_, _, let destructiveFillColor) = destructiveFill
+    else {
+      Issue.record("expected each prominent button's fill as a .fillSquircle DrawOp")
+      return
+    }
+    #expect(accentFillColor == SequoiaTheme.light.colors.accent)
+    #expect(destructiveFillColor == SequoiaTheme.light.colors.destructive)
+
+    // The border: a hairline of the on-accent label color on an accent prominent button, none on a destructive one.
+    let accentStrokes = accentProminent.drawOps.filter { op in
+      if case .strokeSquircle = op { return true }
+      return false
+    }
+    let destructiveStrokes = destructiveProminent.drawOps.filter {
+      if case .strokeSquircle = $0 { return true }
+      return false
+    }
+    #expect(accentStrokes.count == 1)
+    #expect(destructiveStrokes.isEmpty)
+    guard case .strokeSquircle(_, _, let strokeWidth, let strokeColor) = accentStrokes.first else {
+      Issue.record("expected the accent prominent button's border as a .strokeSquircle DrawOp")
+      return
+    }
+    #expect(strokeWidth == 1)
+    #expect(strokeColor == scaleAlpha(SequoiaTheme.light.colors.labelOnAccent, by: 0.22))
+
+    // A destructive bordered or plain button writes its title in the destructive color, and keeps its style's fill.
+    let destructiveBordered = renderer.render(
+      title: "OK", style: .bordered, role: .destructive, frame: frame)
+    guard
+      case .text(_, let destructiveBorderedStyle, _, _) = try #require(
+        destructiveBordered.drawOps.first { op in
+          if case .text = op { return true }
+          return false
+        })
+    else {
+      Issue.record("expected the destructive bordered button's title as a .text DrawOp")
+      return
+    }
+    #expect(destructiveBorderedStyle.color == SequoiaTheme.light.colors.destructive)
+    #expect(
+      destructiveBordered.drawOps.contains { op in
+        if case .fillSquircle = op { return true }
+        return false
+      })
   }
 
   @Test

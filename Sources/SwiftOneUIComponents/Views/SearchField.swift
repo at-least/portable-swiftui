@@ -2,11 +2,13 @@ public import SwiftOneUI
 
 /// A declarative macOS 15 Sequoia pill-shaped search field backed by `SearchFieldModel` and
 /// `SequoiaTextFieldRenderer`.
+///
+/// Return submits the search: it ends the debounce of the query, then runs the `onSubmit(of:_:)` handlers around the
+/// field that take `.search`, as `EnvironmentValues.invokeSubmit(for:)` says.
 @MainActor
 public struct SearchField: CustomPrimitiveView {
   public var placeholder: String
   public var text: Binding<String>
-  public var onSubmit: (@MainActor () -> Void)?
 
   @State private var model = SearchFieldModel()
   @State private var measurerBox = TextMeasurerBox()
@@ -14,18 +16,16 @@ public struct SearchField: CustomPrimitiveView {
   @State private var isPressingClearButton = false
   @State private var imeResetToken: UInt64 = 0
 
+  @Environment(\.self) private var environment
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
   @Environment(\.defaultFontFamilies) private var defaultFontFamilies
 
-  public init(
-    _ placeholder: String = "Search",
-    text: Binding<String>,
-    onSubmit: (@MainActor () -> Void)? = nil
-  ) {
+  /// Creates a field of the query `text`, showing `placeholder` in place of the query while it is empty and naming it
+  /// so to accessibility.
+  public init(_ placeholder: String = "Search", text: Binding<String>) {
     self.placeholder = placeholder
     self.text = text
-    self.onSubmit = onSubmit
   }
 
   public var isFocusable: Bool { true }
@@ -299,7 +299,7 @@ public struct SearchField: CustomPrimitiveView {
       _ = updated.submit()
       model = updated
       endedComposition()
-      onSubmit?()
+      environment.invokeSubmit(for: .search)
       return true
 
     case .escape:

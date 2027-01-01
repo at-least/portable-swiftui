@@ -33,9 +33,9 @@ private struct Stage2SequoiaShowcase: View {
           }
 
           HStack(alignment: .center, spacing: 8) {
-            Button("Default") {}.buttonStyle(.default)
+            Button("Default") {}.buttonStyle(.borderedProminent)
             Button("Bordered") {}.buttonStyle(.bordered)
-            Button("Delete") {}.buttonStyle(.destructive)
+            Button("Delete", role: .destructive) {}.buttonStyle(.borderedProminent)
           }
 
           HStack(alignment: .center, spacing: 18) {
@@ -57,8 +57,10 @@ private struct Stage2SequoiaShowcase: View {
             Text("Volume & Progress")
               .font(.system(size: 11, weight: .regular))
               .foregroundStyle(secondaryInk)
-            Slider("Volume", value: $sliderValue, in: 0...1)
-              .frame(width: 340)
+            Slider(value: $sliderValue, in: 0...1) {
+              Text("Volume")
+            }
+            .frame(width: 340)
             ProgressView("Download", value: 0.72, total: 1.0)
               .frame(width: 340)
           }

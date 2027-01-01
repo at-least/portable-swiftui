@@ -2,30 +2,29 @@ public import SwiftOneUI
 
 /// A declarative macOS 15 Sequoia single-line text field backed by `TextEditEngine` and
 /// `SequoiaTextFieldRenderer`.
+///
+/// Return submits the field: it runs the `onSubmit(of:_:)` handlers around it that take `.text`, as
+/// `EnvironmentValues.invokeSubmit(for:)` says.
 @MainActor
 public struct TextField: CustomPrimitiveView {
   public var title: String
   public var text: Binding<String>
-  public var onSubmit: (@MainActor () -> Void)?
 
   @State private var engine = TextEditEngine(mode: .singleLine)
   @State private var measurerBox = TextMeasurerBox()
   @State private var isSelectingByDrag = false
   @State private var imeResetToken: UInt64 = 0
 
+  @Environment(\.self) private var environment
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
   @Environment(\.defaultFontFamilies) private var defaultFontFamilies
   @Environment(\.textFieldStyle) private var textFieldStyle
 
-  public init(
-    _ title: String,
-    text: Binding<String>,
-    onSubmit: (@MainActor () -> Void)? = nil
-  ) {
+  /// Creates a field of `text`, showing `title` in place of the text while it is empty and naming it so to accessibility.
+  public init(_ title: String, text: Binding<String>) {
     self.title = title
     self.text = text
-    self.onSubmit = onSubmit
   }
 
   public var isFocusable: Bool { true }
@@ -266,7 +265,7 @@ public struct TextField: CustomPrimitiveView {
         engine = updated
       }
       endedComposition()
-      onSubmit?()
+      environment.invokeSubmit(for: .text)
       return true
 
     case .escape:

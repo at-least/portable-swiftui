@@ -9,6 +9,9 @@ public enum SequoiaToggleStyle: String, CaseIterable, Hashable, Sendable {
 /// Pure-Swift renderer for macOS 15 Sequoia switches and checkboxes, supporting continuous `thumbProgress` (`0...1`)
 /// for smooth transitions driven by `AnimationTicker`.
 public struct SequoiaToggleRenderer: Sendable {
+  /// The space between the indicator and the label beside it.
+  public static let labelGap: Double = 6
+
   public init() {}
 
   public func render(
@@ -47,8 +50,7 @@ public struct SequoiaToggleRenderer: Sendable {
     }
 
     if !label.isEmpty {
-      let labelGap = 6.0
-      let textX = indicatorMaxX + labelGap
+      let textX = indicatorMaxX + Self.labelGap
       let textWidth = max(0, frame.maxX - textX)
       if textWidth > 0 {
         let textY = frame.y + max(0, (frame.height - metrics.fontSize) * 0.5)

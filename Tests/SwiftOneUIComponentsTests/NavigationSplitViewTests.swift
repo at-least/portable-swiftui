@@ -403,52 +403,57 @@ struct NavigationSplitViewTests {
   }
 
   @Test
-  func `column width comes from the initializer, the environment modifier, or the Sequoia default`()
+  func `column width comes from the modifier on the column's view, or from the Sequoia default`()
     throws
   {
     let graph = ViewGraph()
     let size = Size(width: 900, height: 600)
 
-    // A sidebarWidth from the initializer is ideal wide, and its min and max hold a drag.
-    let initial = graph.addSurface(
-      NavigationSplitView(
-        sidebarWidth: NavigationSplitViewColumnWidth(min: 100, ideal: 150, max: 200)
-      ) {
+    // A range on the sidebar view starts at its ideal, and its min and max hold a drag.
+    let ranged = graph.addSurface(
+      NavigationSplitView {
         Text("Alpha")
+          .navigationSplitViewColumnWidth(min: 100, ideal: 150, max: 200)
       } detail: {
         Text("Beta")
       })
-    _ = graph.render(surface: initial, in: size)
+    _ = graph.render(surface: ranged, in: size)
     #expect(
-      try requireNode("Sidebar", tree: graph.accessibilityTree(for: initial)).info.bounds.width
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: ranged)).info.bounds.width
         == 150)
     _ = graph.sendPointerEvent(
-      surface: initial, .down(button: .primary, position: Point(x: 153, y: 300), timestamp: 0))
+      surface: ranged, .down(button: .primary, position: Point(x: 153, y: 300), timestamp: 0))
     _ = graph.sendPointerEvent(
-      surface: initial, .move(position: Point(x: 900, y: 300), timestamp: 0.1))
-    _ = graph.render(surface: initial, in: size)
+      surface: ranged, .move(position: Point(x: 900, y: 300), timestamp: 0.1))
+    _ = graph.render(surface: ranged, in: size)
     #expect(
-      try requireNode("Sidebar", tree: graph.accessibilityTree(for: initial)).info.bounds.width
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: ranged)).info.bounds.width
         == 200)
-    _ = graph.sendPointerEvent(
-      surface: initial, .move(position: Point(x: -900, y: 300), timestamp: 0.2))
-    _ = graph.render(surface: initial, in: size)
     #expect(
-      try requireNode("Sidebar", tree: graph.accessibilityTree(for: initial)).info.bounds.width
+      try requireNode("Sidebar divider", tree: graph.accessibilityTree(for: ranged)).info.value
+        == "200")
+    _ = graph.sendPointerEvent(
+      surface: ranged, .move(position: Point(x: -900, y: 300), timestamp: 0.2))
+    _ = graph.render(surface: ranged, in: size)
+    #expect(
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: ranged)).info.bounds.width
         == 100)
 
-    // A fixed width from the environment modifier is 300 pt and does not move.
+    // A fixed width is 300 pt and does not move: the drag reports a width outside the range, which the layout holds.
     let fixed = graph.addSurface(
       NavigationSplitView {
         Text("Alpha")
+          .navigationSplitViewColumnWidth(300)
       } detail: {
         Text("Beta")
-      }
-      .navigationSplitViewColumnWidth(300))
+      })
     _ = graph.render(surface: fixed, in: size)
     #expect(
       try requireNode("Sidebar", tree: graph.accessibilityTree(for: fixed)).info.bounds
         == Rect(x: 0, y: 0, width: 300, height: 600))
+    #expect(
+      try requireNode("Sidebar divider", tree: graph.accessibilityTree(for: fixed)).info.value
+        == "300")
     _ = graph.sendPointerEvent(
       surface: fixed, .down(button: .primary, position: Point(x: 303, y: 300), timestamp: 0))
     _ = graph.sendPointerEvent(
@@ -458,57 +463,65 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar", tree: graph.accessibilityTree(for: fixed)).info.bounds.width == 300
     )
 
-    // A range from the environment modifier starts at its ideal, for the sidebar and for the content column.
-    let ranged = graph.addSurface(
+    // The modifier on the content view names the content column, and one on the sidebar the sidebar.
+    let both = graph.addSurface(
       NavigationSplitView {
         Text("Alpha")
+          .navigationSplitViewColumnWidth(min: 120, ideal: 180, max: 240)
       } content: {
         Text("Gamma")
+          .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 340)
       } detail: {
         Text("Beta")
-      }
-      .navigationSplitViewColumnWidth(min: 120, ideal: 180, max: 240)
-      .navigationSplitViewContentColumnWidth(min: 220, ideal: 280, max: 340))
-    _ = graph.render(surface: ranged, in: size)
-    let rangedTree = graph.accessibilityTree(for: ranged)
-    #expect(try requireNode("Sidebar", tree: rangedTree).info.bounds.width == 180)
+      })
+    _ = graph.render(surface: both, in: size)
+    let bothTree = graph.accessibilityTree(for: both)
+    #expect(try requireNode("Sidebar", tree: bothTree).info.bounds.width == 180)
     #expect(
-      try requireNode("Content", tree: rangedTree).info.bounds
+      try requireNode("Content", tree: bothTree).info.bounds
         == Rect(x: 186, y: 0, width: 280, height: 600))
-
-    // The environment modifier on an ancestor reaches the split views below it.
-    let inherited = graph.addSurface(
-      Group {
-        NavigationSplitView {
-          Text("Alpha")
-        } detail: {
-          Text("Beta")
-        }
-      }
-      .navigationSplitViewColumnWidth(250))
-    _ = graph.render(surface: inherited, in: size)
+    _ = graph.sendPointerEvent(
+      surface: both, .down(button: .primary, position: Point(x: 183, y: 300), timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: both, .move(position: Point(x: 1_000, y: 300), timestamp: 0.1))
+    _ = graph.render(surface: both, in: size)
     #expect(
-      try requireNode("Sidebar", tree: graph.accessibilityTree(for: inherited)).info.bounds.width
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: both)).info.bounds.width == 240)
+
+    // The modifier reaches the split view through a group and a padding around the column's view, and the one set
+    // outermost wins.
+    let wrapped = graph.addSurface(
+      NavigationSplitView {
+        Group {
+          Text("Alpha").padding(4).navigationSplitViewColumnWidth(140)
+        }
+        .navigationSplitViewColumnWidth(250)
+      } detail: {
+        Text("Beta")
+      })
+    _ = graph.render(surface: wrapped, in: size)
+    #expect(
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: wrapped)).info.bounds.width
         == 250)
 
-    // The initializer's width wins over the environment's.
-    let both = graph.addSurface(
-      NavigationSplitView(sidebarWidth: NavigationSplitViewColumnWidth(ideal: 140)) {
+    // A modifier on the split view itself, or on an ancestor of it, names no column: the default width stays.
+    let onSplitView = graph.addSurface(
+      NavigationSplitView {
         Text("Alpha")
       } detail: {
         Text("Beta")
       }
       .navigationSplitViewColumnWidth(300))
-    _ = graph.render(surface: both, in: size)
+    _ = graph.render(surface: onSplitView, in: size)
     #expect(
-      try requireNode("Sidebar", tree: graph.accessibilityTree(for: both)).info.bounds.width == 140)
+      try requireNode("Sidebar", tree: graph.accessibilityTree(for: onSplitView)).info.bounds.width
+        == 220)
 
     // An ideal outside the range is held to it.
     let beyond = graph.addSurface(
-      NavigationSplitView(
-        sidebarWidth: NavigationSplitViewColumnWidth(min: 200, ideal: 150, max: 300)
-      ) {
+      NavigationSplitView {
         Text("Alpha")
+          .navigationSplitViewColumnWidth(min: 200, ideal: 150, max: 300)
       } detail: {
         Text("Beta")
       })

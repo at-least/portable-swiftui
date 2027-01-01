@@ -112,7 +112,8 @@ import Testing
     #expect(custom.pressedColor(for: .dark).opacity == 0.9)
 
     let buttonOps = SequoiaButtonRenderer().render(
-      title: "OK", style: .default, frame: Rect(x: 0, y: 0, width: 64, height: 22), theme: dark
+      title: "OK", style: .borderedProminent, frame: Rect(x: 0, y: 0, width: 64, height: 22),
+      theme: dark
     ).drawOps
     let shadowMatchesTheme = buttonOps.contains {
       if case .blurShadow(_, _, let continuous, _, _, _, let color) = $0 {

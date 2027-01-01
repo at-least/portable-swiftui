@@ -4,31 +4,29 @@ public import SwiftOneUI
 /// `SequoiaTextFieldRenderer`.
 ///
 /// Raw secret text is never emitted into `DrawOp`s or `AccessibilityInfo.value`, and copy/cut
-/// commands always return `nil`.
+/// commands always return `nil`. Return submits the field: it runs the `onSubmit(of:_:)` handlers around it that take
+/// `.text`, as `EnvironmentValues.invokeSubmit(for:)` says.
 @MainActor
 public struct SecureField: CustomPrimitiveView {
   public var title: String
   public var text: Binding<String>
-  public var onSubmit: (@MainActor () -> Void)?
 
   @State private var model = SecureFieldModel()
   @State private var measurerBox = TextMeasurerBox()
   @State private var isSelectingByDrag = false
   @State private var imeResetToken: UInt64 = 0
 
+  @Environment(\.self) private var environment
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
   @Environment(\.defaultFontFamilies) private var defaultFontFamilies
   @Environment(\.textFieldStyle) private var textFieldStyle
 
-  public init(
-    _ title: String,
-    text: Binding<String>,
-    onSubmit: (@MainActor () -> Void)? = nil
-  ) {
+  /// Creates a field of the secret `text`, showing `title` in place of the text while it is empty and naming it so to
+  /// accessibility.
+  public init(_ title: String, text: Binding<String>) {
     self.title = title
     self.text = text
-    self.onSubmit = onSubmit
   }
 
   public var isFocusable: Bool { true }
@@ -255,7 +253,7 @@ public struct SecureField: CustomPrimitiveView {
         model = updated
       }
       endedComposition()
-      onSubmit?()
+      environment.invokeSubmit(for: .text)
       return true
 
     case .escape:

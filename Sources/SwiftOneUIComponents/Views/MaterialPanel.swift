@@ -31,8 +31,11 @@ public struct MaterialPanel<Content: View>: View {
   }
 }
 
+/// Draws a macOS 15 Sequoia `SequoiaMaterialSurface` over its frame, behind what it is placed under: the background
+/// of a `MaterialPanel`, and the chrome of the sidebar column of a `NavigationSplitView`. It fills what it is
+/// proposed, and is an accessibility group named for the material's role.
 @MainActor
-private struct MaterialPanelBackground: CustomPrimitiveView {
+struct MaterialPanelBackground: CustomPrimitiveView {
   let role: SequoiaMaterialRole
   let cornerRadius: Double?
   let hasShadow: Bool

@@ -71,7 +71,7 @@ public struct GalleryRootView: View {
                   clicks += 1
                   statusMessage = "Clicks: \(clicks)"
                 }
-                .buttonStyle(.default)
+                .buttonStyle(.borderedProminent)
 
                 Button("Reset") {
                   clicks = 0
@@ -79,10 +79,10 @@ public struct GalleryRootView: View {
                 }
                 .buttonStyle(.bordered)
 
-                Button("Delete") {
+                Button("Delete", role: .destructive) {
                   statusMessage = "Delete clicked"
                 }
-                .buttonStyle(.destructive)
+                .buttonStyle(.borderedProminent)
               }
 
               HStack(alignment: .center, spacing: 16) {
@@ -106,8 +106,10 @@ public struct GalleryRootView: View {
                 Text("Level & Progress")
                   .font(.system(size: 11, weight: .regular))
                   .foregroundStyle(secondaryInk)
-                Slider("Level", value: $volume, in: 0...1)
-                  .frame(width: 260)
+                Slider(value: $volume, in: 0...1) {
+                  Text("Level")
+                }
+                .frame(width: 260)
                 ProgressView("Sync Progress", value: volume, total: 1.0)
                   .progressViewStyle(.linear)
                   .frame(width: 260)
