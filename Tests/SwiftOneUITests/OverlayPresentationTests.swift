@@ -548,11 +548,17 @@ struct OverlayPresentationTests {
     let model = PresentationModel()
     let logs = Logs()
     let handlingLog = ControlLog()
+    let passingLog = ControlLog()
     let graph = ViewGraph()
     let surface = graph.addSurface(
       PresentationHost(
         model: model, logs: logs,
-        sheetContent: { TestControl(label: "Handles", handlesKeys: true, log: handlingLog) },
+        sheetContent: {
+          VStack(spacing: 12) {
+            TestControl(label: "Handles", handlesKeys: true, log: handlingLog)
+            TestControl(label: "Passes", log: passingLog)
+          }
+        },
         popoverContent: { EmptyView() }))
     // With nothing presented there is nothing for Escape to dismiss.
     #expect(!graph.sendKey(surface: surface, .escape))
@@ -560,12 +566,21 @@ struct OverlayPresentationTests {
     model.showSheet = true
     _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.sendKey(surface: surface, .tab))
-    // A control that handles Escape keeps the sheet up.
+    #expect(isFocused(try requireNode("Handles", in: graph.accessibilityTree(for: surface))))
+    // A focused control that handles Escape keeps the sheet up.
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(handlingLog.keys == [.escape])
     #expect(model.showSheet)
-    // With no control focused, Escape dismisses the sheet; with nothing presented again, it is not handled.
-    graph.clearFocus(surface: surface)
+    // A focused control that returns false from handleKey lets Escape dismiss the sheet.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(isFocused(try requireNode("Passes", in: graph.accessibilityTree(for: surface))))
+    #expect(graph.sendKey(surface: surface, .escape))
+    #expect(passingLog.keys == [.escape])
+    #expect(!model.showSheet)
+    // With no control focused, Escape dismisses the sheet too; with nothing presented, it is not handled.
+    model.showSheet = true
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(graph.focusedID(for: surface) == nil)
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(!model.showSheet)
     _ = graph.render(surface: surface, in: surfaceSize)
