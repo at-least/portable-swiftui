@@ -1,17 +1,78 @@
-/// Timing curve and duration for a property animation.
-public enum Animation: Hashable, Sendable {
-  case linear(duration: Double)
-  case easeIn(duration: Double)
-  case easeOut(duration: Double)
-  case easeInOut(duration: Double)
+/// How an animated value moves from where it is to its target: a timing curve or a spring, held back by `delay(_:)` and
+/// run faster or slower by `speed(_:)`, which nest in the order they are applied.
+public struct Animation: Hashable, Sendable {
+  private indirect enum Curve: Hashable, Sendable {
+    case linear(duration: Double)
+    case easeIn(duration: Double)
+    case easeOut(duration: Double)
+    case easeInOut(duration: Double)
+    case spring(duration: Double, bounce: Double)
+    case delayed(Animation, by: Double)
+    case sped(Animation, by: Double)
+  }
+
+  private let curve: Curve
+
+  /// The animation `withAnimation(_:_:)` runs where the caller names none.
+  public static let `default` = spring(duration: 0.35, bounce: 0)
+  public static let linear = linear(duration: 0.35)
+  public static let easeIn = easeIn(duration: 0.35)
+  public static let easeOut = easeOut(duration: 0.35)
+  public static let easeInOut = easeInOut(duration: 0.35)
+
+  public static func linear(duration: Double) -> Animation {
+    Animation(curve: .linear(duration: duration))
+  }
+
+  public static func easeIn(duration: Double) -> Animation {
+    Animation(curve: .easeIn(duration: duration))
+  }
+
+  public static func easeOut(duration: Double) -> Animation {
+    Animation(curve: .easeOut(duration: duration))
+  }
+
+  public static func easeInOut(duration: Double) -> Animation {
+    Animation(curve: .easeInOut(duration: duration))
+  }
+
   /// Perceptual spring parameterized by `duration` in seconds and `bounce` in `-0.99...0.99`
   /// (`0` is critically damped, positive bounces/overshoots, negative is overdamped).
-  case spring(duration: Double = 0.5, bounce: Double = 0.0)
+  public static func spring(duration: Double = 0.5, bounce: Double = 0.0) -> Animation {
+    Animation(curve: .spring(duration: duration, bounce: bounce))
+  }
+
+  /// A spring that does not bounce, with `extraBounce` added to its bounce of 0.
+  public static func smooth(duration: Double = 0.5, extraBounce: Double = 0.0) -> Animation {
+    spring(duration: duration, bounce: extraBounce)
+  }
+
+  /// A spring with a small bounce, `extraBounce` added to it.
+  public static func snappy(duration: Double = 0.5, extraBounce: Double = 0.0) -> Animation {
+    spring(duration: duration, bounce: 0.15 + extraBounce)
+  }
+
+  /// A spring with a visible bounce, `extraBounce` added to it.
+  public static func bouncy(duration: Double = 0.5, extraBounce: Double = 0.0) -> Animation {
+    spring(duration: duration, bounce: 0.3 + extraBounce)
+  }
+
+  /// This animation started `delay` seconds later, the value staying where it is until then. A negative delay starts it
+  /// that far in, and one that is not finite settles at once, as a wait that never ends would keep the window drawing.
+  public func delay(_ delay: Double) -> Animation {
+    Animation(curve: .delayed(self, by: delay))
+  }
+
+  /// This animation run `speed` times as fast. A speed that is not finite and positive settles at once, as an animation
+  /// that never advances would keep the window drawing.
+  public func speed(_ speed: Double) -> Animation {
+    Animation(curve: .sped(self, by: speed))
+  }
 
   /// Evaluates normalized progress (`0` at start, `1` at target; springs may overshoot) and whether the animation has
   /// settled at `elapsed` seconds since start.
   public func evaluate(elapsed: Double) -> AnimationEvaluation {
-    switch self {
+    switch curve {
     case .linear(let duration):
       return evaluateTimed(elapsed: elapsed, duration: duration) { $0 }
     case .easeIn(let duration):
@@ -28,6 +89,20 @@ public enum Animation: Hashable, Sendable {
       }
     case .spring(let duration, let bounce):
       return evaluateSpring(elapsed: elapsed, duration: duration, bounce: bounce)
+    case .delayed(let animation, let delay):
+      guard delay.isFinite else {
+        return AnimationEvaluation(progress: 1, isFinished: true)
+      }
+      // An inner animation that settles at once still waits for its delay.
+      guard elapsed >= delay else {
+        return AnimationEvaluation(progress: 0, isFinished: false)
+      }
+      return animation.evaluate(elapsed: elapsed - delay)
+    case .sped(let animation, let speed):
+      guard speed.isFinite, speed > 0 else {
+        return AnimationEvaluation(progress: 1, isFinished: true)
+      }
+      return animation.evaluate(elapsed: elapsed * speed)
     }
   }
 
@@ -150,7 +225,8 @@ public struct AnimationTicker: Hashable, Sendable {
   /// Number of currently active animation tracks.
   public var activeCount: Int { tracks.count }
 
-  /// Starts or replaces an animation track from `from` to `to` starting at `timestamp`.
+  /// Starts or replaces an animation track from `from` to `to` starting at `timestamp`, or at the next tick where that
+  /// is `nil`.
   ///
   /// If `from == to` or the animation settles immediately at `elapsed == 0`, any existing track for `id` is removed
   /// and no active animation is scheduled.
@@ -159,7 +235,7 @@ public struct AnimationTicker: Hashable, Sendable {
     from: Double,
     to: Double,
     animation: Animation,
-    at timestamp: Double
+    at timestamp: Double?
   ) {
     removeTrack(id)
     if from == to || animation.evaluate(elapsed: 0).isFinished {
@@ -203,9 +279,15 @@ public struct AnimationTicker: Hashable, Sendable {
   /// Returns the current interpolated value of an active track at `timestamp`, or `nil` if `id` is not active.
   public func value(for id: AnimationTrackID, at timestamp: Double) -> Double? {
     guard let track = tracks.first(where: { $0.id == id }) else { return nil }
-    let elapsed = max(0, timestamp - track.startTime)
+    let elapsed = max(0, timestamp - (track.startTime ?? timestamp))
     let eval = track.animation.evaluate(elapsed: elapsed)
     return eval.isFinished ? track.to : track.from + (track.to - track.from) * eval.progress
+  }
+
+  /// The value an active track had at the last tick, the one it starts from before its first, or `nil` if `id` is not
+  /// active.
+  func currentValue(for id: AnimationTrackID) -> Double? {
+    tracks.first { $0.id == id }?.currentValue
   }
 
   /// Advances all active tracks to `timestamp`, returns their updated scalar values, and removes finished tracks.
@@ -222,7 +304,9 @@ public struct AnimationTicker: Hashable, Sendable {
     remaining.reserveCapacity(tracks.count)
 
     for var track in tracks {
-      let elapsed = max(0, timestamp - track.startTime)
+      let startTime = track.startTime ?? timestamp
+      track.startTime = startTime
+      let elapsed = max(0, timestamp - startTime)
       let eval = track.animation.evaluate(elapsed: elapsed)
       if eval.isFinished {
         updates[track.id] = track.to
@@ -250,7 +334,8 @@ private struct Track: Hashable, Sendable {
   let from: Double
   let to: Double
   let animation: Animation
-  let startTime: Double
+  /// `nil` until the first tick, for a track to start at that.
+  var startTime: Double?
   var currentValue: Double
 }
 

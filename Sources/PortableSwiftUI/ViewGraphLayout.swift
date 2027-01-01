@@ -25,6 +25,7 @@ extension ViewGraph {
 
     applyLayoutFrames(bindings: base.bindings, transparentNodes: base.transparentNodes)
     materializeAndLayoutVirtualLists(base.listBindings)
+    applyVisualTransforms(from: root, inherited: .identity, in: entry)
     layoutPresentations(in: entry, root: root, surfaceBounds: surfaceBounds)
     reconcileInteractions(for: entry, root: root)
 
@@ -101,9 +102,10 @@ extension ViewGraph {
     else {
       return false
     }
+    let delta = scrollNode.surfaceTransform.unscaled(Point(x: deltaX, y: deltaY))
     let candidate = Point(
-      x: scrollNode.scrollOffset.x + (axes.contains(.horizontal) ? deltaX : 0),
-      y: scrollNode.scrollOffset.y + (axes.contains(.vertical) ? deltaY : 0))
+      x: scrollNode.scrollOffset.x + (axes.contains(.horizontal) ? delta.x : 0),
+      y: scrollNode.scrollOffset.y + (axes.contains(.vertical) ? delta.y : 0))
     let clamped = ScrollLayout(axes: axes, offset: candidate).clampedOffset(
       contentSize: scrollNode.lastScrollContentSize,
       viewportSize: Size(width: scrollNode.frame.width, height: scrollNode.frame.height))
@@ -191,7 +193,8 @@ extension ViewGraph {
       case .popover(let attachmentAnchor, let arrowEdge):
         frame = computePopoverFrame(
           popoverSize: size,
-          anchorFrame: attachmentAnchor.resolvedRect(in: presentation.node.frame),
+          anchorFrame: presentation.node.surfaceTransform.applied(
+            to: attachmentAnchor.resolvedRect(in: presentation.node.frame)),
           arrowEdge: arrowEdge,
           surfaceBounds: surfaceBounds,
           spacing: PresentationMetrics.popoverSpacing,
@@ -205,6 +208,7 @@ extension ViewGraph {
       lastLayoutMeasurementCount += tree.content.totalMeasurementCount
       applyLayoutFrames(bindings: tree.bindings, transparentNodes: tree.transparentNodes)
       materializeAndLayoutVirtualLists(tree.listBindings)
+      applyVisualTransforms(from: presentation.content, inherited: .identity, in: entry)
     }
   }
 
@@ -601,8 +605,35 @@ extension ViewGraph {
         }
       }
 
-    case .opacity(let alpha):
-      ops.append(.saveLayer(bounds: node.frame, opacity: alpha))
+    case .opacity:
+      let bounds = movedBounds(of: node, in: entry)?.union(node.frame) ?? node.frame
+      ops.append(
+        .saveLayer(bounds: bounds, opacity: displayedValue(.opacity, of: node, in: entry)))
+      for child in children {
+        emitDrawOps(from: child, in: entry, into: &ops)
+      }
+      ops.append(.restore)
+
+    case .offset:
+      ops.append(.save)
+      ops.append(
+        .translate(
+          x: displayedValue(.offsetX, of: node, in: entry),
+          y: displayedValue(.offsetY, of: node, in: entry)))
+      for child in children {
+        emitDrawOps(from: child, in: entry, into: &ops)
+      }
+      ops.append(.restore)
+
+    case .scale(let unitAnchor):
+      let scaleX = displayedValue(.scaleX, of: node, in: entry)
+      let scaleY = displayedValue(.scaleY, of: node, in: entry)
+      guard scaleX != 0, scaleY != 0 else { return }
+      let anchor = unitAnchor.point(in: node.frame)
+      ops.append(.save)
+      ops.append(.translate(x: anchor.x, y: anchor.y))
+      ops.append(.scale(x: scaleX, y: scaleY))
+      ops.append(.translate(x: -anchor.x, y: -anchor.y))
       for child in children {
         emitDrawOps(from: child, in: entry, into: &ops)
       }
@@ -649,21 +680,14 @@ extension ViewGraph {
     if let tap = node.tapAction {
       actions[interactionID] = tap
     }
-    let clipRect: Rect?
-    switch node.paintSpec {
-    case .clipRect, .clipShape, .scrollClip:
-      clipRect = node.frame
-    default:
-      clipRect = nil
-    }
     let orderedChildren = paintOrderedChildren(of: node)
     let childTargets = orderedChildren.map { buildTapOnlyHitTarget(for: $0, actions: &actions) }
     return HitTarget(
       id: interactionID,
-      bounds: node.frame,
+      bounds: node.drawnBounds,
       isEnabled: node.lastEnvironment.isEnabled,
       acceptsHit: hasTap,
-      clipRect: clipRect,
+      clipRect: node.surfaceClip,
       children: childTargets)
   }
 
@@ -676,23 +700,16 @@ extension ViewGraph {
     if isScroll {
       scrollNodes[interactionID] = node
     }
-    let clipRect: Rect?
-    switch node.paintSpec {
-    case .clipRect, .clipShape, .scrollClip:
-      clipRect = node.frame
-    default:
-      clipRect = nil
-    }
     let orderedChildren = paintOrderedChildren(of: node)
     let childTargets = orderedChildren.map {
       buildScrollHitTarget(for: $0, scrollNodes: &scrollNodes)
     }
     return HitTarget(
       id: interactionID,
-      bounds: node.frame,
+      bounds: node.drawnBounds,
       isEnabled: node.lastEnvironment.isEnabled,
       acceptsHit: isScroll,
-      clipRect: clipRect,
+      clipRect: node.surfaceClip,
       children: childTargets)
   }
 

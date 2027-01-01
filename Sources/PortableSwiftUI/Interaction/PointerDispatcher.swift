@@ -25,6 +25,22 @@ public enum PointerAction: Hashable, Sendable {
   case released(InteractionID, button: PointerButton, position: Point, isInsideTarget: Bool)
   case clicked(InteractionID, button: PointerButton, position: Point, clickCount: Int)
   case cancelled(InteractionID, button: PointerButton)
+
+  /// The action with its position, where it has one, put through `transform`.
+  func mapPosition(_ transform: (Point) -> Point) -> PointerAction {
+    switch self {
+    case .hoverEntered, .hoverExited, .cancelled:
+      self
+    case .pressed(let id, let button, let position, let clickCount):
+      .pressed(id, button: button, position: transform(position), clickCount: clickCount)
+    case .dragged(let id, let button, let position, let isInside):
+      .dragged(id, button: button, position: transform(position), isInsideTarget: isInside)
+    case .released(let id, let button, let position, let isInside):
+      .released(id, button: button, position: transform(position), isInsideTarget: isInside)
+    case .clicked(let id, let button, let position, let clickCount):
+      .clicked(id, button: button, position: transform(position), clickCount: clickCount)
+    }
+  }
 }
 
 /// Tuning parameters for multi-click detection.

@@ -57,7 +57,9 @@ internal enum NodePaintSpec {
   case primitive
   case backgroundContainer
   case overlayContainer
-  case opacity(Double)
+  case opacity
+  case offset
+  case scale(anchor: UnitPoint)
   case clipRect
   case clipShape((Rect) -> DrawOp)
   case shadow(color: Color, radius: Double, x: Double, y: Double)
@@ -80,6 +82,8 @@ internal final class Node {
   var needsPaint = true
 
   var frame = Rect(x: 0, y: 0, width: 0, height: 0)
+  /// Where the surface draws the space the node is laid out in, as of the last layout.
+  var surfaceTransform = VisualTransform.identity
   var drawOps: [DrawOp] = []
   var accessibilityOverride = AccessibilityOverride()
   var intrinsicAccessibility: AccessibilityInfo?
@@ -122,6 +126,18 @@ internal final class Node {
   var onDisappearAction: (@MainActor () -> Void)?
   var hasFiredAppear = false
   var lastOnChangeValue: Any?
+  var lastAnimationValue: Any?
+  /// Evaluates again, tracked, what the node last evaluated under observation.
+  var trackAgain: (@MainActor (Node, ViewGraph) -> Void)?
+  /// Whether a model the node read has changed since: observation tells of the first change alone, and of no later one
+  /// until the node is evaluated again.
+  var isTrackingSpent = false
+  /// What the node's view draws its content by, kept across its reconciles for an animation to run on.
+  var animatedValues: [AnimatedProperty: AnimatedValue] = [:]
+  /// The transaction the last change that marked the node dirty carried, until the reconcile that takes it.
+  var pendingTransaction: Transaction?
+  /// What the `.transaction` or `.animation` of this node's view does to the transaction of every view inside it.
+  var transactionTransform: ((inout Transaction) -> Void)?
   var lastTaskID: Any?
   var activeTask: Task<Void, Never>?
 
@@ -139,6 +155,7 @@ internal final class Node {
     scrollAxes = nil
     intrinsicAccessibility = nil
     accessibilityOverride = AccessibilityOverride()
+    transactionTransform = nil
   }
 
   init(id: NodeID, surfaceID: SurfaceID, parent: Node?, depth: Int, viewType: ObjectIdentifier) {
@@ -183,11 +200,43 @@ internal final class SurfaceEntry {
   var animationTicker = AnimationTicker()
   var animationValues: [AnimationTrackID: Double] = [:]
   private var animationValueOrder: [AnimationTrackID] = []
+  /// The tracks of `.opacity`, `.offset` and `.scaleEffect`, apart from those of `animationTicker` so that neither takes
+  /// the other's place when one is full.
+  var modifierTicker = AnimationTicker()
+  /// The time of the last tick, which says nothing once the surface is at rest: `forgetClockAtRest()`.
+  private var lastTickTime: Double?
+
+  var isAnimating: Bool { animationTicker.isAnimating || modifierTicker.isAnimating }
 
   init(id: SurfaceID, environment: EnvironmentValues) {
     self.id = id
     self.environment = environment
     self.focusManager = FocusManager(windowAppearsActive: environment.appearsActive)
+  }
+
+  /// Advances the tracks of the modifiers and the clock to `timestamp`; returns whether one of the tracks moved.
+  func tickModifiers(at timestamp: Double) -> Bool {
+    lastTickTime = timestamp
+    return !modifierTicker.tick(at: timestamp).isEmpty
+  }
+
+  /// Forgets the time of the last tick where the surface is at rest, as that is any time ago. Every start of a track,
+  /// in either ticker, asks for it first.
+  func forgetClockAtRest() {
+    if !isAnimating { lastTickTime = nil }
+  }
+
+  /// When a modifier's track started now starts: at the last tick, whose values are on screen, or `nil`, at the next
+  /// one, where the surface was at rest.
+  func clockForNewTrack() -> Double? {
+    forgetClockAtRest()
+    return lastTickTime
+  }
+
+  /// The value on screen: the track's while it runs, and the target where there is none, one that the ticker dropped for
+  /// want of room included.
+  func displayedValue(of value: AnimatedValue) -> Double {
+    value.trackID.flatMap { modifierTicker.currentValue(for: $0) } ?? value.target
   }
 
   func setAnimationValue(_ value: Double, for trackID: AnimationTrackID) {
@@ -241,6 +290,8 @@ public final class ViewGraph {
   internal var surfaces: [SurfaceID: SurfaceEntry] = [:]
   private var nodesByID: [NodeID: Node] = [:]
   private var dirtyNodeIDs: Set<NodeID> = []
+  /// The `.animation(_:value:)` nodes whose value changed in the update that is running.
+  private var valueAnimationNodes: [Node] = []
   private var pendingAppearActions: [@MainActor () -> Void] = []
 
   /// Total uncached layout node measurements recorded during the most recent `layout(surface:in:)` pass.
@@ -252,6 +303,7 @@ public final class ViewGraph {
   ) {
     self.textMeasurer = textMeasurer ?? FixedWidthTextMeasurer()
     self.onNeedsUpdate = onNeedsUpdate
+    LiveGraphs.add(self)
   }
 
   /// Identifiers of all currently mounted surfaces.
@@ -279,8 +331,10 @@ public final class ViewGraph {
       fatalError(
         "PortableSwiftUI: updateSurface(_:with:) called for unknown or removed surface \(id).")
     }
-    drainObservedDirtyNodes()
+    takeObservedChanges()
     reconcileRoot(rootView, in: entry)
+    // A view inside that is dirty and was passed over is reconciled by the next update, which ends them.
+    if dirtyNodeIDs.isEmpty { endValueAnimations() }
     flushPendingAppearActions()
   }
 
@@ -322,7 +376,7 @@ public final class ViewGraph {
   /// `@Observable` mutations) and returns the set of surfaces that were rebuilt.
   @discardableResult
   public func update() -> Set<SurfaceID> {
-    drainObservedDirtyNodes()
+    takeObservedChanges()
 
     guard !dirtyNodeIDs.isEmpty else { return [] }
 
@@ -341,10 +395,15 @@ public final class ViewGraph {
       guard node.isMounted, node.needsRebuild else { continue }
       guard let entry = surfaces[node.surfaceID] else { continue }
       let environment = node.parent == nil ? entry.environment : node.lastEnvironment
-      node.rebuildAction?(node, self, environment)
+      let transaction =
+        takePendingTransaction(of: node) ?? effectiveTransaction(Transaction(), at: node)
+      Transaction.run(transaction) {
+        node.rebuildAction?(node, self, environment)
+      }
       changedSurfaces.insert(node.surfaceID)
     }
 
+    endValueAnimations()
     flushPendingAppearActions()
     return changedSurfaces
   }
@@ -440,25 +499,80 @@ public final class ViewGraph {
 
   // MARK: - Internal Reconciliation
 
-  private func drainObservedDirtyNodes() {
+  /// Marks dirty each node that read a model which has changed since, the change carrying the transaction in force.
+  internal func takeObservedChanges() {
     let observedIDs = observedDirtyNodes.drain()
     for nodeID in observedIDs {
       if let node = nodesByID[nodeID], node.isMounted {
         node.needsRebuild = true
+        node.isTrackingSpent = true
+        keepTransaction(for: node)
         surfaces[node.surfaceID]?.needsLayout = true
         dirtyNodeIDs.insert(nodeID)
       }
     }
   }
 
+  /// Has observation tell again of a change to what the nodes waiting for an update read, for a transaction about to
+  /// begin to be known to be the one of a change made under it. Only what they read is wanted: the update evaluates them
+  /// for what they show.
+  internal func trackChangedNodesAgain() {
+    for nodeID in dirtyNodeIDs {
+      guard let node = nodesByID[nodeID], node.isMounted, node.isTrackingSpent else { continue }
+      node.trackAgain?(node, self)
+    }
+  }
+
   internal func markDirty(_ node: Node) {
     guard node.isMounted else { return }
     node.needsRebuild = true
+    keepTransaction(for: node)
     surfaces[node.surfaceID]?.needsLayout = true
     let inserted = dirtyNodeIDs.insert(node.id).inserted
     if inserted {
       onNeedsUpdate?()
     }
+  }
+
+  /// Keeps the transaction in force for the next reconcile of `node`. One that says nothing leaves an earlier change's
+  /// in place, as both changes are seen by the one reconcile.
+  private func keepTransaction(for node: Node) {
+    if !Transaction.current.isEmpty { node.pendingTransaction = Transaction.current }
+  }
+
+  /// Has the `.animation(_:value:)` of `node` change the transaction of every view inside it until the update ends, one
+  /// that the reconcile of the modifier passes over and the update then comes to included.
+  internal func beginValueAnimation(
+    of node: Node, transform: @escaping (inout Transaction) -> Void
+  ) {
+    node.transactionTransform = transform
+    valueAnimationNodes.append(node)
+  }
+
+  /// Ends what each `.animation(_:value:)` began: a later update, its value as it is, is not that modifier's to animate.
+  internal func endValueAnimations() {
+    for node in valueAnimationNodes { node.transactionTransform = nil }
+    valueAnimationNodes.removeAll()
+  }
+
+  /// Takes the transaction `node` keeps, as the modifiers around it change it; `nil` where it keeps none.
+  private func takePendingTransaction(of node: Node) -> Transaction? {
+    guard let pending = node.pendingTransaction else { return nil }
+    node.pendingTransaction = nil
+    return effectiveTransaction(pending, at: node)
+  }
+
+  /// `transaction` as each `.transaction` and `.animation` around `node` changes it, the outermost first.
+  private func effectiveTransaction(_ transaction: Transaction, at node: Node) -> Transaction {
+    var transforms: [(inout Transaction) -> Void] = []
+    var ancestor = node.parent
+    while let current = ancestor {
+      if let transform = current.transactionTransform { transforms.append(transform) }
+      ancestor = current.parent
+    }
+    var effective = transaction
+    for transform in transforms.reversed() { transform(&effective) }
+    return effective
   }
 
   internal func wakeHost() {
@@ -575,6 +689,16 @@ public final class ViewGraph {
     node.lastView = nil
     node.rebuildAction = nil
     node.lastOnChangeValue = nil
+    node.lastAnimationValue = nil
+    node.pendingTransaction = nil
+    node.transactionTransform = nil
+    node.trackAgain = nil
+    for value in node.animatedValues.values {
+      if let trackID = value.trackID {
+        surfaces[node.surfaceID]?.modifierTicker.cancel(id: trackID)
+      }
+    }
+    node.animatedValues.removeAll()
     node.lastTaskID = nil
 
     if let onDisappear = node.onDisappearAction {
@@ -583,7 +707,23 @@ public final class ViewGraph {
     }
   }
 
+  /// Reconciles `node` with `view`, under the transaction of the change that marked the node dirty where it keeps one,
+  /// and else under the one in force, which is its parent's.
   internal func reconcileView<V: View>(
+    _ view: V,
+    in node: Node,
+    environment: EnvironmentValues
+  ) {
+    guard let transaction = takePendingTransaction(of: node) else {
+      reconcileUnderCurrentTransaction(view, in: node, environment: environment)
+      return
+    }
+    Transaction.run(transaction) {
+      reconcileUnderCurrentTransaction(view, in: node, environment: environment)
+    }
+  }
+
+  private func reconcileUnderCurrentTransaction<V: View>(
     _ view: V,
     in node: Node,
     environment: EnvironmentValues
@@ -656,8 +796,10 @@ public final class ViewGraph {
 
   internal func evaluateObserved<Result>(
     for node: Node,
-    _ evaluate: @MainActor () -> Result
+    _ evaluate: @escaping @MainActor () -> Result
   ) -> Result {
+    node.isTrackingSpent = false
+    node.trackAgain = { node, graph in _ = graph.evaluateObserved(for: node, evaluate) }
     let nodeID = node.id
     let dirtyBuffer = self.observedDirtyNodes
     let wake = self.onNeedsUpdate
@@ -725,7 +867,8 @@ public final class ViewGraph {
       let interaction = interactionState(for: current, in: entry)
       var effectiveEnvironment = current.lastEnvironment
       effectiveEnvironment.appearsActive = interaction.appearsActive
-      let intrinsic = primitive.accessibility(current.frame, effectiveEnvironment, interaction)
+      var intrinsic = primitive.accessibility(current.frame, effectiveEnvironment, interaction)
+      intrinsic.bounds = current.surfaceTransform.applied(to: intrinsic.bounds)
       var info = combinedOverride.applied(to: intrinsic)
       if current.tapAction != nil {
         info.actions.insert(.press)
@@ -733,7 +876,8 @@ public final class ViewGraph {
       return [AccessibilityNode(info: info, children: childNodes)]
     }
 
-    if let intrinsic = current.intrinsicAccessibility {
+    if var intrinsic = current.intrinsicAccessibility {
+      intrinsic.bounds = current.surfaceTransform.applied(to: intrinsic.bounds)
       var info = combinedOverride.applied(to: intrinsic)
       if current.tapAction != nil {
         info.actions.insert(.press)
@@ -746,7 +890,7 @@ public final class ViewGraph {
         role: combinedOverride.role ?? .button,
         label: combinedOverride.label ?? "",
         value: nil,
-        bounds: current.frame,
+        bounds: current.drawnBounds,
         actions: (combinedOverride.actions ?? []).union([.press]))
       var info = combinedOverride.applied(to: base)
       info.actions.insert(.press)
@@ -765,7 +909,7 @@ public final class ViewGraph {
         role: combinedOverride.role ?? .group,
         label: combinedOverride.label ?? "",
         value: nil,
-        bounds: current.frame,
+        bounds: current.drawnBounds,
         actions: combinedOverride.actions ?? [])
       let info = combinedOverride.applied(to: base)
       return [AccessibilityNode(info: info, children: childNodes)]

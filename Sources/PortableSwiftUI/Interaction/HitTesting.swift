@@ -102,7 +102,7 @@ public struct HitTestTree: Hashable, Sendable {
     case (let clip?, nil), (nil, let clip?):
       effectiveClip = clip
     case (let outer?, let inner?):
-      guard let merged = intersectRects(outer, inner) else { return }
+      guard let merged = outer.intersection(inner) else { return }
       effectiveClip = merged
     }
 
@@ -142,13 +142,4 @@ private struct HitCandidate {
   let id: InteractionID
   let zIndex: Double
   let paintOrder: Int
-}
-
-private func intersectRects(_ a: Rect, _ b: Rect) -> Rect? {
-  let minX = max(a.x, b.x)
-  let minY = max(a.y, b.y)
-  let maxX = min(a.maxX, b.maxX)
-  let maxY = min(a.maxY, b.maxY)
-  guard maxX > minX && maxY > minY else { return nil }
-  return Rect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
 }

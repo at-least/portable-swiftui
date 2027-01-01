@@ -129,7 +129,7 @@ extension ViewGraph {
     }
     return TextInputSession(
       focusID: primitiveInteractionID(for: node),
-      caretRect: caretRect,
+      caretRect: node.surfaceTransform.applied(to: caretRect),
       purpose: spec.textInputPurpose,
       surroundingText: spec.textInputPurpose == .password ? nil : spec.textInputSurroundingText(),
       resetToken: spec.textInputResetToken())
