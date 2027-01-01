@@ -87,6 +87,33 @@ private func isBalanced(_ ops: [DrawOp]) -> Bool {
 /// `translate` and `rotate` before it carried out: a bar is drawn in a frame moved and turned to lie along it. A
 /// rectangle drawn under a clip, and a `fill`, lie within what the clips since the last `save` leave, and are not
 /// listed.
+/// The rectangles clipped by the commands that move the frame to `at`, turn it by `turned` degrees and clip:
+/// the half-planes a joint or a crossing is cut along.
+private func clips(at: Point, turned: Double, in ops: [DrawOp]) -> [Rect] {
+  clipCommands(at: at, in: ops).filter { abs($0.turn - turned) < 1e-9 }.map(\.rect)
+}
+
+/// The angles the commands turn the frame at `at` by before a clip.
+private func clipTurns(at: Point, in ops: [DrawOp]) -> [Double] {
+  clipCommands(at: at, in: ops).map(\.turn)
+}
+
+private func clipCommands(at: Point, in ops: [DrawOp]) -> [(turn: Double, rect: Rect)] {
+  var commands: [(turn: Double, rect: Rect)] = []
+  var index = 0
+  while index + 3 < ops.count {
+    if case .translate(let x, let y) = ops[index + 1], case .rotate(let degrees) = ops[index + 2],
+      case .clip(let rect) = ops[index + 3], abs(x - at.x) < 1e-9, abs(y - at.y) < 1e-9
+    {
+      commands.append((degrees, rect))
+      index += 4
+    } else {
+      index += 1
+    }
+  }
+  return commands
+}
+
 private func drawnCorners(_ ops: [DrawOp]) -> [Point] {
   var saved: [(origin: Point, angle: Double, clipped: Bool)] = []
   var origin = Point(x: 0, y: 0)
@@ -354,6 +381,37 @@ struct SystemIconsTests {
     )
     #expect(abs(centers[3].x - sideStart.x) < 1e-9)
     #expect(abs(centers[3].y - sideStart.y) < 1e-9)
+  }
+
+  @Test
+  func `the bars of a joint are cut along one line through it, each keeping its own side`() {
+    let frame = Rect(x: 0, y: 0, width: 20, height: 20)
+    // The vertex of a chevron at (0.3, 0.5): both bars are cut there by a rectangle turned the same way, one
+    // keeping the side its body lies on above the line and the other the side below, so that the half-disks of
+    // the joint cover it once.
+    let chevron = SystemIcons.drawOps(for: "chevron.left", in: frame, color: ink)
+    let vertex = Point(x: 6, y: 10)
+    let turns = clipTurns(at: vertex, in: chevron)
+    #expect(turns.count == 2)
+    #expect(turns[0] == turns[1], "one line for both bars")
+    let cuts = clips(at: vertex, turned: turns[0], in: chevron)
+    #expect(cuts.count == 2)
+    #expect(cuts.allSatisfy { $0.width > 100 }, "each reaches past the frame")
+    #expect(cuts[0].y == 0, "the first bar keeps one side")
+    #expect(cuts[0].maxY > 0)
+    #expect(cuts[1].maxY == 0, "the second bar the other")
+    #expect(cuts[1].y < 0)
+    // The arms of a cross are cut at the edges of the bar they cross: vertical lines through the middle, half
+    // the width either side, the right arm keeping the right of its line and the left arm the left.
+    let plus = SystemIcons.drawOps(for: "plus", in: frame, color: ink)
+    let right = clips(at: Point(x: 10.9, y: 10), turned: 90, in: plus)
+    let left = clips(at: Point(x: 9.1, y: 10), turned: 90, in: plus)
+    #expect(right.count == 1)
+    #expect(left.count == 1)
+    #expect(
+      right[0].maxY == 0,
+      "turned 90 degrees, the frame's +y is the screen's left: the right arm keeps -y")
+    #expect(left[0].y == 0)
   }
 
   @Test
