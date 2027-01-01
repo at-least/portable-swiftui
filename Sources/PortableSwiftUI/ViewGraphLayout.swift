@@ -565,7 +565,8 @@ extension ViewGraph {
   }
 
   private func emitDrawOps(from node: Node, in entry: SurfaceEntry, into ops: inout [DrawOp]) {
-    // The nodes that are leaving are behind the ones in their place. A background or an overlay has none, as the types of
+    // The nodes that are leaving are drawn before the parent's other children: each at the place the parent has among
+    // the views around it, and behind what else the parent draws. A background or an overlay has none, as the types of
     // both its children are part of its own.
     let children = node.exitingNodes.map(\.node) + node.children
     switch node.paintSpec {

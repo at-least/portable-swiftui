@@ -171,8 +171,9 @@ extension View {
   }
 
   /// Moves the opacity, offset, scale and `animatableData` set inside this view to their targets, and runs the
-  /// transitions of the views that come and go in it, with `animation` in each update that changes `value`, whatever animation the change of state carries; `nil` has them there at once. An update that leaves
-  /// `value` as it was is none of its concern, and neither is the one that mounts the view.
+  /// transitions of the views that come and go in it, with `animation` in each update that changes `value`, whatever
+  /// animation the change of state carries; `nil` has them there at once. An update that leaves `value` as it was is
+  /// none of its concern, and neither is the one that mounts the view.
   public func animation<V: Equatable>(_ animation: Animation?, value: V) -> some View {
     AnimationView(content: self, animation: animation, value: value)
   }

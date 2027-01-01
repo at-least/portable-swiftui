@@ -903,9 +903,10 @@ private struct BoundBar: CustomPrimitiveView {
     _ = stage.ops(at: 0)
     stage.graph.sendScroll(
       surface: stage.surface, deltaX: 0, deltaY: 30, at: Point(x: 100, y: 100))
+    // Middle stays in the frame it last had, over the view under it, as the stack draws them.
     #expect(
       fills(stage.ops(at: 0.5)) == [
-        Rect(x: 80, y: 0, width: 40, height: 20), Rect(x: 0, y: -30, width: 200, height: 1000),
+        Rect(x: 0, y: -30, width: 200, height: 1000), Rect(x: 80, y: 0, width: 40, height: 20),
       ])
   }
 
