@@ -36,6 +36,10 @@ extension ViewGraph {
         _ = entry.focusManager.clearFocus()
       }
     }
+    // Before the field that was pressed handles it: the one that lost focus drops its composition first.
+    if previousFocused != entry.focusManager.focusedID {
+      notifyTextInputFocusEnded(for: previousFocused, in: entry)
+    }
     deliverPointerActions(
       actions,
       primitiveNodes: primitiveNodesByID,
@@ -60,11 +64,14 @@ extension ViewGraph {
     sendKey(surface: id, key, modifiers: shift ? [.shift] : [])
   }
 
-  /// Programmatically moves focus on `surfaceID` to `targetID` if it is focusable and enabled.
+  /// Programmatically moves focus on `surfaceID` to `targetID` if it is focusable and enabled. The text input that
+  /// loses focus is told so by `handleTextInputEnded()`.
   @discardableResult
   public func focusNode(surface id: SurfaceID, id targetID: InteractionID) -> Bool {
     guard let entry = surfaces[id] else { return false }
+    let previousFocused = entry.focusManager.focusedID
     if let change = entry.focusManager.focus(targetID) {
+      notifyTextInputFocusEnded(for: previousFocused, in: entry)
       entry.needsLayout = true
       wakeHost()
       return change.current == targetID
@@ -72,10 +79,12 @@ extension ViewGraph {
     return entry.focusManager.focusedID == targetID
   }
 
-  /// Clears logical focus on `surfaceID`.
+  /// Clears logical focus on `surfaceID`. The text input that held focus is told so by `handleTextInputEnded()`.
   public func clearFocus(surface id: SurfaceID) {
     guard let entry = surfaces[id] else { return }
+    let previousFocused = entry.focusManager.focusedID
     if entry.focusManager.clearFocus() != nil {
+      notifyTextInputFocusEnded(for: previousFocused, in: entry)
       entry.needsLayout = true
       wakeHost()
     }

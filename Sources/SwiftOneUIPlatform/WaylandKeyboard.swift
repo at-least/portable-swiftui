@@ -4,13 +4,19 @@
   import Glibc
   import SwiftOneUI
 
-  /// Handles `wl_keyboard` keymap translation via `libxkbcommon` and key repeat via a Linux `timerfd`.
+  /// Handles `wl_keyboard` keymap translation via `libxkbcommon`, dead-key composition via its compose table, and
+  /// key repeat via a Linux `timerfd`.
   @MainActor
   @safe
   final class WaylandKeyboard {
     private var context: OpaquePointer?
     private var keymap: OpaquePointer?
     private var state: OpaquePointer?
+    /// The compose table of the locale, and the state machine that dead keys and compose sequences go through. Both
+    /// `nil` where the system has no compose table for the locale: a dead key then commits nothing and the next key its
+    /// own character.
+    private var composeTable: OpaquePointer?
+    private var composeState: OpaquePointer?
 
     /// Non-blocking `CLOCK_MONOTONIC` timerfd monitored directly in the main `poll()` loop.
     let repeatTimerFd: Int32
@@ -19,6 +25,11 @@
     private var repeatingKeycode: UInt32?
 
     private(set) var modifiers: KeyModifiers = []
+
+    /// Whether the locale's compose table was loaded, so that dead keys compose.
+    var hasComposeTable: Bool {
+      unsafe composeState != nil
+    }
 
     init() throws {
       let fd = timerfd_create(CLOCK_MONOTONIC, Int32(TFD_NONBLOCK | TFD_CLOEXEC))
@@ -34,11 +45,14 @@
         throw PlatformError.systemCallFailed(
           function: "xkb_context_new", code: 0, reason: "could not create xkbcommon context")
       }
+      loadComposeTable()
     }
 
     isolated deinit {
       disarmRepeat()
       _ = close(repeatTimerFd)
+      if let compose = unsafe composeState { unsafe xkb_compose_state_unref(compose) }
+      if let table = unsafe composeTable { unsafe xkb_compose_table_unref(table) }
       if let state = unsafe state { unsafe xkb_state_unref(state) }
       if let keymap = unsafe keymap { unsafe xkb_keymap_unref(keymap) }
       if let context = unsafe context { unsafe xkb_context_unref(context) }
@@ -111,6 +125,9 @@
         updated.insert(.command)
       }
       modifiers = updated
+      if updated.contains(.control) || updated.contains(.command) {
+        resetCompose()
+      }
     }
 
     func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] {
@@ -150,6 +167,29 @@
       _ = unsafe timerfd_settime(repeatTimerFd, 0, &spec, nil)
     }
 
+    /// Drops a dead key that waits for the key it composes with: the keyboard focus left, or Control or Command was
+    /// pressed, under which no key is fed to the compose state. The keys of every other kind take care of themselves:
+    /// `xkb_compose_state_feed` cancels a sequence a key does not advance, and ignores modifier keysyms, so Shift
+    /// during a dead key keeps it waiting.
+    func resetCompose() {
+      guard let compose = unsafe composeState else { return }
+      unsafe xkb_compose_state_reset(compose)
+    }
+
+    /// Loads the compose table of the process's locale (`platformComposeLocale()`).
+    private func loadComposeTable() {
+      let locale = platformComposeLocale()
+      guard let context = unsafe context,
+        let table = unsafe xkb_compose_table_new_from_locale(
+          context, locale, XKB_COMPOSE_COMPILE_NO_FLAGS)
+      else {
+        printNote("xkbcommon has no compose table for locale \(locale); dead keys do not compose")
+        return
+      }
+      unsafe composeTable = unsafe table
+      unsafe composeState = unsafe xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS)
+    }
+
     private func shouldRepeat(xkbKeycode: UInt32) -> Bool {
       guard repeatRatePerSecond > 0, let keymap = unsafe keymap else { return false }
       return unsafe xkb_keymap_key_repeats(keymap, xkbKeycode) != 0
@@ -172,12 +212,55 @@
       if let key = translateKey(xkbKeycode: xkbKeycode) {
         events.append(.keyDown(key, modifiers))
       }
-      if !modifiers.contains(.control), !modifiers.contains(.command),
-        let text = translateUTF8(xkbKeycode: xkbKeycode)
-      {
-        events.append(.textCommitted(text))
+      if !modifiers.contains(.control), !modifiers.contains(.command) {
+        switch composedText(xkbKeycode: xkbKeycode) {
+        case .suppressed:
+          break
+        case .none:
+          if let text = translateUTF8(xkbKeycode: xkbKeycode) {
+            events.append(.textCommitted(text))
+          }
+        case .composed(let text):
+          events.append(.textCommitted(text))
+        }
       }
       return events
+    }
+
+    /// What the compose state made of the key, when there is one.
+    private enum Composition {
+      /// The key began or is part of a compose sequence, or ended one that composes nothing: nothing is committed.
+      case suppressed
+      /// The key takes no part in one: its own character is committed.
+      case none
+      /// The key ended a sequence that composes `text`.
+      case composed(String)
+    }
+
+    private func composedText(xkbKeycode: UInt32) -> Composition {
+      guard let state = unsafe state, let compose = unsafe composeState else { return .none }
+      _ = unsafe xkb_compose_state_feed(
+        compose, unsafe xkb_state_key_get_one_sym(state, xkbKeycode))
+      switch unsafe xkb_compose_state_get_status(compose) {
+      case XKB_COMPOSE_COMPOSING:
+        return .suppressed
+      case XKB_COMPOSE_CANCELLED:
+        unsafe xkb_compose_state_reset(compose)
+        return .suppressed
+      case XKB_COMPOSE_COMPOSED:
+        let needed = unsafe xkb_compose_state_get_utf8(compose, nil, 0)
+        var buffer = [CChar](repeating: 0, count: Int(max(0, needed)) + 1)
+        let written = buffer.withUnsafeMutableBufferPointer { ptr in
+          unsafe xkb_compose_state_get_utf8(compose, ptr.baseAddress, ptr.count)
+        }
+        unsafe xkb_compose_state_reset(compose)
+        guard written > 0 else { return .suppressed }
+        let text = String(
+          decoding: buffer.prefix(Int(written)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return text.isEmpty ? .suppressed : .composed(text)
+      default:
+        return .none
+      }
     }
 
     private func translateKey(xkbKeycode: UInt32) -> Key? {
@@ -231,6 +314,7 @@
   @MainActor
   final class WaylandKeyboard {
     init() throws { throw PlatformError.unsupportedPlatform }
+    var hasComposeTable: Bool { false }
     func loadKeymap(string: String) -> Bool { false }
     func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {}
     func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] { [] }

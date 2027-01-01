@@ -451,6 +451,44 @@ public struct TextEditEngine: Equatable, Sendable {
     preedit = nil
   }
 
+  // MARK: - Input Method Surrounding Text
+
+  /// The text around the caret and selection that an input method reads, cut to `maxUTF8Bytes` at character boundaries.
+  public func surroundingText(
+    maxUTF8Bytes: Int = TextInputSurroundingText.defaultMaxUTF8Bytes
+  ) -> TextInputSurroundingText {
+    TextInputSurroundingText.extract(
+      from: text, anchor: anchor, caret: caret, maxUTF8Bytes: maxUTF8Bytes)
+  }
+
+  /// Deletes what an input method asks `zwp_text_input_v3.delete_surrounding_text` for: `beforeUTF8` bytes before the
+  /// selection's start and `afterUTF8` bytes after its end, each cut outward to whole characters, as one atomic undo
+  /// entry. An active preedit is discarded. The caret then stands where the deleted text began. Returns `false` when
+  /// nothing was deleted: both counts are zero, or the text is empty.
+  @discardableResult
+  public mutating func deleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool {
+    preedit = nil
+    preferredColumn = nil
+    let total = text.utf8.count
+    let before = min(max(0, beforeUTF8), total)
+    let after = min(max(0, afterUTF8), total)
+    guard before != 0 || after != 0 else { return false }
+
+    let rawStart = max(0, selection.start.utf8.value - before)
+    let rawEnd = min(total, selection.end.utf8.value + after)
+    let startIdx = text.caretStop(atOrBeforeUTF8: rawStart)
+    let endIdx = text.caretStop(atOrAfterUTF8: rawEnd)
+    guard startIdx < endIdx else { return false }
+
+    let startByte = text.utf8.distance(from: text.utf8.startIndex, to: startIdx)
+    undoHistory.record(before: currentSnapshot(), coalescingGroup: nil)
+    text.replaceSubrange(startIdx..<endIdx, with: "")
+    let landed = roundedUpCaretStop(position(atUTF8: startByte))
+    anchor = landed
+    caret = landed
+    return true
+  }
+
   // MARK: - Undo and Redo
 
   /// Reverts to the previous snapshot in `undoHistory`. Returns `true` if state changed.
@@ -529,6 +567,16 @@ public struct TextEditEngine: Equatable, Sendable {
         "TextEditEngine invariant violated: position \(position) cannot round to caret stop")
     }
     return stop
+  }
+
+  /// The position at UTF-8 byte `byteOffset` of `text`, which a caller has made sure stands between two scalars.
+  private func position(atUTF8 byteOffset: Int) -> TextPosition {
+    guard let position = try? TextPosition(UTF8Offset(byteOffset), in: text) else {
+      fatalError(
+        "TextEditEngine invariant violated: UTF-8 byte \(byteOffset) does not stand between two scalars of the text"
+      )
+    }
+    return position
   }
 
   private func previousCaretStop(from position: TextPosition) -> TextPosition {
