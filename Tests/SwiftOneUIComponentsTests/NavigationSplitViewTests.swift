@@ -22,22 +22,6 @@ private func hasNode(_ label: String, in tree: AccessibilityNode?) -> Bool {
   tree.flatMap { findAccessibilityNode(label: label, in: $0) } != nil
 }
 
-/// `rect` with each edge rounded to a millionth of a point.
-///
-/// `HStackLayout` hands out the space left by the fixed columns by subtracting the children's minimum widths one
-/// after the other, and a fractional minimum leaves the last child's share that far short: 308 pt comes out as
-/// 307.99999999999994. The sidebar, the content column and the dividers are whole numbers of points wide by
-/// themselves, so they are compared exactly; the detail column takes what is left, so its bounds go through this
-/// before they are compared.
-private func withinRounding(_ rect: Rect) -> Rect {
-  func toMillionth(_ value: Double) -> Double { (value * 1_000_000).rounded() / 1_000_000 }
-  return Rect(
-    x: toMillionth(rect.x),
-    y: toMillionth(rect.y),
-    width: toMillionth(rect.width),
-    height: toMillionth(rect.height))
-}
-
 private func hairlines(in ops: [DrawOp], color: Color) -> [Rect] {
   ops.compactMap { op in
     guard case .fillRect(let rect, let fillColor) = op, fillColor == color, rect.width == 1 else {
@@ -85,10 +69,10 @@ struct NavigationSplitViewTests {
     // The sidebar is 220 pt, its divider 6 pt, and the detail the remaining 574 pt of the 800 pt width.
     #expect(sidebar.info.bounds == Rect(x: 0, y: 0, width: 220, height: 600))
     #expect(divider.info.bounds == Rect(x: 220, y: 0, width: 6, height: 600))
-    #expect(withinRounding(detail.info.bounds) == Rect(x: 226, y: 0, width: 574, height: 600))
+    #expect(detail.info.bounds == Rect(x: 226, y: 0, width: 574, height: 600))
     #expect(sidebar.info.bounds.maxX == divider.info.bounds.x)
     #expect(divider.info.bounds.maxX == detail.info.bounds.x)
-    #expect(withinRounding(detail.info.bounds).maxX == 800)
+    #expect(detail.info.bounds.maxX == 800)
 
     // Each column's content sits at the top-leading corner of its column.
     #expect(alpha.info.bounds.x == 0)
@@ -140,12 +124,12 @@ struct NavigationSplitViewTests {
     #expect(sidebarDivider.info.bounds == Rect(x: 220, y: 0, width: 6, height: 600))
     #expect(content.info.bounds == Rect(x: 226, y: 0, width: 260, height: 600))
     #expect(contentDivider.info.bounds == Rect(x: 486, y: 0, width: 6, height: 600))
-    #expect(withinRounding(detail.info.bounds) == Rect(x: 492, y: 0, width: 308, height: 600))
+    #expect(detail.info.bounds == Rect(x: 492, y: 0, width: 308, height: 600))
     #expect(sidebar.info.bounds.maxX == sidebarDivider.info.bounds.x)
     #expect(sidebarDivider.info.bounds.maxX == content.info.bounds.x)
     #expect(content.info.bounds.maxX == contentDivider.info.bounds.x)
     #expect(contentDivider.info.bounds.maxX == detail.info.bounds.x)
-    #expect(withinRounding(detail.info.bounds).maxX == 800)
+    #expect(detail.info.bounds.maxX == 800)
     #expect(gamma.info.bounds.x == 226)
 
     let theme = SequoiaTheme.light
@@ -185,7 +169,7 @@ struct NavigationSplitViewTests {
     #expect(hasNode("Sidebar", in: allTree))
     #expect(hasNode("Content", in: allTree))
     #expect(
-      withinRounding(try requireNode("Detail", tree: allTree).info.bounds)
+      try requireNode("Detail", tree: allTree).info.bounds
         == Rect(x: 492, y: 0, width: 308, height: 600))
 
     // .doubleColumn drops the sidebar: the content column leads and the detail widens.
@@ -202,7 +186,7 @@ struct NavigationSplitViewTests {
       try requireNode("Content divider", tree: doubleTree).info.bounds
         == Rect(x: 260, y: 0, width: 6, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: doubleTree).info.bounds)
+      try requireNode("Detail", tree: doubleTree).info.bounds
         == Rect(x: 266, y: 0, width: 534, height: 600))
 
     // .detailOnly leaves the detail over the whole width, with no divider.
@@ -228,7 +212,7 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar", tree: restoredTree).info.bounds
         == Rect(x: 0, y: 0, width: 220, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: restoredTree).info.bounds)
+      try requireNode("Detail", tree: restoredTree).info.bounds
         == Rect(x: 492, y: 0, width: 308, height: 600))
 
     // A two-column split view: .doubleColumn is its whole layout and .detailOnly the detail alone.
@@ -247,7 +231,7 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar", tree: twoTree).info.bounds
         == Rect(x: 0, y: 0, width: 220, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: twoTree).info.bounds)
+      try requireNode("Detail", tree: twoTree).info.bounds
         == Rect(x: 226, y: 0, width: 574, height: 600))
 
     visibility = .detailOnly
@@ -272,7 +256,7 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar", tree: automaticTree).info.bounds
         == Rect(x: 0, y: 0, width: 220, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: automaticTree).info.bounds)
+      try requireNode("Detail", tree: automaticTree).info.bounds
         == Rect(x: 226, y: 0, width: 574, height: 600))
   }
 
@@ -317,7 +301,7 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar divider", tree: draggedTree).info.bounds
         == Rect(x: 320, y: 0, width: 6, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: draggedTree).info.bounds)
+      try requireNode("Detail", tree: draggedTree).info.bounds
         == Rect(x: 326, y: 0, width: 474, height: 600))
 
     // The drag is absolute: the pointer back on the press point restores the width at the press, 220.
@@ -404,7 +388,7 @@ struct NavigationSplitViewTests {
       try requireNode("Sidebar", tree: narrowedTree).info.bounds
         == Rect(x: 0, y: 0, width: 220, height: 600))
     #expect(
-      withinRounding(try requireNode("Detail", tree: narrowedTree).info.bounds)
+      try requireNode("Detail", tree: narrowedTree).info.bounds
         == Rect(x: 432, y: 0, width: 368, height: 600))
     #expect(try requireNode("Content divider", tree: narrowedTree).info.value == "200")
 
