@@ -10,17 +10,17 @@ private struct SliderKnobColors: Hashable, Sendable {
     switch scheme {
     case .light:
       SliderKnobColors(
-        fill: srgbColor(0xFFFFFF),
+        fill: sequoiaSRGB(0xFFFFFF),
         border: [
-          GradientStop(color: srgbColor(0xD5D5D5), location: 0),
-          GradientStop(color: srgbColor(0xB0B0B0), location: 1),
+          GradientStop(color: sequoiaSRGB(0xE5E5E5), location: 0),
+          GradientStop(color: sequoiaSRGB(0xBDBDBD), location: 1),
         ])
     case .dark:
       SliderKnobColors(
-        fill: srgbColor(0xE8E8E8),
+        fill: sequoiaSRGB(0xFFFFFF),
         border: [
-          GradientStop(color: srgbColor(0x6A6A6A), location: 0),
-          GradientStop(color: srgbColor(0x282828), location: 1),
+          GradientStop(color: Color.white.opacity(0.35), location: 0),
+          GradientStop(color: Color.black.opacity(0.20), location: 1),
         ])
     }
   }
@@ -173,7 +173,7 @@ public struct SequoiaSliderRenderer: Sendable {
           knob,
           cornerRadius: knobRadius,
           continuous: false,
-          offset: Point(x: 0, y: 0.5),
+          offset: Point(x: 0, y: 1),
           blurSigma: 2.0,
           spread: 0,
           theme.colors.shadowColor))
@@ -186,7 +186,13 @@ public struct SequoiaSliderRenderer: Sendable {
     } else {
       knobFill = knobColors.fill
     }
-    ops.append(.fillRoundedRect(knob, cornerRadius: knobRadius, knobFill))
+    // A gradient of one color, as its rect is put on whole device pixels like the hairline's, at any value.
+    ops.append(
+      .fillLinearGradient(
+        knob, cornerRadius: knobRadius, continuous: false,
+        start: Point(x: knob.x, y: knob.y),
+        end: Point(x: knob.x, y: knob.maxY),
+        stops: VerticalGradient(knobFill).stops))
     ops.append(
       .innerBorder(
         knob, cornerRadius: knobRadius, continuous: false, width: sequoiaHairlineWidth,

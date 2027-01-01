@@ -89,8 +89,8 @@ import Testing
     }
     #expect(theme.controlHeight(for: .regular) == 22)
     #expect(theme.metrics(for: .regular).checkboxSize == 14)
-    #expect(theme.metrics(for: .regular).switchWidth == 34)
-    #expect(theme.metrics(for: .regular).switchHeight == 19)
+    #expect(theme.metrics(for: .regular).switchWidth == 38)
+    #expect(theme.metrics(for: .regular).switchHeight == 22)
     // A progress bar is 4, 5, 6 and 8 pt high from mini to large and a slider's track 3, 3.5, 4 and 5: a regular
     // one of each is 12 px and 8 px at 2x, as macOS 15.7.7 draws them.
     #expect(theme.metrics(for: .mini).progressTrackHeight == 4)

@@ -1,6 +1,6 @@
 public import PortableSwiftUI
 
-/// A container that draws a macOS 15 Sequoia translucent `SequoiaMaterialSurface` behind its content.
+/// A container that draws a macOS 15 Sequoia `SequoiaMaterialSurface` behind its content.
 @MainActor
 public struct MaterialPanel<Content: View>: View {
   public var role: SequoiaMaterialRole

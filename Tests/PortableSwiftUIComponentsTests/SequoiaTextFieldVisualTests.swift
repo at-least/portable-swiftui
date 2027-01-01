@@ -188,11 +188,14 @@ import Testing
       textMeasurer: FixedWidthTextMeasurer())
   }
 
-  /// The ops that fill or border a field's container: its fill, its gradient and its inner border, in their order.
+  /// The ops that fill or border a field's container: its fill, its gradient and its inner border, in their order. The
+  /// lens of a search field is an inner border too, and lies within the frame.
   private func containerOps(of rendered: RenderedTextField) -> [DrawOp] {
     rendered.drawOps.filter { op in
       switch op {
-      case .fillSquircle, .fillLinearGradient, .innerBorder: true
+      case .fillSquircle(let rect, _, _), .fillLinearGradient(let rect, _, _, _, _, _),
+        .innerBorder(let rect, _, _, _, _):
+        rect == frame
       default: false
       }
     }

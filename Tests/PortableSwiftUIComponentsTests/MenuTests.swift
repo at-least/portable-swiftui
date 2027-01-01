@@ -528,9 +528,9 @@ struct MenuTests {
         scheme)
       #expect(
         ops.contains(
-          .strokeSquircle(
-            popover, cornerRadius: theme.radii.panel, lineWidth: material.borderWidth,
-            material.borderColor)),
+          .innerBorder(
+            popover, cornerRadius: theme.radii.panel, continuous: true, width: material.borderWidth,
+            stops: material.borderStops)),
         scheme)
       // The highlight over the first item, in the accent color, its title on it; the separator a 1 pt line of the
       // separator color 10 pt from each end of the menu; the other items in their colors.

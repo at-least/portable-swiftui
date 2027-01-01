@@ -21,7 +21,7 @@ public struct RenderedSegmentedControl: Hashable, Sendable {
 }
 
 /// The recessed track's and the selected pill's colors, as macOS 15.7.7 draws them, in sRGB: each
-/// gray is its byte over 255, and each gradient runs from the top of its shape to its bottom.
+/// gradient runs from the top of its shape to its bottom.
 private struct SegmentedColors: Sendable {
   var trackFill: [GradientStop]
   var trackBorder: [GradientStop]
@@ -34,25 +34,25 @@ private struct SegmentedColors: Sendable {
   var pillShadow: Color
 
   static let light = SegmentedColors(
-    trackFill: grayStops((0xE2, 0), (0xE8, 0.15), (0xE8, 1)),
-    trackBorder: grayStops((0xDC, 0), (0xDF, 1)),
-    pillFill: gray(0xFF),
-    pillFillPressed: gray(0xEA),
+    trackFill: srgbStops((0xE2E2E2, 0), (0xE8E8E8, 0.15), (0xE8E8E8, 1)),
+    trackBorder: srgbStops((0xDCDCDC, 0), (0xDFDFDF, 1)),
+    pillFill: sequoiaSRGB(0xFFFFFF),
+    pillFillPressed: sequoiaSRGB(0xEAEAEA),
     pillFillInactive: Color(red: 1, green: 1, blue: 1, opacity: 0.70),
-    pillFillDisabled: gray(0xF6),
-    pillBorder: grayStops((0xD5, 0), (0xAD, 1)),
-    pillBorderDisabled: grayStops((0xE2, 0), (0xD0, 1)),
+    pillFillDisabled: sequoiaSRGB(0xF6F6F6),
+    pillBorder: srgbStops((0xD5D5D5, 0), (0xADADAD, 1)),
+    pillBorderDisabled: srgbStops((0xE2E2E2, 0), (0xD0D0D0, 1)),
     pillShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.12))
 
   static let dark = SegmentedColors(
-    trackFill: grayStops((0x38, 0), (0x3C, 0.15), (0x3C, 1)),
-    trackBorder: grayStops((0x4C, 0), (0x55, 1)),
-    pillFill: gray(0x67),
-    pillFillPressed: gray(0x74),
-    pillFillInactive: gray(0x4A),
-    pillFillDisabled: gray(0x4C),
-    pillBorder: grayStops((0x83, 0), (0x55, 1)),
-    pillBorderDisabled: grayStops((0x5B, 0), (0x44, 1)),
+    trackFill: srgbStops((0x383838, 0), (0x3C3C3C, 0.15), (0x3C3C3C, 1)),
+    trackBorder: srgbStops((0x4C4C4C, 0), (0x555555, 1)),
+    pillFill: sequoiaSRGB(0x676767),
+    pillFillPressed: sequoiaSRGB(0x747474),
+    pillFillInactive: sequoiaSRGB(0x4A4A4A),
+    pillFillDisabled: sequoiaSRGB(0x4C4C4C),
+    pillBorder: srgbStops((0x838383, 0), (0x555555, 1)),
+    pillBorderDisabled: srgbStops((0x5B5B5B, 0), (0x444444, 1)),
     pillShadow: Color(red: 0, green: 0, blue: 0, opacity: 0.35))
 
   static func of(_ colorScheme: ColorScheme) -> SegmentedColors {
@@ -60,20 +60,23 @@ private struct SegmentedColors: Sendable {
   }
 }
 
-/// The gradient that puts the gray of each byte at its location.
-private func grayStops(_ byteAndLocation: (byte: UInt8, location: Double)...) -> [GradientStop] {
-  byteAndLocation.map { GradientStop(color: gray($0.byte), location: $0.location) }
-}
-
-/// The sRGB gray of `byte`: each of its components is `byte / 255.0`.
-private func gray(_ byte: UInt8) -> Color {
-  let component = Double(byte) / 255.0
-  return Color(red: component, green: component, blue: component)
+/// The gradient that puts each sRGB color at its location.
+private func srgbStops(_ hexAndLocation: (hex: UInt32, location: Double)...) -> [GradientStop] {
+  hexAndLocation.map { GradientStop(color: sequoiaSRGB($0.hex), location: $0.location) }
 }
 
 /// Pure-Swift renderer and hit-tester for macOS 15 Sequoia N-segment controls.
 public struct SequoiaSegmentedRenderer: Sendable {
   public init() {}
+
+  /// The points between a segment's edge and its title, at most: two segments titled `Light` and `Dark` are 89 pt
+  /// wide at the regular size. A size whose own padding is smaller keeps it.
+  private static let maximumTitlePadding = 6.75
+
+  /// The points kept clear at each side of a segment's title, which `SegmentedControl` sizes its segments by.
+  static func titlePadding(for metrics: SequoiaControlMetrics) -> Double {
+    min(metrics.horizontalPadding, maximumTitlePadding)
+  }
 
   /// Divides `frame` into `count` equal-width segment rectangles.
   public func segmentRects(count: Int, in frame: Rect) -> [Rect] {
@@ -96,7 +99,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
     return min(count - 1, max(0, rawIndex))
   }
 
-  /// Each segment's title has its capital letters centered in the segment by what `textMeasurer` measures of them.
+  /// Each segment's title is centered in the segment by what `textMeasurer` measures of it: across by its width, and
+  /// down by its capital letters.
   @MainActor
   public func render(
     label: String,
@@ -225,7 +229,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
     var segmentA11y: [AccessibilityInfo] = []
     segmentA11y.reserveCapacity(segments.count)
     let segmentActions: Set<AccessibilityAction> = state.isDisabled ? [] : [.press]
-    let horizontalPad = min(metrics.horizontalPadding, 6.0)
+    let horizontalPad = Self.titlePadding(for: metrics)
 
     for (index, title) in segments.enumerated() {
       let seg = rects[index]
@@ -238,9 +242,11 @@ public struct SequoiaSegmentedRenderer: Sendable {
           size: metrics.fontSize,
           weight: weight,
           color: color)
-        let textX = seg.x + horizontalPad
-        let textWidth = max(0, seg.width - horizontalPad * 2)
         let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
+        // Centered by its own width; a title too wide for the segment starts at the padding.
+        let textX =
+          seg.x + max(horizontalPad, (seg.width - textMetrics.size.width) * 0.5)
+        let textWidth = max(0, seg.maxX - horizontalPad - textX)
         let textY = seg.y + (seg.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
         ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       }

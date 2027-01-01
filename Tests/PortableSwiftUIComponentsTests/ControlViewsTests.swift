@@ -603,7 +603,7 @@ struct ControlViewsTests {
       })
     #expect(
       lightOps.contains { op in
-        if case .strokeSquircle(_, let radius, let lineWidth, _) = op {
+        if case .innerBorder(_, let radius, _, let lineWidth, _) = op {
           return radius == 12 && lineWidth == 0.5
         }
         return false

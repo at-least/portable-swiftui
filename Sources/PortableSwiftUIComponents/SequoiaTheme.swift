@@ -1,5 +1,14 @@
 public import PortableSwiftUI
 
+/// The sRGB color of the hex triplet `0xRRGGBB`, each byte over 255: the one spelling of a measured color here.
+internal func sequoiaSRGB(_ hex: UInt32, opacity: Double = 1) -> Color {
+  Color(
+    red: Double((hex >> 16) & 0xFF) / 255.0,
+    green: Double((hex >> 8) & 0xFF) / 255.0,
+    blue: Double(hex & 0xFF) / 255.0,
+    opacity: opacity)
+}
+
 /// Semantic color palette for macOS 15 Sequoia.
 public struct SequoiaColors: Hashable, Sendable {
   public var windowBackground: Color
@@ -318,36 +327,36 @@ public struct SequoiaTheme: Hashable, Sendable {
         height: 16,
         fontSize: 10,
         horizontalPadding: 6,
-        switchWidth: 24,
-        switchHeight: 14,
-        switchKnobDiameter: 10,
+        switchWidth: 26,
+        switchHeight: 15,
+        switchKnobDiameter: 13,
         checkboxSize: 10,
         sliderTrackHeight: 3,
-        sliderKnobDiameter: 12,
+        sliderKnobDiameter: 14,
         progressTrackHeight: 4)
     case .small:
       SequoiaControlMetrics(
         height: 18,
         fontSize: 11,
         horizontalPadding: 8,
-        switchWidth: 28,
-        switchHeight: 15,
-        switchKnobDiameter: 11,
+        switchWidth: 32,
+        switchHeight: 18,
+        switchKnobDiameter: 16,
         checkboxSize: 12,
         sliderTrackHeight: 3.5,
-        sliderKnobDiameter: 14,
+        sliderKnobDiameter: 16,
         progressTrackHeight: 5)
     case .regular:
       SequoiaControlMetrics(
         height: 22,
         fontSize: 13,
         horizontalPadding: 10,
-        switchWidth: 34,
-        switchHeight: 19,
-        switchKnobDiameter: 15,
+        switchWidth: 38,
+        switchHeight: 22,
+        switchKnobDiameter: 20,
         checkboxSize: 14,
         sliderTrackHeight: 4,
-        sliderKnobDiameter: 16,
+        sliderKnobDiameter: 20,
         progressTrackHeight: 6)
     case .large:
       SequoiaControlMetrics(
@@ -356,10 +365,10 @@ public struct SequoiaTheme: Hashable, Sendable {
         horizontalPadding: 14,
         switchWidth: 38,
         switchHeight: 22,
-        switchKnobDiameter: 18,
+        switchKnobDiameter: 20,
         checkboxSize: 16,
         sliderTrackHeight: 5,
-        sliderKnobDiameter: 20,
+        sliderKnobDiameter: 22,
         progressTrackHeight: 8)
     }
   }

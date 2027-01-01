@@ -13,8 +13,8 @@ private func isBackdropBlur(_ op: DrawOp) -> Bool {
   return false
 }
 
-private func isStrokeSquircle(_ op: DrawOp) -> Bool {
-  if case .strokeSquircle = op { return true }
+private func isInnerBorder(_ op: DrawOp) -> Bool {
+  if case .innerBorder = op { return true }
   return false
 }
 
@@ -105,7 +105,7 @@ struct SequoiaPresentationTests {
       #expect(sigma == material.sigma)
       #expect(tint == material.tint)
       guard
-        case .strokeSquircle(let borderRect, let borderRadius, let lineWidth, let borderColor) =
+        case .innerBorder(let borderRect, let borderRadius, _, let lineWidth, let borderStops) =
           ops[3]
       else {
         Issue.record("expected the material's hairline fourth, found \(ops[3])")
@@ -114,7 +114,7 @@ struct SequoiaPresentationTests {
       #expect(borderRect == frame)
       #expect(borderRadius == 12)
       #expect(lineWidth == material.borderWidth)
-      #expect(borderColor == material.borderColor)
+      #expect(borderStops == material.borderStops)
       guard case .text(_, let style, _, _) = ops[4] else {
         Issue.record("expected the content's text last, found \(ops[4])")
         continue
@@ -157,14 +157,14 @@ struct SequoiaPresentationTests {
       #expect(blurRect == frame)
       #expect(cornerRadius == 12)
       #expect(tint == material.tint)
-      guard case .strokeSquircle(_, let borderRadius, let lineWidth, let borderColor) = ops[3]
+      guard case .innerBorder(_, let borderRadius, _, let lineWidth, let borderStops) = ops[3]
       else {
         Issue.record("expected the material's hairline fourth, found \(ops[3])")
         continue
       }
       #expect(borderRadius == 12)
       #expect(lineWidth == material.borderWidth)
-      #expect(borderColor == material.borderColor)
+      #expect(borderStops == material.borderStops)
       guard case .text(_, let style, _, _) = ops[4] else {
         Issue.record("expected the content's text last, found \(ops[4])")
         continue
@@ -222,7 +222,7 @@ struct SequoiaPresentationTests {
     #expect(!sheetOps.contains(where: isPlainCardFill))
     #expect(sheetOps.filter(isBlurShadow).count == 2)
     #expect(sheetOps.filter(isBackdropBlur).count == 1)
-    #expect(sheetOps.filter(isStrokeSquircle).count == 1)
+    #expect(sheetOps.filter(isInnerBorder).count == 1)
     #expect(sheetOps.filter(isText).map { text(of: $0) } == ["Alpha"])
 
     let popoverOps = presentedOps(presentSheet: false)

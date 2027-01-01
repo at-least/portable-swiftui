@@ -32,7 +32,7 @@ public struct SegmentedControl: CustomPrimitiveView {
     let metrics = theme.metrics(for: environment.controlSize)
     guard !segments.isEmpty else { return Size(width: 0, height: metrics.height) }
 
-    let horizontalPad = min(metrics.horizontalPadding, 6.0)
+    let horizontalPad = SequoiaSegmentedRenderer.titlePadding(for: metrics)
     let textStyle = TextStyle(
       families: theme.typography.families,
       size: metrics.fontSize,

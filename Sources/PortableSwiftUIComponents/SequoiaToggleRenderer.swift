@@ -294,49 +294,6 @@ public struct SequoiaToggleRenderer: Sendable {
   }
 }
 
-/// The colors at the top and the bottom of a fill that shades from one to the other down a shape.
-private struct VerticalGradient: Hashable, Sendable {
-  var top: Color
-  var bottom: Color
-
-  /// A fill of one color.
-  init(_ color: Color) {
-    self.top = color
-    self.bottom = color
-  }
-
-  init(top: Color, bottom: Color) {
-    self.top = top
-    self.bottom = bottom
-  }
-
-  var stops: [GradientStop] {
-    [GradientStop(color: top, location: 0), GradientStop(color: bottom, location: 1)]
-  }
-
-  /// Each color the blend of this one's and `other`'s beside it at `t`.
-  func blended(with other: VerticalGradient, t: Double) -> VerticalGradient {
-    VerticalGradient(
-      top: blendColors(top, other.top, t: t),
-      bottom: blendColors(bottom, other.bottom, t: t))
-  }
-
-  /// Each color with its opacity times `factor`.
-  func scaledAlpha(by factor: Double) -> VerticalGradient {
-    VerticalGradient(
-      top: scaleAlpha(top, by: factor), bottom: scaleAlpha(bottom, by: factor))
-  }
-
-  /// Each color as the theme makes its pressed accent of its accent: 16 % of the way to black in
-  /// Light and to white in Dark (`AccentColor.pressedColor(for:)`).
-  func pressed(in scheme: ColorScheme) -> VerticalGradient {
-    let toward = scheme == .light ? Color.black : Color.white
-    return VerticalGradient(
-      top: blendColors(top, toward, t: 0.16),
-      bottom: blendColors(bottom, toward, t: 0.16))
-  }
-}
-
 /// The fills and hairlines of a switch, its knob and a checkbox in Light and Dark, as macOS 15.7.7
 /// draws them.
 private struct TogglePalette: Hashable, Sendable {
@@ -353,40 +310,35 @@ private struct TogglePalette: Hashable, Sendable {
   var checkboxOnBorder: VerticalGradient
 
   static let light = TogglePalette(
-    switchOffFill: sRGB(0xD6, 0xD6, 0xD6),
-    switchOffFillHover: sRGB(0xCC, 0xCC, 0xCC),
-    switchOffBorder: VerticalGradient(top: sRGB(0xBD, 0xBD, 0xBD), bottom: sRGB(0xCC, 0xCC, 0xCC)),
-    switchOnFill: VerticalGradient(top: sRGB(0x00, 0x72, 0xEF), bottom: sRGB(0x26, 0x8B, 0xF6)),
-    switchOnBorder: VerticalGradient(top: sRGB(0x00, 0x5D, 0xC2), bottom: sRGB(0x1D, 0x7B, 0xE0)),
-    knobFill: sRGB(0xFF, 0xFF, 0xFF),
-    knobBorder: VerticalGradient(top: sRGB(0xD5, 0xD5, 0xD5), bottom: sRGB(0xB0, 0xB0, 0xB0)),
-    checkboxOffFill: sRGB(0xFF, 0xFF, 0xFF),
+    switchOffFill: sequoiaSRGB(0xD6D6D6),
+    switchOffFillHover: sequoiaSRGB(0xCCCCCC),
+    switchOffBorder: VerticalGradient(top: sequoiaSRGB(0xBDBDBD), bottom: sequoiaSRGB(0xCCCCCC)),
+    switchOnFill: VerticalGradient(top: sequoiaSRGB(0x0072EF), bottom: sequoiaSRGB(0x268BF6)),
+    switchOnBorder: VerticalGradient(top: sequoiaSRGB(0x005DC2), bottom: sequoiaSRGB(0x1D7BE0)),
+    knobFill: sequoiaSRGB(0xFFFFFF),
+    knobBorder: VerticalGradient(top: sequoiaSRGB(0xD5D5D5), bottom: sequoiaSRGB(0xB0B0B0)),
+    checkboxOffFill: sequoiaSRGB(0xFFFFFF),
     checkboxOffBorder: VerticalGradient(
-      top: sRGB(0xDC, 0xDC, 0xDC), bottom: sRGB(0xBB, 0xBB, 0xBB)),
-    checkboxOnFill: VerticalGradient(top: sRGB(0x25, 0x8F, 0xFF), bottom: sRGB(0x00, 0x7A, 0xFF)),
+      top: sequoiaSRGB(0xDCDCDC), bottom: sequoiaSRGB(0xBBBBBB)),
+    checkboxOnFill: VerticalGradient(top: sequoiaSRGB(0x258FFF), bottom: sequoiaSRGB(0x007AFF)),
     checkboxOnBorder: VerticalGradient(
       top: Color.white.opacity(0.18), bottom: Color.black.opacity(0.12)))
 
   static let dark = TogglePalette(
-    switchOffFill: sRGB(0x47, 0x47, 0x47),
-    switchOffFillHover: sRGB(0x52, 0x52, 0x52),
-    switchOffBorder: VerticalGradient(top: sRGB(0x63, 0x63, 0x63), bottom: sRGB(0x40, 0x40, 0x40)),
-    switchOnFill: VerticalGradient(top: sRGB(0x1E, 0x65, 0xD0), bottom: sRGB(0x21, 0x6F, 0xE6)),
-    switchOnBorder: VerticalGradient(top: sRGB(0x33, 0x73, 0xD4), bottom: sRGB(0x35, 0x7C, 0xE9)),
-    knobFill: sRGB(0xE8, 0xE8, 0xE8),
+    switchOffFill: sequoiaSRGB(0x474747),
+    switchOffFillHover: sequoiaSRGB(0x525252),
+    switchOffBorder: VerticalGradient(top: sequoiaSRGB(0x636363), bottom: sequoiaSRGB(0x404040)),
+    switchOnFill: VerticalGradient(top: sequoiaSRGB(0x1E65D0), bottom: sequoiaSRGB(0x216FE6)),
+    switchOnBorder: VerticalGradient(top: sequoiaSRGB(0x3373D4), bottom: sequoiaSRGB(0x357CE9)),
+    knobFill: sequoiaSRGB(0xC9C9C9),
     knobBorder: VerticalGradient(top: Color.white.opacity(0.35), bottom: Color.black.opacity(0.25)),
-    checkboxOffFill: sRGB(0x5F, 0x5F, 0x5F),
+    checkboxOffFill: sequoiaSRGB(0x5F5F5F),
     checkboxOffBorder: VerticalGradient(
-      top: sRGB(0x7F, 0x7F, 0x7F), bottom: sRGB(0x55, 0x55, 0x55)),
-    checkboxOnFill: VerticalGradient(top: sRGB(0x17, 0x68, 0xE4), bottom: sRGB(0x14, 0x5C, 0xCC)),
-    checkboxOnBorder: VerticalGradient(top: sRGB(0x4A, 0x8C, 0xEB), bottom: sRGB(0x10, 0x49, 0xA6)))
+      top: sequoiaSRGB(0x7F7F7F), bottom: sequoiaSRGB(0x555555)),
+    checkboxOnFill: VerticalGradient(top: sequoiaSRGB(0x1768E4), bottom: sequoiaSRGB(0x145CCC)),
+    checkboxOnBorder: VerticalGradient(top: sequoiaSRGB(0x4A8CEB), bottom: sequoiaSRGB(0x1049A6)))
 
   static func of(_ theme: SequoiaTheme) -> TogglePalette {
     theme.colorScheme == .light ? .light : .dark
   }
-}
-
-/// The sRGB color of a display's three bytes, each as its share of 255.
-private func sRGB(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Color {
-  Color(red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
 }

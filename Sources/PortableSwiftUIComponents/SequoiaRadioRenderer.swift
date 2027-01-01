@@ -77,12 +77,20 @@ public struct SequoiaRadioRenderer: Sendable {
           scaleAlpha(theme.colors.shadowColor, by: 0.7)))
     }
 
-    let fillColor = resolveFillColor(isSelected: isSelected, state: state, theme: theme)
-    let borderColor = resolveBorderColor(isSelected: isSelected, state: state, theme: theme)
+    let palette = RadioPalette.of(theme)
+    let fill = resolveFill(isSelected: isSelected, state: state, palette: palette, theme: theme)
+    let border = resolveBorder(isSelected: isSelected, state: state, palette: palette, theme: theme)
 
-    ops.append(.fillRoundedRect(circleRect, cornerRadius: circleRadius, fillColor))
     ops.append(
-      .strokeRoundedRect(circleRect, cornerRadius: circleRadius, lineWidth: 1, borderColor))
+      .fillLinearGradient(
+        circleRect, cornerRadius: circleRadius, continuous: false,
+        start: Point(x: circleRect.x, y: circleRect.y),
+        end: Point(x: circleRect.x, y: circleRect.maxY),
+        stops: fill.stops))
+    ops.append(
+      .innerBorder(
+        circleRect, cornerRadius: circleRadius, continuous: false, width: sequoiaHairlineWidth,
+        stops: border.stops))
 
     if state.showsFocusRing {
       let outset = theme.radii.focusRingOutset
@@ -100,15 +108,25 @@ public struct SequoiaRadioRenderer: Sendable {
     }
 
     if isSelected {
-      let dotDiameter = diameter * 0.375
+      let dotDiameter = diameter * (5.5 / 14.0)
       let dotRadius = dotDiameter * 0.5
       let dotRect = Rect(
         x: circleRect.x + (diameter - dotDiameter) * 0.5,
         y: circleRect.y + (diameter - dotDiameter) * 0.5,
         width: dotDiameter,
         height: dotDiameter)
-      let baseDotColor =
-        state.appearsActive ? theme.colors.labelOnAccent : theme.colors.labelPrimary
+      let baseDotColor = state.appearsActive ? palette.dot : theme.colors.labelPrimary
+      if state.appearsActive && !state.isDisabled {
+        ops.append(
+          .blurShadow(
+            dotRect,
+            cornerRadius: dotRadius,
+            continuous: false,
+            offset: Point(x: 0, y: 0.5),
+            blurSigma: 0.75,
+            spread: 0,
+            theme.colors.shadowColor))
+      }
       let dotColor = state.isDisabled ? scaleAlpha(baseDotColor, by: 0.5) : baseDotColor
       ops.append(.fillRoundedRect(dotRect, cornerRadius: dotRadius, dotColor))
     }
@@ -140,51 +158,86 @@ public struct SequoiaRadioRenderer: Sendable {
     return RenderedControl(drawOps: ops, accessibility: accessibility)
   }
 
-  private func resolveFillColor(
+  private func resolveFill(
     isSelected: Bool,
     state: ControlState,
+    palette: RadioPalette,
     theme: SequoiaTheme
-  ) -> Color {
+  ) -> VerticalGradient {
     if isSelected {
       if state.isDisabled {
-        return scaleAlpha(theme.colors.accent, by: 0.4)
+        return palette.selectedFill.scaledAlpha(by: 0.4)
       }
       if !state.appearsActive {
-        return theme.colors.trackInactive
+        return VerticalGradient(theme.colors.trackInactive)
       }
       if state.isPressed {
-        return theme.colors.accentPressed
+        return palette.selectedFill.pressed(in: theme.colorScheme)
       }
       if state.isHovered {
-        return blendColors(theme.colors.accent, theme.colors.labelOnAccent, t: 0.08)
+        return palette.selectedFill.blended(with: VerticalGradient(.white), t: 0.08)
       }
-      return theme.colors.accent
+      return palette.selectedFill
     }
 
     if state.isDisabled {
-      return theme.colors.controlFillDisabled
+      return VerticalGradient(theme.colors.controlFillDisabled)
     }
     if state.isPressed {
-      return theme.colors.controlFillPressed
+      return VerticalGradient(theme.colors.controlFillPressed)
     }
     if state.isHovered {
-      return theme.colors.controlFillHover
+      return VerticalGradient(theme.colors.controlFillHover)
     }
-    return theme.colors.controlFill
+    return VerticalGradient(palette.unselectedFill)
   }
 
-  private func resolveBorderColor(
+  private func resolveBorder(
     isSelected: Bool,
     state: ControlState,
+    palette: RadioPalette,
     theme: SequoiaTheme
-  ) -> Color {
+  ) -> VerticalGradient {
     if state.isDisabled {
-      return theme.colors.controlBorderDisabled
+      return VerticalGradient(theme.colors.controlBorderDisabled)
     }
-    if isSelected && state.appearsActive {
-      return state.isPressed ? theme.colors.accentPressed : theme.colors.accent
+    return isSelected && state.appearsActive ? palette.selectedBorder : palette.unselectedBorder
+  }
+}
+
+/// The fills and hairlines of a radio button and the fill of its dot, as macOS 15.7.7 draws them with the blue accent.
+/// Of any other accent nothing is measured: the button is the theme's accent, within a hairline that shades it.
+private struct RadioPalette: Hashable, Sendable {
+  var unselectedFill: Color
+  var unselectedBorder: VerticalGradient
+  var selectedFill: VerticalGradient
+  var selectedBorder: VerticalGradient
+  var dot: Color
+
+  static let light = RadioPalette(
+    unselectedFill: sequoiaSRGB(0xFFFFFF),
+    unselectedBorder: VerticalGradient(top: sequoiaSRGB(0xDCDCDC), bottom: sequoiaSRGB(0xBBBBBB)),
+    selectedFill: VerticalGradient(top: sequoiaSRGB(0x258FFF), bottom: sequoiaSRGB(0x047CFF)),
+    selectedBorder: accentShading,
+    dot: sequoiaSRGB(0xFFFFFF))
+
+  static let dark = RadioPalette(
+    unselectedFill: sequoiaSRGB(0x5F5F5F),
+    unselectedBorder: VerticalGradient(top: sequoiaSRGB(0x7F7F7F), bottom: sequoiaSRGB(0x555555)),
+    selectedFill: VerticalGradient(top: sequoiaSRGB(0x1769E5), bottom: sequoiaSRGB(0x155FD0)),
+    selectedBorder: VerticalGradient(top: sequoiaSRGB(0x4A8CEB), bottom: sequoiaSRGB(0x1049A6)),
+    dot: sequoiaSRGB(0xF0F5FD))
+
+  private static let accentShading = VerticalGradient(
+    top: Color.white.opacity(0.18), bottom: Color.black.opacity(0.12))
+
+  static func of(_ theme: SequoiaTheme) -> RadioPalette {
+    var palette = theme.colorScheme == .light ? light : dark
+    if theme.accentColor != .blue {
+      palette.selectedFill = VerticalGradient(theme.colors.accent)
+      palette.selectedBorder = accentShading
     }
-    return theme.colors.controlBorder
+    return palette
   }
 }
 

@@ -102,7 +102,7 @@ Measured inside a macOS 15.7.7 (`24G720`) VM via AppKit (`NSWindow`, `NSControl`
 |---|---|---|
 | Window chrome | titlebar `28` pt; close/minimize/zoom centers at `(14, 14)`, `(34, 14)`, `(54, 14)` | Already matched `WindowChromeLayout` |
 | Typography (11 roles) | `26/32`, `22/26`, `17/22`, `15/20`, `13/16` bold, `13/16`, `12/15`, `11/14`, `10/13`, `10/13`, `10/13` medium | Already matched `SequoiaTypography`; button & segmented line height aligned to `(fontSize * 1.23).rounded(.up)` (`16` pt at `13` pt) |
-| Switch visual size (`mini`/`small`/`regular`/`large`) | `24×14`, `28×15`, `34×19`, `38×22` | Updated `SequoiaTheme.metrics(for:)` |
+| Switch visual size (`mini`/`small`/`regular`/`large`) | `26×15`, `32×18`, `38×22`, `38×22` | Updated `SequoiaTheme.metrics(for:)` |
 | Checkbox / Radio image size (`mini`/`small`/`regular`/`large`) | `10`, `12`, `14`, `16` pt | Updated `SequoiaTheme.metrics(for:)` |
 | Light sRGB alphas | `label` `0.847`, `secondaryLabel` `0.498`, `tertiaryLabel` `0.259`, `separator` `0.098` | Updated `SequoiaTheme.makeColors` |
 | Dark sRGB surfaces & controls | `windowBackground` `0.196`, `controlBackground`/`textBackground` `0.118`, `underPageBackground` `0.157`, `controlColor` white `@ 0.247`, `label` `0.847`, `secondaryLabel` `0.549`, `tertiaryLabel` `0.247`, `separator` `0.098` | Updated `SequoiaTheme.makeColors` (`surfaceElevated` `0.235`, `segmentedSelectedFill` white `@ 0.28`) |
