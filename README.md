@@ -8,7 +8,37 @@ A cross-platform SwiftUI-style declarative UI library written in Swift 6, render
 
 ## Using it
 
-Name the package as a dependency, then run SwiftPM through the script that comes with it. It fetches the pinned Impeller, checks its SHA256 and tells SwiftPM where it is; no flag is needed in your own `Package.swift`. On Linux, install `libwayland-dev`, `libxkbcommon-dev`, `libfontconfig-dev`, and `libvulkan-dev` with `pkg-config`: [debian/packages.txt](debian/packages.txt) names the packages on Debian 13.
+Name the package as a dependency with its `SwiftUI` product (and `CoreGraphics`, where a file imports it), and write an ordinary SwiftUI app:
+
+```swift
+import SwiftUI
+
+@main
+struct CounterApp: App {
+  @State private var count = 0
+
+  var body: some Scene {
+    WindowGroup("Counter") {
+      VStack(spacing: 12) {
+        Text("Count: \(count)")
+        Button("Add") { count += 1 }
+      }
+      .padding(20)
+    }
+    .defaultSize(width: 320, height: 200)
+  }
+}
+```
+
+```swift
+.executableTarget(
+  name: "Counter",
+  dependencies: [.product(name: "SwiftUI", package: "portable-swiftui")])
+```
+
+A file that uses a type of Foundation, such as `Date`, imports `Foundation` itself. Every `WindowGroup` opens its window at the launch.
+
+Then run SwiftPM through the script that comes with it. It fetches the pinned Impeller, checks its SHA256 and tells SwiftPM where it is; no flag is needed in your own `Package.swift`. On Linux, install `libwayland-dev`, `libxkbcommon-dev`, `libfontconfig-dev`, and `libvulkan-dev` with `pkg-config`, and the fonts `fonts-noto-cjk` and `fonts-noto-color-emoji`, without which an app does not start: [debian/packages.txt](debian/packages.txt) names the packages on Debian 13.
 
 ```
 swift package resolve

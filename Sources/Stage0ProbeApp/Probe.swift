@@ -27,6 +27,7 @@ enum Probe: String, CaseIterable {
   case stage1ViewGraph = "stage1-viewgraph"
   case stage2Controls = "stage2-controls"
   case stage3Fields = "stage3-fields"
+  case swiftUIApp = "swiftui-app"
   case win32Ime = "win32-ime"
 
   @MainActor
@@ -49,6 +50,7 @@ enum Probe: String, CaseIterable {
     case .stage1ViewGraph: try runStage1ViewGraphProbe()
     case .stage2Controls: try runStage2ControlsProbe()
     case .stage3Fields: try runStage3FieldsProbe()
+    case .swiftUIApp: try runSwiftUIAppProbe()
     case .win32Ime: try runWin32ImeProbe()
     }
   }
@@ -311,7 +313,7 @@ private func endWithinTheFirstFrames() throws {
   print("graphics-threads-left=\(try threadNames().filter(isImpellers))")
 }
 
-private func isImpellers(_ thread: String) -> Bool {
+func isImpellers(_ thread: String) -> Bool {
   thread.hasPrefix("io.worker") || thread.hasPrefix("Iplr")
 }
 
@@ -549,7 +551,7 @@ private func findAccessibilityNode(label: String, in node: AccessibilityNode) ->
 }
 
 @MainActor
-private func waitForCondition(
+func waitForCondition(
   _ description: String,
   _ predicate: @MainActor () -> Bool
 ) async throws {

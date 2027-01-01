@@ -109,6 +109,8 @@
           "refuse-lines": {
             "pattern": "\\bunsafe\\b|@unsafe|@safe\\b",
             "among": [
+              "Sources/CoreGraphics",
+              "Sources/SwiftUI",
               "Sources/PortableSwiftUIImpeller",
               "Sources/PortableSwiftUIGallery",
               "Sources/Stage0ProbeApp",
@@ -166,6 +168,15 @@
         {
           "step": "components",
           "swift-test": { "package": ".", "targets": ["PortableSwiftUIComponentsTests"] },
+          "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
+          "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
+          "reads-its-sources": true,
+          "stops-after": 300,
+          "stops-when-silent": 60
+        },
+        {
+          "step": "swiftui",
+          "swift-test": { "package": ".", "targets": ["SwiftUITests"] },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller" },
           "reads": ["Package.swift", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,

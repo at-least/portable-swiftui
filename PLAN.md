@@ -5,7 +5,9 @@
 ## 1. Architecture and Module Graph
 
 ```
-App ──► PortableSwiftUIComponents (Sequoia theme + controls) ──► PortableSwiftUI (pure Swift core)
+App ──► SwiftUI (umbrella, AppLauncher) ──► CoreGraphics, and every module below:
+
+ ┌──► PortableSwiftUIComponents (Sequoia theme + controls) ──► PortableSwiftUI (pure Swift core)
  │                                                          ▲
  └──► PortableSwiftUIPlatform (event loop, window, CSD, IME) ────┘
         │
@@ -14,7 +16,7 @@ App ──► PortableSwiftUIComponents (Sequoia theme + controls) ──► Por
 
 - **`CImpeller` + `Impeller`**: Strict Swift 6 RAII wrappers over `impeller.h`. Every handle's `Release` thread-safety must be checked individually; non-thread-safe handles (such as `ImpellerTypographyContext`) must never be released from an arbitrary thread's `deinit`. No `unsafeFlags` in `Package.swift`.
 - **`PortableSwiftUI`** (zero window, GPU, or host-font dependencies):
-  - Declarative DSL aligned with the latest non-deprecated SwiftUI surface (decoupled from macOS Sequoia visual styling): `View`, `@ViewBuilder` (Swift 6 parameter-pack `TupleView`), `EmptyView`, `ConditionalView`, `Optional: View`, `Group`, `ForEach`, `ViewModifier`, `@State`, `@Binding`, `@Bindable`, `@Environment`, `EnvironmentValues` (including `appearsActive`), `.onAppear`/`.onDisappear`, `.onChange(of:initial:_:)`, `.task(id:_:)`, `.id(...)`, and Swift `Observation`. Core layout uses `Double` internally; pre-1.0 work adds a non-Darwin `CoreGraphics` geometry shim (`CGFloat`/`CGPoint`/`CGSize`/`CGRect`), a `SwiftUI` umbrella module, and `App`/`Scene`/`WindowGroup`/`Settings`/`Commands` for drop-in source compatibility with modern pure-SwiftUI macOS desktop apps.
+  - Declarative DSL aligned with the latest non-deprecated SwiftUI surface (decoupled from macOS Sequoia visual styling): `View`, `@ViewBuilder` (Swift 6 parameter-pack `TupleView`), `EmptyView`, `ConditionalView`, `Optional: View`, `Group`, `ForEach`, `ViewModifier`, `@State`, `@Binding`, `@Bindable`, `@Environment`, `EnvironmentValues` (including `appearsActive`), `.onAppear`/`.onDisappear`, `.onChange(of:initial:_:)`, `.task(id:_:)`, `.id(...)`, and Swift `Observation`. Core layout uses `Double` internally; `App`, `Scene` and `WindowGroup` are values here, which the `SwiftUI` module opens as windows. `Settings` and `Commands` are still to come (section 5).
   - `@State` semantics: holds a reference box; `ViewGraph` walks `DynamicProperty` fields on mount and reconnects existing storage by structural identity; accessing before mount traps loudly (`fatalError`).
   - `Observation` semantics: `withObservationTracking` is one-shot `willSet` and may fire on any thread; callbacks only buffer dirty node IDs through a `Synchronization.Mutex` and invoke the `@Sendable` wake callback without inline recomputation.
   - Parent-change recomputation scope is explicit and tested: when a parent rebuilds, an `Equatable` child skips re-evaluating its `body` when `oldView == newView`, the child is not dirty from its own `@State` or observed models, and its inherited `EnvironmentValues` are unchanged; a non-`Equatable` child always re-evaluates its `body` while preserving its mounted `@State`.
@@ -132,13 +134,19 @@ What landed after Stage 3, each held by the tests named with it:
 - **Wave 3A**: `.layoutValue(key:value:)` propagation (simplifying `Grid` cell modifiers to use `.layoutValue`), `ButtonRole`, `.onSubmit(of:_:)` / `SubmitTriggers` with stable node equality, and `.popover(isPresented:attachmentAnchor:arrowEdge:content:)` using standard `Edge`, `PopoverAttachmentAnchor`, and SwiftUI `arrowEdge` semantics.
 - **Wave 3B-1**: SwiftUI-aligned `NavigationSplitView` (layout-value column widths via `NavigationSplitViewLayout`), `Button<Label>`, `Toggle<Label>`, `Slider<Label>`, `TextField`/`SecureField`/`SearchField` (`.onSubmit` via environment, no `onSubmit:` parameter), and `TextEditor(text:)` (no `placeholder:` parameter), keeping all four control golden PNGs bit-exact (`differing=0`).
 
+### Wave 3C (app shell)
+
+- **`CoreGraphics`** (`Sources/CoreGraphics`): Foundation's `CGFloat`/`CGPoint`/`CGSize`/`CGRect` by their usual import, with `CGVector` and `CGAffineTransform` (`CoreGraphicsTests`).
+- **`App`, `Scene`, `WindowGroup`** (`Sources/PortableSwiftUI/Scene.swift`): `@SceneBuilder`, scenes of one's own, `.defaultSize`, and `@State` held by an app (`SceneTests`).
+- **`SwiftUI`** (`Sources/SwiftUI`): the umbrella module, geometry conversions, and `App.main()` over `AppLauncher` (`SwiftUIModuleTests`, the live `swiftui-app` probe of `SwiftUIAppTests`, and a package of its own in `ConsumerTests`).
+
 ## 5. `v1.0.0` Release Bar and Post-1.0 (`v1.x`)
 
 No `v1.0.0` tag is cut until the public surface stabilizes across real cross-platform apps (until then, work stays on `main` / `0.x`):
 
 ### Release bar (`v1.0.0`)
 
-1. **Remaining controls and app shell (Wave 3B-2 & 3C)**: `Picker` + `.tag(_:)` + `.pickerStyle(.menu | .segmented | .radioGroup)`, `Menu`, `.contextMenu`, `ProgressView`; non-Darwin `CoreGraphics` geometry shim (`CGFloat`/`CGPoint`/`CGSize`/`CGRect`), `SwiftUI` umbrella module, `App`/`Scene`/`WindowGroup`; real CJK IME verification (M1C) and expanded Gallery snapshots (M4-Gallery).
+1. **Remaining controls and app shell (Wave 3B-2)**: `Picker` + `.tag(_:)` + `.pickerStyle(.menu | .segmented | .radioGroup)`, `Menu`, `.contextMenu`, `ProgressView`; real CJK IME verification (M1C) and expanded Gallery snapshots (M4-Gallery).
 2. **Real-app-driven modern pure-SwiftUI desktop compatibility** (`@Observable`, zero Combine): `Form`/`Section`/`LabeledContent`/`DisclosureGroup`, `alert`/`confirmationDialog`/`fileImporter`/`fileExporter`, `toolbar`/`help`/`searchable`, `@FocusState`/`@AppStorage`/`@SceneStorage`, `Image(systemName:)` open-icon mapper, `Table`, `Canvas`/`GeometryReader`/`PreferenceKey`, and `Settings`/`Commands`/`.keyboardShortcut`.
 3. **Generic Wayland desktop shell surface roles (`PortableSwiftUIPlatform`)**: `zwlr_layer_shell_v1`, `ext_session_lock_manager_v1`, and transparent alpha swapchain support for standalone Linux desktop shell apps (panel, launcher, notifications, lock screen) running on `labwc`.
 4. **Gate and surface stability**: zero remaining breaking renames, and full `one-gate test --all` passing on both Linux and Windows.

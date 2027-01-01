@@ -17,6 +17,22 @@ internal protocol GraphBindableProperty: DynamicProperty {
   func bind(to node: Node, in graph: ViewGraph, slotIndex: inout Int)
 }
 
+/// What an `App` or a `Scene` can hold of the property wrappers: `@State` alone. Neither has a node, so `@Environment`
+/// stays unbound there and traps when it is read.
+@MainActor
+internal protocol SceneBindableProperty: DynamicProperty {
+  /// Gives the property its storage, or keeps the one it has.
+  func bindToScene() -> any SceneState
+}
+
+/// The storage of an `App`'s or a `Scene`'s `@State`.
+@MainActor
+internal protocol SceneState {
+  /// Makes the view whose `body` calls it rebuild, with all it holds, at each change of the value: what a change of a
+  /// node's own state does to that node.
+  func rebuildOnChange()
+}
+
 @MainActor
 internal protocol AnyStateStorage: AnyObject {
   var valueType: ObjectIdentifier { get }
@@ -24,10 +40,12 @@ internal protocol AnyStateStorage: AnyObject {
 }
 
 @MainActor
-internal final class StateStorage<Value>: AnyStateStorage {
+internal final class StateStorage<Value>: AnyStateStorage, Observable, SceneState {
   var value: Value
   private weak var ownerNode: Node?
   private weak var ownerGraph: ViewGraph?
+  /// The root views of the windows of the `App` or `Scene` that owns the value; `nil` where a node owns it.
+  private let windowRoots: ObservationRegistrar?
 
   var valueType: ObjectIdentifier { ObjectIdentifier(Value.self) }
 
@@ -35,9 +53,24 @@ internal final class StateStorage<Value>: AnyStateStorage {
     self.value = initialValue
     self.ownerNode = ownerNode
     self.ownerGraph = ownerGraph
+    self.windowRoots = nil
+  }
+
+  /// The storage of an `App`'s or a `Scene`'s `@State`.
+  init(sceneValue: Value) {
+    self.value = sceneValue
+    self.windowRoots = ObservationRegistrar()
+  }
+
+  func rebuildOnChange() {
+    windowRoots?.access(self, keyPath: \.value)
   }
 
   func set(_ newValue: Value) {
+    if let windowRoots {
+      windowRoots.withMutation(of: self, keyPath: \.value) { value = newValue }
+      return
+    }
     value = newValue
     if let ownerNode, let ownerGraph {
       ownerGraph.markDirty(ownerNode)
@@ -68,7 +101,7 @@ private final class StateBox<Value> {
 /// silently dropped.
 @MainActor
 @propertyWrapper
-public struct State<Value>: GraphBindableProperty {
+public struct State<Value>: GraphBindableProperty, SceneBindableProperty {
   private let box: StateBox<Value>
 
   public init(wrappedValue value: Value) {
@@ -87,7 +120,7 @@ public struct State<Value>: GraphBindableProperty {
     get {
       guard let storage = box.storage else {
         fatalError(
-          "PortableSwiftUI: @State<\(Value.self)> wrappedValue was read before its view was mounted in a ViewGraph. Mount the view via ViewGraph.addSurface(_:) and access @State only inside body, lifecycle callbacks, or bindings created from a mounted view."
+          "PortableSwiftUI: @State<\(Value.self)> wrappedValue was read before its view was mounted in a ViewGraph, or its App or Scene was launched. Read an App's in its body, not its init; mount a view via ViewGraph.addSurface(_:) and access @State only inside body, lifecycle callbacks, or bindings created from a mounted view."
         )
       }
       return storage.value
@@ -95,7 +128,7 @@ public struct State<Value>: GraphBindableProperty {
     nonmutating set {
       guard let storage = box.storage else {
         fatalError(
-          "PortableSwiftUI: @State<\(Value.self)> wrappedValue was mutated before its view was mounted in a ViewGraph. Mount the view via ViewGraph.addSurface(_:) and mutate @State only from a mounted view or its bindings."
+          "PortableSwiftUI: @State<\(Value.self)> wrappedValue was mutated before its view was mounted in a ViewGraph, or its App or Scene was launched. Mount a view via ViewGraph.addSurface(_:) and mutate @State only from a mounted view or its bindings."
         )
       }
       storage.set(newValue)
@@ -105,7 +138,7 @@ public struct State<Value>: GraphBindableProperty {
   public var projectedValue: Binding<Value> {
     guard let storage = box.storage else {
       fatalError(
-        "PortableSwiftUI: @State<\(Value.self)> projectedValue ($) was accessed before its view was mounted in a ViewGraph. Mount the view via ViewGraph.addSurface(_:) before creating bindings."
+        "PortableSwiftUI: @State<\(Value.self)> projectedValue ($) was accessed before its view was mounted in a ViewGraph, or its App or Scene was launched. Mount a view via ViewGraph.addSurface(_:) before creating bindings."
       )
     }
     return Binding(
@@ -122,6 +155,13 @@ public struct State<Value>: GraphBindableProperty {
       in: graph,
       initialValue: box.makeInitialValue)
     box.storage = storage
+  }
+
+  internal func bindToScene() -> any SceneState {
+    if let storage = box.storage { return storage }
+    let storage = StateStorage(sceneValue: box.makeInitialValue())
+    box.storage = storage
+    return storage
   }
 }
 

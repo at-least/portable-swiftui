@@ -116,6 +116,8 @@ jobs:
         run: |
           swift test --build-system native --skip-build --filter PortableSwiftUITests
           swift test --build-system native --skip-build --filter PortableSwiftUIComponentsTests
+          # Anchored, as the name is also the end of PortableSwiftUITests.
+          swift test --build-system native --skip-build --filter '^SwiftUITests\.'
 
       - name: Run Windows platform, DirectWrite, and Vulkan probe tests
         shell: pwsh

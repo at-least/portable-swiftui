@@ -21,6 +21,8 @@ let package = Package(
   name: "PortableSwiftUI",
   platforms: [.macOS(.v15)],
   products: [
+    .library(name: "SwiftUI", targets: ["SwiftUI"]),
+    .library(name: "CoreGraphics", targets: ["CoreGraphics"]),
     .library(name: "Impeller", targets: ["Impeller"]),
     .library(name: "PortableSwiftUI", targets: ["PortableSwiftUI"]),
     .library(name: "PortableSwiftUIComponents", targets: ["PortableSwiftUIComponents"]),
@@ -55,6 +57,7 @@ let package = Package(
       name: "Impeller",
       dependencies: ["CImpeller", "CVulkan"],
       swiftSettings: library),
+    .target(name: "CoreGraphics", swiftSettings: library),
     .target(name: "PortableSwiftUI", swiftSettings: library),
     .target(
       name: "PortableSwiftUIComponents",
@@ -86,6 +89,13 @@ let package = Package(
         .linkedLibrary("imm32", .when(platforms: [.windows])),
         .linkedLibrary("kernel32", .when(platforms: [.windows])),
       ]),
+    .target(
+      name: "SwiftUI",
+      dependencies: [
+        "PortableSwiftUI", "PortableSwiftUIComponents", "PortableSwiftUIImpeller",
+        "PortableSwiftUIPlatform", "CoreGraphics",
+      ],
+      swiftSettings: library),
     .executableTarget(
       name: "PortableSwiftUIGallery",
       dependencies: [
@@ -98,7 +108,7 @@ let package = Package(
       dependencies: [
         "PortableSwiftUI", "PortableSwiftUIComponents", "PortableSwiftUIImpeller",
         "PortableSwiftUIPlatform",
-        "Impeller", "TestWaylandInputMethod",
+        "Impeller", "SwiftUI", "TestWaylandInputMethod",
       ],
       swiftSettings: strict,
       linkerSettings: [
@@ -121,6 +131,9 @@ let package = Package(
     .testTarget(
       name: "PortableSwiftUIComponentsTests",
       dependencies: ["PortableSwiftUIComponents", "PortableSwiftUI"],
+      swiftSettings: strict),
+    .testTarget(
+      name: "SwiftUITests", dependencies: ["SwiftUI", "CoreGraphics", "PortableSwiftUI"],
       swiftSettings: strict),
     .testTarget(name: "ConsumerTests", dependencies: ["TestSupport"], swiftSettings: strict),
     .testTarget(

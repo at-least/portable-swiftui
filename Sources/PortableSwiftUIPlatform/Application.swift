@@ -64,7 +64,13 @@ public final class Application {
   let fonts: FontRegistry
   private var windows: [ObjectIdentifier: Window] = [:]
   private var viewWindowHosts: [ObjectIdentifier: ViewWindowHost] = [:]
-  private var isStopped = false
+  /// Ends `run()` with the close of the last window open, where `makeWindow(stopOnClose:)` ends it with that of one.
+  package var stopsAfterLastWindowCloses = false
+  private var isStopRequested = false
+  /// Asked by `run()` alone: the last window may close before another has opened, while the app is launching.
+  private var isStopped: Bool {
+    isStopRequested || (stopsAfterLastWindowCloses && windows.isEmpty)
+  }
   /// Deferred error thrown inside a C callback where Swift cannot throw directly.
   private var failure: (any Error)?
   /// Created lazily on the first window; a windowless loop requires no GPU device.
@@ -170,6 +176,7 @@ public final class Application {
     viewWindowHosts[ObjectIdentifier(window)] = nil
     windows[ObjectIdentifier(window)] = nil
     window.close()
+    wake()
   }
 
   func retainHost(_ host: ViewWindowHost, for window: Window) {
@@ -178,7 +185,12 @@ public final class Application {
 
   /// Ends `run()` after the current loop iteration completes.
   public func stop() {
-    isStopped = true
+    isStopRequested = true
+    wake()
+  }
+
+  /// Has `run()` look again at what it waits for.
+  private func wake() {
     #if os(Linux)
       mainQueue.wake()
     #elseif os(Windows)
@@ -187,7 +199,7 @@ public final class Application {
   }
 
   /// Serves Wayland events, `@MainActor` tasks, and keyboard repeat timers until `stop()` or an error.
-  /// Must be called once from synchronous code of `main.swift`.
+  /// Must be called once, from synchronous code of the main thread: `main.swift` or an `App`'s `main()`.
   public func run() throws {
     #if os(Linux)
       // Check BEFORE installing cleanup defer so a refused nested run() never tears down the outer loop!

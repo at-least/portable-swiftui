@@ -104,6 +104,21 @@ public final class FontRegistry {
     }
   }
 
+  /// The fonts an app draws with, and their families in the order a character is looked up in: the bundled Inter for
+  /// Latin text, then the machine's own for what it lacks. A machine without one of them is refused.
+  package static func withSystemFallbacks() throws -> (registry: FontRegistry, families: [String]) {
+    #if os(Windows)
+      let (text, emoji) = ("Segoe UI", "Segoe UI Emoji")
+    #else
+      let (text, emoji) = ("Noto Sans CJK TC", "Noto Color Emoji")
+    #endif
+    let registry = try FontRegistry(missingGlyphs: .drawnAsBoxes)
+    try registry.registerBundledInter()
+    try registry.registerSystemFamily(text, weights: [.regular, .bold])
+    try registry.registerSystemFamily(emoji, weights: [.regular])
+    return (registry, [interFamily, text, emoji])
+  }
+
   /// Where the resource bundle of `PortableSwiftUIImpeller` holds `file` of its `Fonts` folder: a plain folder of the
   /// resources themselves on Linux and Windows, or the one its `resourceURL` names where the bundle has it further in.
   public static func bundledFontPath(_ file: String) -> String {
