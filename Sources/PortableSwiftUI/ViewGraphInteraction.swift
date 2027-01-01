@@ -129,6 +129,7 @@ extension ViewGraph {
     at timestamp: Double
   ) {
     guard let entry = surfaces[id] else { return }
+    entry.forgetClockAtRest()
     entry.animationTicker.start(
       id: trackID, from: from, to: to, animation: animation, at: timestamp)
     let initial = entry.animationTicker.value(for: trackID, at: timestamp) ?? to
@@ -148,6 +149,7 @@ extension ViewGraph {
     at timestamp: Double
   ) {
     guard let entry = surfaces[id] else { return }
+    entry.forgetClockAtRest()
     entry.animationTicker.retarget(
       id: trackID,
       to: to,
@@ -162,11 +164,16 @@ extension ViewGraph {
 
   /// Advances active animations on `surfaceID` to `timestamp` seconds.
   /// Returns `true` if any active track updated or settled during this tick.
+  ///
+  /// The times of the ticks are the only clock there is. The animation that `withAnimation`, `.animation(_:value:)` or
+  /// `.transaction(_:)` gives an opacity, an offset or a scale starts in the `update()` that finds its new target, at the
+  /// time of the last tick while the surface is animating, and at the time of the next one where it was at rest.
   @discardableResult
   public func tickAnimations(surface id: SurfaceID, at timestamp: Double) -> Bool {
     guard let entry = surfaces[id] else { return false }
     let updates = entry.animationTicker.tick(at: timestamp)
-    guard !updates.isEmpty else { return false }
+    let movedModifiers = entry.tickModifiers(at: timestamp)
+    guard !updates.isEmpty || movedModifiers else { return false }
     for (trackID, value) in updates {
       entry.setAnimationValue(value, for: trackID)
     }
@@ -177,7 +184,7 @@ extension ViewGraph {
 
   /// Whether `surfaceID` currently has any active animation tracks requiring frame ticks.
   public func hasActiveAnimations(for surfaceID: SurfaceID) -> Bool {
-    surfaces[surfaceID]?.animationTicker.isAnimating ?? false
+    surfaces[surfaceID]?.isAnimating ?? false
   }
 
   /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent, the content every sheet
@@ -256,24 +263,16 @@ extension ViewGraph {
       acceptsHit = false
     }
 
-    let clipRect: Rect?
-    switch node.paintSpec {
-    case .clipRect, .clipShape, .scrollClip:
-      clipRect = node.frame
-    default:
-      clipRect = nil
-    }
-
     let orderedChildren = paintOrderedChildren(of: node)
     let childTargets = orderedChildren.map {
       buildHitTarget(for: $0, tapActions: &tapActions, primitiveNodes: &primitiveNodes)
     }
     return HitTarget(
       id: interactionID,
-      bounds: node.frame,
+      bounds: node.drawnBounds,
       isEnabled: node.lastEnvironment.isEnabled,
       acceptsHit: acceptsHit,
-      clipRect: clipRect,
+      clipRect: node.surfaceClip,
       children: childTargets)
   }
 
@@ -285,7 +284,7 @@ extension ViewGraph {
     for action in actions {
       let targetID = pointerActionTargetID(action)
       if let node = primitiveNodes[targetID], let spec = node.primitiveSpec {
-        spec.handlePointer(action, node.frame)
+        spec.handlePointer(action.mapPosition(node.surfaceTransform.unapplied), node.frame)
       }
       if case .clicked(let clickedID, let button, _, _) = action,
         button == .primary,
@@ -346,15 +345,14 @@ extension ViewGraph {
     ancestorDisabled: Bool
   ) -> Bool {
     let effectiveClip: Rect?
-    switch node.paintSpec {
-    case .clipRect, .clipShape, .scrollClip:
+    if let clip = node.surfaceClip {
       if let ancestorClip {
-        guard let merged = intersectClipRects(ancestorClip, node.frame) else { return false }
+        guard let merged = ancestorClip.intersection(clip) else { return false }
         effectiveClip = merged
       } else {
-        effectiveClip = node.frame
+        effectiveClip = clip
       }
-    default:
+    } else {
       effectiveClip = ancestorClip
     }
     if let effectiveClip, !effectiveClip.contains(position) {
@@ -362,7 +360,7 @@ extension ViewGraph {
     }
     let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
     if isDisabled && (node.primitiveSpec != nil || node.tapAction != nil)
-      && node.frame.contains(position)
+      && node.drawnBounds.contains(position)
     {
       return true
     }
@@ -376,15 +374,6 @@ extension ViewGraph {
       return true
     }
     return false
-  }
-
-  private func intersectClipRects(_ a: Rect, _ b: Rect) -> Rect? {
-    let minX = max(a.x, b.x)
-    let minY = max(a.y, b.y)
-    let maxX = min(a.maxX, b.maxX)
-    let maxY = min(a.maxY, b.maxY)
-    guard maxX > minX && maxY > minY else { return nil }
-    return Rect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
   }
 
   private func countMountedNodes(from node: Node) -> Int {

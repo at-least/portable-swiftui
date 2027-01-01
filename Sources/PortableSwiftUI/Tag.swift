@@ -208,6 +208,10 @@ extension LayoutValueView: ContentWrappingView {}
 extension BackgroundView: ContentWrappingView {}
 extension OverlayView: ContentWrappingView {}
 extension OpacityView: ContentWrappingView {}
+extension OffsetView: ContentWrappingView {}
+extension ScaleEffectView: ContentWrappingView {}
+extension AnimationView: ContentWrappingView {}
+extension TransactionView: ContentWrappingView {}
 extension ClipRectView: ContentWrappingView {}
 extension ClipShapeView: ContentWrappingView {}
 extension ShadowView: ContentWrappingView {}

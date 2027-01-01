@@ -211,6 +211,46 @@ import Testing
     #expect(zeroArgCount == 1)
   }
 
+  @Test @MainActor func `onChange takes nil for a value as any other`() {
+    let graph = ViewGraph()
+    var transitions: [String] = []
+    func name(_ value: Int?) -> String { value.map { "\($0)" } ?? "nil" }
+    func view(_ value: Int?, initial: Bool) -> some View {
+      EmptyView().onChange(of: value, initial: initial) { old, new in
+        transitions.append("\(name(old))->\(name(new))")
+      }
+    }
+
+    let silent = graph.addSurface(view(1, initial: false))
+    #expect(transitions == [])
+    graph.updateSurface(silent, with: view(nil, initial: false))
+    graph.updateSurface(silent, with: view(2, initial: false))
+    #expect(transitions == ["1->nil", "nil->2"])
+
+    transitions = []
+    _ = graph.addSurface(view(nil, initial: true))
+    #expect(transitions == ["nil->nil"])
+  }
+
+  @Test @MainActor func `task starts on mount with nil for an id`() async {
+    let graph = ViewGraph()
+    await confirmation { started in
+      let (starts, start) = AsyncStream.makeStream(of: Void.self)
+      let surface = graph.addSurface(
+        EmptyView().task(id: Int?.none) {
+          started()
+          start.finish()
+        })
+      let deadline = Task {
+        try? await Task.sleep(for: .seconds(5))
+        start.finish()
+      }
+      for await _ in starts {}
+      deadline.cancel()
+      graph.removeSurface(surface)
+    }
+  }
+
   @Test @MainActor func `task starts on mount, restarts on id change, and cancels on unmount`()
     async
   {

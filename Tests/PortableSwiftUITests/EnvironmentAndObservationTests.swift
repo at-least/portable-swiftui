@@ -1,3 +1,4 @@
+import Dispatch
 import Observation
 import PortableSwiftUI
 import Synchronization
@@ -12,6 +13,18 @@ extension EnvironmentValues {
     get { self[AccentNameKey.self] }
     set { self[AccentNameKey.self] = newValue }
   }
+}
+
+/// Runs `body` on a background thread and blocks until it is done. A suspension in its place would let another test run on
+/// the main actor, whose `withAnimation` evaluates once more the views of every graph that wait for an update.
+@MainActor
+private func runInBackground(_ body: @escaping @Sendable () -> Void) {
+  let done = DispatchSemaphore(value: 0)
+  DispatchQueue.global().async {
+    body()
+    done.signal()
+  }
+  done.wait()
 }
 
 @Observable
@@ -176,7 +189,7 @@ private final class ThreadSafeModel: Sendable {
   @Test @MainActor
   func
     `background Observable mutation wakes without inline recomputation, rebuilds only observer, and re-arms`()
-    async throws
+    throws
   {
     let wakes = Mutex(0)
     let graph = ViewGraph {
@@ -196,10 +209,8 @@ private final class ThreadSafeModel: Sendable {
     #expect(siblingRebuilds == 1)
     #expect(wakes.withLock { $0 } == 0)
 
-    // First mutation on a detached background task.
-    await Task.detached {
-      model.count = 42
-    }.value
+    // First mutation on a background thread.
+    runInBackground { model.count = 42 }
 
     // Wake fired, but ZERO inline recomputation occurred before graph.update().
     #expect(wakes.withLock { $0 } == 1)
@@ -212,10 +223,8 @@ private final class ThreadSafeModel: Sendable {
     #expect(siblingRebuilds == 1)
     #expect(try #require(graph.accessibilityTree(for: surface)).children[0].info.value == "42")
 
-    // Second mutation on a detached background task verifies tracking was re-armed.
-    await Task.detached {
-      model.count = 99
-    }.value
+    // Second mutation on a background thread verifies tracking was re-armed.
+    runInBackground { model.count = 99 }
 
     #expect(wakes.withLock { $0 } == 2)
     #expect(observedRebuilds == 2)

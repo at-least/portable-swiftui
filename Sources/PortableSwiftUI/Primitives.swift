@@ -670,7 +670,8 @@ public struct OpacityView<Content: View>: View {
 
 extension OpacityView: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    node.paintSpec = .opacity(opacity)
+    graph.setAnimatedValue(.opacity, to: opacity, of: node)
+    node.paintSpec = .opacity
     var activeKeys: [ChildSlotKey] = []
     graph.reconcileChild(
       content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
