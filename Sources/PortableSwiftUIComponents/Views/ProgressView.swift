@@ -5,7 +5,12 @@ public enum SequoiaProgressStyle: String, CaseIterable, Hashable, Sendable {
   case linear
 }
 
-/// A declarative macOS 15 Sequoia determinate or indeterminate progress indicator backed by `SequoiaProgressRenderer`.
+/// A declarative macOS 15 Sequoia determinate or indeterminate progress indicator backed by
+/// `SequoiaProgressRenderer`.
+///
+/// `value` out of `total` fills the bar; `nil` shows the indeterminate sweep, whose phase
+/// `PrimitiveInteractionState.animationValues` holds under `indeterminatePhaseTrackID`. The bar draws
+/// no title: `label` is what assistive technology reads, and a label given as a view is one `Text`.
 @MainActor
 public struct ProgressView: CustomPrimitiveView {
   /// Animation track identifier read for indeterminate sweep phase (`0...1`).
@@ -26,6 +31,28 @@ public struct ProgressView: CustomPrimitiveView {
     self.value = value
     self.total = total
     self.style = style
+  }
+
+  /// Creates an indeterminate progress view with no label.
+  public init() {
+    self.init("", value: nil)
+  }
+
+  /// Creates an indeterminate progress view whose label assistive technology reads as `title`.
+  public init(_ title: String) {
+    self.init(title, value: nil)
+  }
+
+  /// Creates a progress view with no label that is `value` of the way to `total`; `nil` shows the
+  /// indeterminate sweep.
+  public init(value: Double?, total: Double = 1.0) {
+    self.init("", value: value, total: total)
+  }
+
+  /// Creates a progress view whose label is the one `Text` of `label`, that is `value` of the way
+  /// to `total`; `nil` shows the indeterminate sweep.
+  public init(value: Double?, total: Double = 1.0, @ViewBuilder label: () -> Text) {
+    self.init(label().content, value: value, total: total)
   }
 
   public func sizeThatFits(
