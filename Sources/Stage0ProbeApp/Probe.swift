@@ -5,6 +5,7 @@ import SwiftOneUI
 import SwiftOneUIComponents
 import SwiftOneUIImpeller
 import SwiftOneUIPlatform
+import TestWaylandInputMethod
 
 /// A measurement of the Wayland event loop, window swapchain, IME, clipboard, or memory, each in its own process.
 /// Prints `name=value` lines whose budgets are checked by `Stage0ProbeTests`.
@@ -18,6 +19,7 @@ enum Probe: String, CaseIterable {
   case shutdown
   case nestedRun = "nested-run"
   case inputMethod = "input-method"
+  case wireIme = "wire-ime"
   case clipboard
   case undefinedExtent = "undefined-extent"
   case fontMemory = "font-memory"
@@ -39,6 +41,7 @@ enum Probe: String, CaseIterable {
     case .shutdown: try endWithinTheFirstFrames()
     case .nestedRun: try runInsideTask()
     case .inputMethod: try driveInputMethod()
+    case .wireIme: try driveInputMethodOverTheWire()
     case .clipboard: try verifyClipboardSelfRoundtrip()
     case .undefinedExtent: try drawWithUndefinedExtent()
     case .fontMemory: try measureFontMemory()
@@ -445,7 +448,9 @@ private func measureFontMemory() throws {
   print("characters=\(Set(characters).count)")
 }
 
-/// What the process keeps of each image drawn with no window.
+/// What the process keeps of each image drawn with no window: the median of five samples of 1,000 draws each, after
+/// 200 that warmed up. The median and not one sample: a one-time allocation of the allocator or the driver lands in
+/// one sample, where a mean would spread it over all, while what is kept per image is in every sample.
 @MainActor
 private func measureOffscreenMemory() throws {
   let renderer = try OffscreenRenderer(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -456,9 +461,14 @@ private func measureOffscreenMemory() throws {
     }
   }
   try draw(200)
-  let before = try residentBytes()
-  try draw(1_000)
-  print("bytes-kept-of-an-image=\((try residentBytes() - before) / 1_000)")
+  var kept: [Int] = []
+  for _ in 0..<5 {
+    let before = try residentBytes()
+    try draw(1_000)
+    kept.append((try residentBytes() - before) / 1_000)
+  }
+  print("bytes-kept-of-an-image-samples=\(kept)")
+  print("bytes-kept-of-an-image=\(kept.sorted()[kept.count / 2])")
 }
 
 // MARK: - Stage 1 End-to-End ViewGraph Probe
@@ -926,6 +936,174 @@ private func runStage3FieldsProbe() throws {
     click(SwiftOneUI.Point(x: 4, y: 4))
     print("ime_stopped_on_blur=\(host.graph.activeTextInputCaretRect(for: host.surfaceID) == nil)")
   }
+  print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
+}
+
+// MARK: - M1B Wire-level IME Probe over labwc
+
+/// The `zwp_text_input_v3` content type of a password field, as `text-input-unstable-v3.xml` numbers it: purpose
+/// `password` is 8, and the hints `hidden_text` (0x40) and `sensitive_data` (0x80) are both set.
+private let passwordPurpose: UInt32 = 8
+private let passwordHints: UInt32 = 0x40 | 0x80
+
+@MainActor
+@Observable
+private final class WireImeModel {
+  var note = ""
+  var secret = ""
+}
+
+/// Two fields over a background: the background takes the click that blurs.
+@MainActor
+private struct WireImeProbeView: View {
+  let model: WireImeModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextField("Note", text: Binding(get: { model.note }, set: { model.note = $0 }))
+        .frame(width: 320)
+      SecureField("Password", text: Binding(get: { model.secret }, set: { model.secret = $0 }))
+        .frame(width: 320)
+    }
+    .padding(24)
+    .background(Color(red: 0.95, green: 0.95, blue: 0.96))
+  }
+}
+
+/// Drives a `TextField` and a `SecureField` of a real window through an input method of this probe's own on a second
+/// Wayland connection: the compositor relays between its `zwp_input_method_v2` and the window's `zwp_text_input_v3`,
+/// so every character crosses the socket and nothing is simulated. Prints what the input method was told and what
+/// the fields hold.
+@MainActor
+private func driveInputMethodOverTheWire() throws {
+  let (fonts, families) = try systemFonts()
+  let application = try Application(fonts: fonts)
+  let model = WireImeModel()
+  let host = try application.makeWindow(
+    title: "Wire IME",
+    size: SwiftOneUI.Size(width: 520, height: 240),
+    fontFamilies: families,
+    rootView: WireImeProbeView(model: model))
+  let window = host.window
+  let inputMethod = WaylandInputMethodV2Driver()
+  var socket: Int32 = -1
+
+  func field(_ label: String) -> AccessibilityInfo? {
+    guard let tree = host.graph.accessibilityTree(for: host.surfaceID) else { return nil }
+    return findAccessibilityNode(label: label, in: tree)?.info
+  }
+
+  func click(_ point: SwiftOneUI.Point) {
+    host.handleEvent(.pointerDown(point, button: .primary, clickCount: 1))
+    host.handleEvent(.pointerUp(point, button: .primary))
+  }
+
+  func click(_ label: String) throws {
+    guard let info = field(label) else {
+      throw ProbeError(description: "missing accessibility node '\(label)'")
+    }
+    click(
+      SwiftOneUI.Point(
+        x: info.bounds.x + info.bounds.width / 2, y: info.bounds.y + info.bounds.height / 2))
+  }
+
+  /// Reads the input method's connection until the compositor has told it `what`: `predicate` of what it applied.
+  func waitUntil(
+    _ what: String, _ predicate: (InputMethodV2Snapshot) -> Bool
+  ) async throws {
+    for _ in 0..<500 {
+      try inputMethod.pump()
+      if predicate(inputMethod.snapshot()) { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    throw ProbeError(
+      description:
+        "the compositor did not tell the input method \(what) within 2.5 seconds; it holds: \(inputMethod.snapshot())"
+    )
+  }
+
+  try run(application) {
+    print("driver=\(application.videoDriver)")
+    try await waitForFirstFrame(window)
+    try inputMethod.start()
+    socket = inputMethod.socketDescriptor
+
+    // 1. Focus the Note field: the compositor activates the input method and tells it where the caret is.
+    try click("Note")
+    try await waitUntil("activate and the caret rectangle") {
+      $0.isActive && $0.textInputRectangle != nil
+    }
+    let activated = inputMethod.snapshot()
+    let area = window.textInputArea()
+    let rectangle =
+      activated.textInputRectangle ?? InputMethodV2Rectangle(x: 0, y: 0, width: 0, height: 0)
+    // The caret in content coordinates, the titlebar above it, and what was sent for both: surface coordinates.
+    let caretY = host.graph.activeTextInputCaretRect(for: host.surfaceID)?.y ?? -1
+    let titlebar = window.chromeLayout.contentRect.y
+    print("activated=\(activated.activateCount == 1 && activated.isActive)")
+    print("caret_y=\(caretY)")
+    print("titlebar_height=\(titlebar)")
+    print("cursor_rect=\(Int(area.x)),\(Int(area.y)),\(Int(area.width)),\(Int(area.height))")
+    print("cursor_rect_y=\(Int(area.y))")
+    print("ime_rect=\(rectangle.x),\(rectangle.y),\(rectangle.width),\(rectangle.height)")
+
+    // 2. A Bopomofo preedit, 8 UTF-8 bytes long, with the cursor at its end.
+    var done = inputMethod.snapshot().doneSerial
+    inputMethod.sendPreedit("ㄋㄧˇ", cursorBegin: 8, cursorEnd: 8)
+    try await waitUntil("done of the Bopomofo preedit") { $0.doneSerial > done }
+    try await waitForCondition("Note shows ㄋㄧˇ") { field("Note")?.value == "ㄋㄧˇ" }
+    print("preedit_bopomofo=\(field("Note")?.value ?? "")")
+
+    // 3. A preedit whose first character takes 4 UTF-8 bytes, with the cursor over that character alone.
+    done = inputMethod.snapshot().doneSerial
+    inputMethod.sendPreedit("𠮷好", cursorBegin: 0, cursorEnd: 4)
+    try await waitUntil("done of the 4-byte preedit") { $0.doneSerial > done }
+    try await waitForCondition("Note shows 𠮷好") { field("Note")?.value == "𠮷好" }
+    print("preedit_4byte=\(field("Note")?.value ?? "")")
+
+    // 4. Commit: the preedit gives way to the committed text, which the window sends back as the surrounding text.
+    done = inputMethod.snapshot().doneSerial
+    inputMethod.sendCommit("你好")
+    try await waitUntil("the surrounding text 你好") {
+      $0.doneSerial > done && $0.surroundingText == "你好"
+    }
+    try await waitForCondition("Note holds 你好") { model.note == "你好" }
+    let committed = inputMethod.snapshot()
+    print("committed=\(model.note)")
+    print(
+      "surrounding_synced=\(committed.surroundingText ?? ""):\(committed.surroundingCursor):\(committed.surroundingAnchor)"
+    )
+
+    // 5. Delete the 3 bytes of 好 before the caret and commit 世界 in their place.
+    done = inputMethod.snapshot().doneSerial
+    inputMethod.sendDeleteSurroundingAndCommit(before: 3, after: 0, commit: "世界")
+    try await waitUntil("done of the deletion") { $0.doneSerial > done }
+    try await waitForCondition("Note holds 你世界") { model.note == "你世界" }
+    print("after_delete_surrounding=\(model.note)")
+
+    // 6. The password field: its content type goes to the input method, and the secret typed into it does not.
+    try click("Password")
+    try await waitUntil("the password content type") {
+      $0.isActive && $0.contentPurpose == passwordPurpose && $0.contentHint == passwordHints
+    }
+    done = inputMethod.snapshot().doneSerial
+    inputMethod.sendCommit("s3cr3t")
+    try await waitUntil("done of the secret") { $0.doneSerial > done }
+    try await waitForCondition("Password holds s3cr3t") { model.secret == "s3cr3t" }
+    let secure = inputMethod.snapshot()
+    print(
+      "secure_purpose=\(secure.contentPurpose == passwordPurpose ? "password" : "\(secure.contentPurpose)")"
+    )
+    print("secure_hint_ok=\(secure.contentHint == passwordHints)")
+    print("secure_surrounding_leaked=\(secure.surroundingText?.contains("s3cr3t") ?? false)")
+
+    // 7. A click on the background blurs the field: the input method is deactivated.
+    click(SwiftOneUI.Point(x: 4, y: 4))
+    try await waitUntil("deactivate") { !$0.isActive && $0.deactivateCount > 0 }
+    print("deactivated_on_blur=\(!inputMethod.snapshot().isActive)")
+    inputMethod.shutdown()
+  }
+  print("ime_socket_closed=\(!WaylandInputMethodV2Driver.isOpen(socket))")
   print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
 }
 
