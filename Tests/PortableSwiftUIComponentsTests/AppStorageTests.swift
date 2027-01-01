@@ -1,0 +1,365 @@
+import Foundation
+import PortableSwiftUI
+import PortableSwiftUIComponents
+import Testing
+
+/// Makes a directory of its own under the temporary directory, gives it to `body`, and removes it after.
+@MainActor
+private func withTemporaryDirectory<Value>(_ body: @MainActor (URL) async throws -> Value)
+  async throws -> Value
+{
+  let files = FileManager.default
+  let directory = files.temporaryDirectory.appending(path: UUID().uuidString)
+  try files.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer {
+    do {
+      try files.removeItem(at: directory)
+    } catch {
+      print("\(directory.path) was left behind: \(error)")
+    }
+  }
+  return try await body(directory)
+}
+
+/// A view reading two values of the environment's store: `@AppStorage("count")` of `Int` and `@AppStorage("name")` of an
+/// optional `String`, drawn into its accessibility value and handed out as `Binding`s.
+private struct CounterView: View {
+  @AppStorage("count") private var count = 0
+  @AppStorage("name") private var name: String?
+  let onBindings: @MainActor (Binding<Int>, Binding<String?>) -> Void
+
+  var body: some View {
+    onBindings($count, $name)
+    return EmptyView()
+      .accessibilityRole(.staticText)
+      .accessibilityLabel("counter")
+      .accessibilityValue("\(count)|\(name ?? "none")")
+  }
+}
+
+/// A view reading `@AppStorage("count")` from the `store` of its own, where the environment holds another.
+private struct OwnStoreView: View {
+  @AppStorage(wrappedValue: 5, "count", store: Self.ownStore) private var count: Int
+  static let ownStore = AppStorageStore()
+  let onBindings: @MainActor (Binding<Int>) -> Void
+
+  var body: some View {
+    onBindings($count)
+    return EmptyView()
+      .accessibilityRole(.staticText)
+      .accessibilityLabel("own")
+      .accessibilityValue("\(count)")
+  }
+}
+
+@MainActor
+private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: String = "counter")
+  throws -> String?
+{
+  @MainActor func find(_ node: AccessibilityNode) -> AccessibilityNode? {
+    if node.info.label == label { return node }
+    for child in node.children {
+      if let found = find(child) { return found }
+    }
+    return nil
+  }
+  return find(try #require(graph.accessibilityTree(for: surface)))?.info.value
+}
+
+@Suite struct AppStorageTests {
+  @Test @MainActor
+  func
+    `Bool, Int, Double and String round-trip in a store in memory, and read as absent once taken away`()
+    throws
+  {
+    let store = AppStorageStore()
+    try store.set(true, forKey: "on")
+    try store.set(42, forKey: "answer")
+    try store.set(1.5, forKey: "scale")
+    try store.set("Ann", forKey: "name")
+    #expect(store.bool(forKey: "on") == true)
+    #expect(store.int(forKey: "answer") == 42)
+    #expect(store.double(forKey: "scale") == 1.5)
+    #expect(store.string(forKey: "name") == "Ann")
+    #expect(store.keys == ["answer", "name", "on", "scale"])
+    #expect(store.fileURL == nil)
+
+    // A type reads what is stored as that type alone.
+    #expect(store.string(forKey: "answer") == nil)
+    #expect(store.bool(forKey: "name") == nil)
+
+    try store.removeValue(forKey: "scale")
+    #expect(store.double(forKey: "scale") == nil)
+    #expect(store.keys == ["answer", "name", "on"])
+  }
+
+  @Test @MainActor
+  func `a number that is whole reads as Int and as Double, and a fractional one as Double alone`()
+    throws
+  {
+    let store = AppStorageStore()
+    try store.set(7.0, forKey: "whole")
+    try store.set(2.5, forKey: "fraction")
+    try store.set(3, forKey: "count")
+    #expect(store.int(forKey: "whole") == 7)
+    #expect(store.double(forKey: "whole") == 7)
+    #expect(store.int(forKey: "fraction") == nil)
+    #expect(store.double(forKey: "fraction") == 2.5)
+    #expect(store.int(forKey: "count") == 3)
+    #expect(store.double(forKey: "count") == 3)
+    #expect(store.int(forKey: "missing") == nil)
+  }
+
+  @Test @MainActor
+  func
+    `a store of a file is read back by another store of the file, which holds JSON of the values`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "app/preferences.json")
+      let store = try AppStorageStore(fileURL: fileURL)
+      #expect(store.keys.isEmpty)
+      try store.set(true, forKey: "on")
+      try store.set(42, forKey: "answer")
+      try store.set("Ann", forKey: "name")
+      #expect(store.fileURL == fileURL)
+
+      let json = try #require(
+        JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any])
+      #expect(json["on"] as? Bool == true)
+      #expect(json["answer"] as? Int == 42)
+      #expect(json["name"] as? String == "Ann")
+
+      let reopened = try AppStorageStore(fileURL: fileURL)
+      #expect(reopened.bool(forKey: "on") == true)
+      #expect(reopened.int(forKey: "answer") == 42)
+      #expect(reopened.string(forKey: "name") == "Ann")
+      try reopened.removeValue(forKey: "answer")
+      let third = try AppStorageStore(fileURL: fileURL)
+      #expect(third.keys == ["name", "on"])
+    }
+  }
+
+  @Test @MainActor
+  func `a file that is not a store is refused with its place and reason, and nothing is discarded`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let corrupt = directory.appending(path: "corrupt.json")
+      try Data("{ not json".utf8).write(to: corrupt)
+      let corruptError = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: corrupt)
+      }
+      guard case .loadFailed(let url, let reason) = corruptError else {
+        Issue.record("expected .loadFailed, got \(corruptError)")
+        return
+      }
+      #expect(url == corrupt)
+      #expect(reason.contains("not a JSON object"))
+      // The file is left as it was.
+      #expect(try Data(contentsOf: corrupt) == Data("{ not json".utf8))
+
+      let array = directory.appending(path: "array.json")
+      try Data("[]".utf8).write(to: array)
+      #expect(throws: AppStorageStoreError.self) { try AppStorageStore(fileURL: array) }
+
+      let nested = directory.appending(path: "nested.json")
+      try Data(#"{"a": [1, 2]}"#.utf8).write(to: nested)
+      #expect(throws: AppStorageStoreError.self) { try AppStorageStore(fileURL: nested) }
+
+      let oversized = directory.appending(path: "oversized.json")
+      try Data(repeating: 0x20, count: 100).write(to: oversized)
+      let oversizedError = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: oversized, maxFileBytes: 64)
+      }
+      guard case .loadFailed(_, let oversizedReason) = oversizedError else {
+        Issue.record("expected .loadFailed, got \(oversizedError)")
+        return
+      }
+      #expect(oversizedReason.contains("100 bytes, over the limit of 64"))
+
+      let crowded = directory.appending(path: "crowded.json")
+      try Data(#"{"a": 1, "b": 2, "c": 3}"#.utf8).write(to: crowded)
+      let crowdedError = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: crowded, maxEntries: 2)
+      }
+      guard case .loadFailed(_, let crowdedReason) = crowdedError else {
+        Issue.record("expected .loadFailed, got \(crowdedError)")
+        return
+      }
+      #expect(crowdedReason.contains("3 entries, over the limit of 2"))
+    }
+  }
+
+  @Test @MainActor
+  func
+    `a new key past maxEntries is refused and changes nothing, while a key the store has is written`()
+    throws
+  {
+    let store = AppStorageStore(inMemory: true, maxEntries: 2)
+    try store.set(1, forKey: "a")
+    try store.set(2, forKey: "b")
+    #expect(throws: AppStorageStoreError.entryLimitExceeded(limit: 2)) {
+      try store.set(3, forKey: "c")
+    }
+    #expect(store.keys == ["a", "b"])
+    #expect(store.int(forKey: "c") == nil)
+    try store.set(20, forKey: "b")
+    #expect(store.int(forKey: "b") == 20)
+    try store.removeValue(forKey: "a")
+    try store.set(3, forKey: "c")
+    #expect(store.keys == ["b", "c"])
+  }
+
+  @Test @MainActor
+  func `a store whose JSON would pass maxFileBytes is refused, in memory and in a file alike`()
+    async throws
+  {
+    let memory = AppStorageStore(inMemory: true, maxFileBytes: 64)
+    let memoryError = try #require(throws: AppStorageStoreError.self) {
+      try memory.set(String(repeating: "x", count: 100), forKey: "long")
+    }
+    guard case .fileTooLarge(let bytes, let limit) = memoryError else {
+      Issue.record("expected .fileTooLarge, got \(memoryError)")
+      return
+    }
+    #expect(bytes > 64)
+    #expect(limit == 64)
+    #expect(memory.keys.isEmpty)
+
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "app/preferences.json")
+      let store = try AppStorageStore(fileURL: fileURL, maxFileBytes: 64)
+      #expect(throws: AppStorageStoreError.self) {
+        try store.set(String(repeating: "x", count: 100), forKey: "long")
+      }
+      #expect(store.keys.isEmpty)
+      #expect(!FileManager.default.fileExists(atPath: fileURL.path))
+    }
+  }
+
+  @Test @MainActor
+  func `a Double that is NaN or infinite is refused, as JSON holds no such number`() throws {
+    let store = AppStorageStore()
+    #expect(throws: AppStorageStoreError.valueNotJSON(key: "scale")) {
+      try store.set(Double.nan, forKey: "scale")
+    }
+    #expect(throws: AppStorageStoreError.valueNotJSON(key: "scale")) {
+      try store.set(.infinity, forKey: "scale")
+    }
+    #expect(store.keys.isEmpty)
+  }
+
+  @Test @MainActor func `a write the store cannot persist throws and leaves the store as it was`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let blocked = directory.appending(path: "blocked")
+      try Data("not a directory".utf8).write(to: blocked)
+      let fileURL = blocked.appending(path: "preferences.json")
+      let store = try AppStorageStore(fileURL: fileURL)
+      #expect(throws: AppStorageStoreError.self) { try store.set(1, forKey: "count") }
+      #expect(store.keys.isEmpty)
+    }
+  }
+
+  @Test @MainActor
+  func `defaultConfigURL is under the configuration directory the environment names`() {
+    let named = AppStorageStore.defaultConfigURL(
+      appName: "Demo", environment: ["XDG_CONFIG_HOME": "/base/config", "APPDATA": "/base/config"])
+    #expect(named.lastPathComponent == "preferences.json")
+    #expect(named.deletingLastPathComponent().lastPathComponent == "Demo")
+    #expect(named.deletingLastPathComponent().deletingLastPathComponent().path.hasSuffix("config"))
+
+    let empty = AppStorageStore.defaultConfigURL(
+      appName: "Demo", environment: ["XDG_CONFIG_HOME": ""])
+    #expect(empty.path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.path))
+    #expect(empty.deletingLastPathComponent().lastPathComponent == "Demo")
+
+    let unnamed = AppStorageStore.defaultConfigURL()
+    #expect(unnamed.deletingLastPathComponent().lastPathComponent == "portable-swiftui")
+  }
+
+  @Test @MainActor func `the environment's default store is one store in memory for the process`() {
+    let store = EnvironmentValues().appStorageStore
+    #expect(store === EnvironmentValues().appStorageStore)
+    #expect(store.fileURL == nil)
+  }
+
+  @Test @MainActor
+  func
+    `a view reading AppStorage is rebuilt when the store is written, and writes it through its Bindings`()
+    throws
+  {
+    let store = AppStorageStore()
+    let graph = ViewGraph()
+    var bindings: (count: Binding<Int>, name: Binding<String?>)?
+    let surface = graph.addSurface(
+      CounterView(onBindings: { bindings = ($0, $1) }).environment(\.appStorageStore, store))
+    #expect(try counterValue(surface, in: graph) == "0|none")
+    let (count, name) = try #require(bindings)
+
+    // A write to the store rebuilds the view, with the default where the store holds nothing of the type.
+    try store.set("x", forKey: "count")
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph) == "0|none")
+    try store.set(3, forKey: "count")
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph) == "3|none")
+
+    // A write of the value already held rebuilds nothing.
+    try store.set(3, forKey: "count")
+    #expect(graph.update().isEmpty)
+
+    // The bindings write the store, which rebuilds the view.
+    count.wrappedValue = 7
+    #expect(store.int(forKey: "count") == 7)
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph) == "7|none")
+    name.wrappedValue = "Ann"
+    #expect(store.string(forKey: "name") == "Ann")
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph) == "7|Ann")
+    name.wrappedValue = nil
+    #expect(store.string(forKey: "name") == nil)
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph) == "7|none")
+    #expect(store.keys == ["count"])
+  }
+
+  @Test @MainActor func `AppStorage names its own store over the environment's`() throws {
+    let store = AppStorageStore()
+    var binding: Binding<Int>?
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      OwnStoreView(onBindings: { binding = $0 }).environment(\.appStorageStore, store))
+    let count = try #require(binding)
+    count.wrappedValue = 9
+    #expect(OwnStoreView.ownStore.int(forKey: "count") == 9)
+    #expect(store.keys.isEmpty)
+    #expect(graph.update() == [surface])
+    #expect(try counterValue(surface, in: graph, label: "own") == "9")
+  }
+
+  @Test @MainActor
+  func `what a view writes through AppStorage is in the file, for the next launch to read`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "app/preferences.json")
+      let store = try AppStorageStore(fileURL: fileURL)
+      var bindings: (count: Binding<Int>, name: Binding<String?>)?
+      let graph = ViewGraph()
+      let surface = graph.addSurface(
+        CounterView(onBindings: { bindings = ($0, $1) }).environment(\.appStorageStore, store))
+      let (count, name) = try #require(bindings)
+      count.wrappedValue = 12
+      name.wrappedValue = "Bo"
+      #expect(graph.update() == [surface])
+
+      let nextLaunch = try AppStorageStore(fileURL: fileURL)
+      #expect(nextLaunch.int(forKey: "count") == 12)
+      #expect(nextLaunch.string(forKey: "name") == "Bo")
+    }
+  }
+}
