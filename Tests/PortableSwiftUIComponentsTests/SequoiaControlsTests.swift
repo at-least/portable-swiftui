@@ -223,12 +223,14 @@ import Testing
     #expect(switchOff.drawOps.snapshot != switchMid.drawOps.snapshot)
     #expect(switchMid.drawOps.snapshot != switchOn.drawOps.snapshot)
 
-    // Verify knob moves strictly left -> middle -> right across progress 0 -> 0.5 -> 1.
+    // Verify knob moves strictly left -> middle -> right across progress 0 -> 0.5 -> 1. The knob is
+    // a circle filled with a flat gradient, so that its edges snap to device pixels with its
+    // innerBorder.
     let knobDiameter = SequoiaTheme.light.metrics(for: .regular).switchKnobDiameter
     let knobX: ([DrawOp]) -> Double? = { ops in
       ops.compactMap { op -> Double? in
-        if case .fillRoundedRect(let rect, _, _) = op,
-          rect.width == knobDiameter && rect.height == knobDiameter
+        if case .fillLinearGradient(let rect, _, let continuous, _, _, _) = op,
+          !continuous, rect.width == knobDiameter && rect.height == knobDiameter
         {
           return rect.x
         }
@@ -285,14 +287,16 @@ import Testing
       })
     #expect(
       unchecked.drawOps.contains {
-        if case .fillSquircle = $0 { return true }
+        if case .fillLinearGradient(_, _, let continuous, _, _, _) = $0 { return continuous }
         return false
       })
+    // The focused checkbox has one strokeSquircle, its focus ring: its box is a gradient fill
+    // within an innerBorder.
     #expect(
       unchecked.drawOps.filter {
         if case .strokeSquircle = $0 { return true }
         return false
-      }.count == 2)
+      }.count == 1)
   }
 
   @Test func `slider renderer clamps, snaps to steps, maps pointer x cleanly, and emits DrawOps`() {
