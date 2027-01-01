@@ -54,9 +54,22 @@ public struct Win32ImmInspection: Equatable, Sendable {
 
 /// Reads the IMM32 state of a window's real `HWND` and sends it the IME messages the system sends, so that a test
 /// sees what `Window` told the input method. The functions do nothing on a system without Win32, where the tests
-/// that call them are disabled by `Machine.isWindows`.
+/// that call them are disabled by `Machine.isWindows`. A Windows session where IMM32 is disabled (`isImmEnabled`) gives
+/// the window no input context, so the messages are still answered there but `inspect` holds nothing: the tests of
+/// the context are enabled by `isImmEnabled` alone.
 @MainActor
 public enum Win32ImmProbe {
+  /// Whether IMM32 is enabled in this Windows session: `GetSystemMetrics(SM_IMMENABLED)`, which is 0 in a
+  /// non-interactive session (Session 0, a service's). There `imm32.dll` gives `ImmGetContext` and
+  /// `ImmAssociateContextEx` nothing to work with, whatever `Window` asks of them. Without Win32 it is `false`.
+  nonisolated public static var isImmEnabled: Bool {
+    #if os(Windows)
+      return GetSystemMetrics(Int32(SM_IMMENABLED)) != 0
+    #else
+      return false
+    #endif
+  }
+
   /// The input context of `window` and where its composition and candidate windows stand, as IMM32 holds them.
   public static func inspect(_ window: Window) -> Win32ImmInspection {
     #if os(Windows)
@@ -119,6 +132,18 @@ public enum Win32ImmProbe {
     #if os(Windows)
       guard let hwnd = unsafe window.hwnd else { return 0 }
       let answer = unsafe SendMessageW(hwnd, win32WmImeComposition, 0, 0)
+      return Int64(answer)
+    #else
+      return 0
+    #endif
+  }
+
+  /// Sends `window` `WM_IME_ENDCOMPOSITION`, the input method ending its composition, and returns what its procedure
+  /// answered.
+  public static func sendImeEndComposition(_ window: Window) -> Int64 {
+    #if os(Windows)
+      guard let hwnd = unsafe window.hwnd else { return 0 }
+      let answer = unsafe SendMessageW(hwnd, win32WmImeEndComposition, 0, 0)
       return Int64(answer)
     #else
       return 0

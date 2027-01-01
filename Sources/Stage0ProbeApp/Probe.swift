@@ -935,7 +935,8 @@ private func runStage3FieldsProbe() throws {
 /// asserts it. The window is made and driven here, with no message loop running, as `Application` takes the main
 /// thread's dispatch handle, which the test runner's process does not give. The IME messages are sent through
 /// `SendMessageW`, which runs the window's procedure as the loop would. The window's pixels per point are printed
-/// with the driver, as the composition and candidate windows stand in client pixels at that scale.
+/// with the driver, as the composition and candidate windows stand in client pixels at that scale, and so is whether
+/// IMM32 is enabled in this Windows session, as a session without it gives the window no input context.
 @MainActor
 private func runWin32ImeProbe() throws {
   let (fonts, families) = try systemFonts()
@@ -974,6 +975,7 @@ private func runWin32ImeProbe() throws {
 
   print("driver=\(application.videoDriver)")
   print("scale=\(scale)")
+  print("imm_enabled=\(Win32ImmProbe.isImmEnabled)")
 
   // A text input of normal purpose is focused: the window has the default input context, its composition window
   // stands at the caret's top-left corner (CFS_POINT) and its candidate window below the caret, kept out of the
@@ -1001,6 +1003,11 @@ private func runWin32ImeProbe() throws {
   // Escape does: the preedit ends.
   _ = Win32ImmProbe.sendImeCompositionCancel(window)
   print("cancel_emits_empty_preedit=\(events == [.textComposing("", selection: nil)])")
+
+  // WM_IME_ENDCOMPOSITION ends the preedit the same way, with nothing committed.
+  events.removeAll()
+  _ = Win32ImmProbe.sendImeEndComposition(window)
+  print("end_emits_empty_preedit=\(events == [.textComposing("", selection: nil)])")
 
   // A password field: the input method is off for the window, which has no input context.
   try window.resetTextInput(
