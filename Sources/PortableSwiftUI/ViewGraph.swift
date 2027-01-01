@@ -978,6 +978,13 @@ extension LifecycleView: GraphReconcilable {
   }
 }
 
+/// The value a node keeps from its last reconcile, or `nil` where it has none yet. `stored as? Value` is not that: for an
+/// Optional `Value`, it casts the absence of a value to the value `nil`.
+internal func lastValue<Value>(_ stored: Any?, as type: Value.Type) -> Value? {
+  guard let stored else { return nil }
+  return stored as? Value
+}
+
 extension OnChangeView: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
     var activeKeys: [ChildSlotKey] = []
@@ -989,7 +996,7 @@ extension OnChangeView: GraphReconcilable {
       activeKeys: &activeKeys)
     graph.finalizeChildren(of: node, activeKeys: activeKeys)
 
-    if let previous = node.lastOnChangeValue as? Value {
+    if let previous = lastValue(node.lastOnChangeValue, as: Value.self) {
       if previous != value {
         node.lastOnChangeValue = value
         let callback = action
@@ -1023,7 +1030,7 @@ extension TaskView: GraphReconcilable {
     graph.finalizeChildren(of: node, activeKeys: activeKeys)
 
     let shouldStart: Bool
-    if let previousID = node.lastTaskID as? ID {
+    if let previousID = lastValue(node.lastTaskID, as: ID.self) {
       shouldStart = previousID != id
     } else {
       shouldStart = true
