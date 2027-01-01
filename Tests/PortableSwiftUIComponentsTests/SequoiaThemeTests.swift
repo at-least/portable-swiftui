@@ -59,6 +59,24 @@ import Testing
     #expect(typography.spec(for: .caption2).weight == .medium)
   }
 
+  /// `Font`'s text styles are what a `Text` is drawn in where an app names them, so each takes the size and the weight
+  /// of its role in the scale: caption2 is 10 pt medium, as macOS 15.7.7 draws it.
+  @Test func `Font's text styles take the size and weight of the typography scale`() {
+    let typography = SequoiaTheme.light.typography
+    let styles: [SequoiaTextRole: Font] = [
+      .largeTitle: .largeTitle, .title: .title, .title2: .title2, .title3: .title3,
+      .headline: .headline, .body: .body, .callout: .callout, .subheadline: .subheadline,
+      .footnote: .footnote, .caption: .caption, .caption2: .caption2,
+    ]
+    #expect(styles.count == SequoiaTextRole.allCases.count)
+    for (role, style) in styles {
+      let spec = typography.spec(for: role)
+      #expect(style.size == spec.size, "\(role.rawValue)")
+      #expect(style.weight == spec.weight, "\(role.rawValue)")
+    }
+    #expect(Font.caption2 == Font(size: 10, weight: .medium))
+  }
+
   @Test func `control sizes increase strictly in height and corner radius from mini to large`() {
     let theme = SequoiaTheme.light
     let ordered: [ControlSize] = [.mini, .small, .regular, .large]

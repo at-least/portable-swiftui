@@ -111,7 +111,8 @@ public struct Font: Hashable, Sendable {
   public static let callout = Font(size: 12, weight: .regular)
   public static let footnote = Font(size: 10, weight: .regular)
   public static let caption = Font(size: 10, weight: .regular)
-  public static let caption2 = Font(size: 10, weight: .regular)
+  /// 10 pt medium, as macOS 15.7.7 draws it (`SequoiaTypography.spec(for: .caption2)`).
+  public static let caption2 = Font(size: 10, weight: .medium)
 
   public static func system(size: Double, weight: FontWeight = .regular) -> Font {
     Font(size: size, weight: weight)
