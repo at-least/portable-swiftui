@@ -5,8 +5,8 @@ import TestSupport
 import Testing
 
 /// What a frame drawn with no window looks like on `lavapipe` at the four scales a window has: the multisampling of the
-/// pinned Impeller, the hairline of `innerBorder`, the device pixels `SceneEncoder` puts edges on, the pixels a window
-/// and an offscreen frame agree on, and what a swapchain tells Impeller.
+/// pinned Impeller, the hairline of `innerBorder`, the device pixels `SceneEncoder` puts edges on, and the pixels a
+/// window and an offscreen frame of one size agree on.
 @MainActor
 struct PixelSnappingTests {
   private static let scales = [1.0, 1.25, 1.5, 2.0]
