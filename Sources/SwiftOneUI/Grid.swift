@@ -5,8 +5,9 @@
 ///
 /// A `GridRow` applies to the `Grid` it is placed straight into: wrapped in a modifier, it is a cell like any other
 /// view, and outside a `Grid` it groups its content as a `Group` does. The cell modifiers (`gridCellColumns(_:)`,
-/// `gridColumnAlignment(_:)`, `gridCellUnsizedAxes(_:)`) are read by the grid from its own cells, so each goes
-/// outermost on the cell it describes.
+/// `gridColumnAlignment(_:)`, `gridCellUnsizedAxes(_:)`) each set a layout value that the grid reads from the cell
+/// it is laid out as, so a group or a modifier between the cell and the grid keeps it: `Color.red.gridCellColumns(2)`
+/// and `Color.red.padding(8).gridCellColumns(2)` fill two columns alike.
 @MainActor
 public struct Grid<Content: View>: View {
   /// Where a cell sits in its column and in its row, where the column and the row name no alignment of their own.
@@ -162,60 +163,29 @@ private struct GridRowAssigner {
 
 // MARK: - Cell modifiers
 
-/// A cell of a `Grid` carrying one layout value for `GridLayout`. It is laid out as its content is, and the grid
-/// reads the value from the node the content is laid out in, so it goes outermost on the cell.
-@MainActor
-struct GridCellValueView<Content: View, Key: LayoutValueKey>: View {
-  var content: Content
-  let key: Key.Type
-  let value: Key.Value
-
-  init(content: Content, key: Key.Type, value: Key.Value) {
-    self.content = content
-    self.key = key
-    self.value = value
-  }
-
-  var body: Never {
-    fatalError("SwiftOneUI: GridCellValueView is a primitive view and has no body.")
-  }
-}
-
-extension GridCellValueView: GraphReconcilable {
-  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    let key = self.key
-    let value = self.value
-    // A ZStack of one child at the top-leading corner takes the size of the child, proposes what it was proposed and
-    // places the child at its origin.
-    node.layoutSpec = .layout { children, priority in
-      let cell = LayoutNode(
-        layout: ZStackLayout(alignment: .topLeading), children: children, priority: priority)
-      cell.layoutValues[key] = value
-      return cell
-    }
-    var activeKeys: [ChildSlotKey] = []
-    graph.reconcileChild(
-      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
-    graph.finalizeChildren(of: node, activeKeys: activeKeys)
-  }
-}
-
 extension View {
   /// Makes this cell of a `Grid` fill `count` columns, counted from `1`. A cell on its own in the grid fills every
   /// column whatever its count.
+  ///
+  /// The value reaches the grid through groups and modifiers around the cell, and no further than the grid: a cell
+  /// that is a `Grid` of its own fills its place in the outer grid by it, and its own cells are not affected.
   public func gridCellColumns(_ count: Int) -> some View {
-    GridCellValueView(content: self, key: GridCellColumnsKey.self, value: count)
+    layoutValue(key: GridCellColumnsKey.self, value: count)
   }
 
   /// Aligns every cell of this cell's column by `guide` in place of the `Grid`'s own horizontal alignment. Where
   /// several cells of a column name one, the last of them in the grid decides.
+  ///
+  /// The value reaches the grid through groups and modifiers around the cell, as `gridCellColumns(_:)` does.
   public func gridColumnAlignment(_ guide: HorizontalAlignment) -> some View {
-    GridCellValueView(content: self, key: GridColumnAlignmentKey.self, value: guide)
+    layoutValue(key: GridColumnAlignmentKey.self, value: guide)
   }
 
   /// Takes this cell's size out of the width of its column, the height of its row, or both, along `axes`; the cell
   /// is still given the width and the height of its place. A divider rule takes `.horizontal`.
+  ///
+  /// The value reaches the grid through groups and modifiers around the cell, as `gridCellColumns(_:)` does.
   public func gridCellUnsizedAxes(_ axes: Axis.Set) -> some View {
-    GridCellValueView(content: self, key: GridCellUnsizedAxesKey.self, value: axes)
+    layoutValue(key: GridCellUnsizedAxesKey.self, value: axes)
   }
 }

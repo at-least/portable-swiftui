@@ -185,6 +185,7 @@ struct SequoiaPresentationTests {
   @Test
   func
     `the Sequoia surfaces are presentation chrome, so a sheet or popover presenting one draws no plain card`()
+    throws
   {
     let sheetChrome: any PresentationChromeView = SequoiaSheetSurface { EmptyView() }
     let popoverChrome: any PresentationChromeView = SequoiaPopoverSurface { EmptyView() }
@@ -202,7 +203,9 @@ struct SequoiaPresentationTests {
           .sheet(isPresented: model.showSheetBinding) {
             SequoiaSheetSurface { Text("Alpha") }
           }
-          .popover(isPresented: model.showPopoverBinding) {
+          .popover(
+            isPresented: model.showPopoverBinding, attachmentAnchor: .rect(.bounds), arrowEdge: .top
+          ) {
             SequoiaPopoverSurface { Text("Beta") }
           },
         environment: environment)
@@ -230,6 +233,13 @@ struct SequoiaPresentationTests {
     // No scrim over a popover, and the view it is attached to is still painted under it.
     #expect(popoverOps.first == .fillRect(Rect(x: 100, y: 80, width: 100, height: 40), .white))
     #expect(popoverOps.filter(isText).map { text(of: $0) } == ["Beta"])
+    // The popover's shadows are cast around its surface: below the view it is attached to, 6 points under it where
+    // an arrow at the top edge points up at the view, and centered on it.
+    let surfaceFrames = popoverOps.filter(isBlurShadow).map { frame(of: $0) }
+    #expect(surfaceFrames.count == 2)
+    let surfaceFrame = try #require(surfaceFrames.first)
+    #expect(surfaceFrame.y == 80 + 40 + PresentationMetrics.popoverSpacing)
+    #expect(surfaceFrame.x + surfaceFrame.width / 2 == 150)
   }
 
   @Test func `the surfaces group their content under the material panel's node`() throws {
@@ -244,6 +254,11 @@ struct SequoiaPresentationTests {
 
 private func text(of op: DrawOp) -> String? {
   if case .text(let string, _, _, _) = op { return string }
+  return nil
+}
+
+private func frame(of op: DrawOp) -> Rect? {
+  if case .blurShadow(let rect, _, _, _, _, _, _) = op { return rect }
   return nil
 }
 

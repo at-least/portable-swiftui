@@ -553,6 +553,40 @@ extension LayoutPriorityView: GraphReconcilable {
   }
 }
 
+/// A view that sets the layout value `value` for `key` on the layout node its `content` is laid out in, for the
+/// layout that lays that node out to read through `LayoutSubview`. It is laid out as its content is: a `Group` or a
+/// modifier between the two changes nothing, and the value reaches no layout inside the content.
+///
+/// Where two set a value for one key, the one applied outermost wins.
+@MainActor
+public struct LayoutValueView<Content: View, Key: LayoutValueKey>: View {
+  public var content: Content
+  public var key: Key.Type
+  public var value: Key.Value
+
+  public init(content: Content, key: Key.Type, value: Key.Value) {
+    self.content = content
+    self.key = key
+    self.value = value
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: LayoutValueView is a primitive view and has no body.")
+  }
+}
+
+extension LayoutValueView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var values = LayoutValues()
+    values[key] = value
+    node.layoutValuesOverride = values
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
 @MainActor
 public struct BackgroundView<Content: View, Background: View>: View {
   public var content: Content
@@ -749,6 +783,149 @@ extension TapGestureView: GraphReconcilable {
   }
 }
 
+// MARK: - Button Role & Submission
+
+/// What a `Button` is for, beyond its label: a destructive one is one the user may regret pressing, and a cancel one
+/// closes what it is in with no change. The role tells a button's look apart from its label's; what it does stays
+/// with its action.
+public struct ButtonRole: Equatable, Hashable, Sendable {
+  private let kind: Kind
+
+  private enum Kind: Hashable, Sendable {
+    case destructive
+    case cancel
+  }
+
+  /// A button whose action the user may regret: it deletes or otherwise changes something for good.
+  public static let destructive = ButtonRole(kind: .destructive)
+
+  /// A button that closes what it is in with no change.
+  public static let cancel = ButtonRole(kind: .cancel)
+}
+
+/// The kinds of user input that submit the content of a view, which `onSubmit(of:_:)` names to run its action on.
+public struct SubmitTriggers: OptionSet, Hashable, Sendable {
+  public let rawValue: UInt8
+
+  public init(rawValue: UInt8) {
+    self.rawValue = rawValue
+  }
+
+  /// The user pressed Return while editing a text field or a secure field.
+  public static let text = SubmitTriggers(rawValue: 1)
+
+  /// The user pressed Return while editing a search field.
+  public static let search = SubmitTriggers(rawValue: 1 << 1)
+}
+
+/// The `onSubmit` handlers that enclose the view reading it from `EnvironmentValues.submitAction`, which a control
+/// runs by `EnvironmentValues.invokeSubmit(for:)` when the user submits it: the handler of the innermost modifier
+/// that takes the trigger first, then each one around it that takes it.
+///
+/// Two actions are equal when they hold the handlers of the same nodes, so a content whose environment holds the
+/// action is not rebuilt each time a node around it is reconciled again.
+@MainActor
+public struct SubmitAction: Equatable {
+  private struct Handler {
+    let triggers: SubmitTriggers
+    let action: @MainActor () -> Void
+  }
+
+  /// The node of the `onSubmit(of:_:)` whose handler each of `handlers` holds, which is all `==` reads.
+  private nonisolated let nodeIDs: [ObjectIdentifier]
+
+  /// Innermost first.
+  private let handlers: [Handler]
+
+  /// The action that runs nothing: the one a view that no `onSubmit(of:_:)` encloses reads.
+  init() {
+    nodeIDs = []
+    handlers = []
+  }
+
+  /// The action of the `onSubmit(of:_:)` on `node`, whose handler runs before the ones of `outer` that take the
+  /// trigger.
+  init(
+    node: Node,
+    triggers: SubmitTriggers,
+    action: @escaping @MainActor () -> Void,
+    over outer: SubmitAction
+  ) {
+    nodeIDs = [ObjectIdentifier(node)] + outer.nodeIDs
+    handlers = [Handler(triggers: triggers, action: action)] + outer.handlers
+  }
+
+  /// Runs the handlers that take `trigger`, the innermost first.
+  func invoke(for trigger: SubmitTriggers) {
+    for handler in handlers where handler.triggers.contains(trigger) {
+      handler.action()
+    }
+  }
+
+  public nonisolated static func == (lhs: SubmitAction, rhs: SubmitAction) -> Bool {
+    lhs.nodeIDs == rhs.nodeIDs
+  }
+}
+
+private struct SubmitKey: EnvironmentKey {
+  static let defaultValue = SubmitAction()
+}
+
+extension EnvironmentValues {
+  /// The `onSubmit(of:_:)` handlers enclosing the view that reads it, innermost first; the innermost is the one the
+  /// view is placed straight into. A control inside the view runs them by `invokeSubmit(for:)`.
+  public var submitAction: SubmitAction {
+    get { self[SubmitKey.self] }
+    set { self[SubmitKey.self] = newValue }
+  }
+
+  /// Runs the `onSubmit(of:_:)` handlers enclosing the view, the innermost first, that take `trigger`. A text field
+  /// and a secure field submit with `.text`; a search field with `.search`. Outside any `onSubmit(of:_:)` it runs
+  /// nothing.
+  public func invokeSubmit(for trigger: SubmitTriggers) {
+    submitAction.invoke(for: trigger)
+  }
+}
+
+/// A view that runs `action` when a control inside its `content` submits with one of `triggers`, as a text field does
+/// when the user presses Return, and passes the handler on to the content's environment for the controls inside it
+/// to run by `EnvironmentValues.invokeSubmit(for:)`.
+///
+/// Where `onSubmit(of:_:)` modifiers are nested, the handler of the innermost runs first, then the handler of each
+/// one around it whose triggers hold the one the control submitted with.
+@MainActor
+public struct OnSubmitView<Content: View>: View {
+  public var content: Content
+  public var triggers: SubmitTriggers
+  public var action: @MainActor () -> Void
+
+  public init(
+    content: Content,
+    triggers: SubmitTriggers,
+    action: @escaping @MainActor () -> Void
+  ) {
+    self.content = content
+    self.triggers = triggers
+    self.action = action
+  }
+
+  public var body: Never {
+    fatalError("SwiftOneUI: OnSubmitView is a primitive view and has no body.")
+  }
+}
+
+extension OnSubmitView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var updated = environment
+    updated.submitAction = SubmitAction(
+      node: node, triggers: triggers, action: action, over: environment.submitAction)
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .single, of: node, environment: updated, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
 // MARK: - View Modifiers
 
 extension View {
@@ -811,6 +988,15 @@ extension View {
     LayoutPriorityView(content: self, value: value)
   }
 
+  /// Sets `value` for `key` on this view, for the layout that lays this view out to read through `LayoutSubview`:
+  /// as `HStack { Color.red.layoutValue(key: K.self, value: 3) }` is read by the `HStack`'s layout.
+  ///
+  /// The value reaches the layout node this view is laid out in through the groups and modifiers between them, and
+  /// no layout inside this view. Where this view sets it and so does one around it, the one around it wins.
+  public func layoutValue<K: LayoutValueKey>(key: K.Type, value: K.Value) -> some View {
+    LayoutValueView(content: self, key: key, value: value)
+  }
+
   public func background<Background: View>(
     alignment: Alignment = .center,
     @ViewBuilder content: () -> Background
@@ -854,5 +1040,18 @@ extension View {
     perform action: @escaping @MainActor () -> Void
   ) -> TapGestureView<Self> {
     TapGestureView(content: self, action: action)
+  }
+
+  /// Runs `action` when a control inside this view submits with one of `triggers`: a text field, a secure field or a
+  /// search field does when the user presses Return, a search field submitting on `.search` alone. `triggers` is
+  /// `.text` by default.
+  ///
+  /// Where `onSubmit(of:_:)` modifiers are nested, the innermost handler runs first, then the handler of each one
+  /// around it whose triggers hold the one the control submitted with.
+  public func onSubmit(
+    of triggers: SubmitTriggers = .text,
+    _ action: @escaping @MainActor () -> Void
+  ) -> OnSubmitView<Self> {
+    OnSubmitView(content: self, triggers: triggers, action: action)
   }
 }

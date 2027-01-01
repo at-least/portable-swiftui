@@ -51,18 +51,47 @@ extension EnvironmentValues {
 
 // MARK: - Kinds and metrics
 
-/// An edge of the view a popover is attached to.
-public enum PresentationEdge: Hashable, Sendable {
-  case top
-  case bottom
-  case leading
-  case trailing
+/// Where a popover is attached to the view presenting it: a rectangle of the view, or a point of it.
+public enum PopoverAttachmentAnchor: Hashable, Sendable {
+  /// A rectangle in the coordinate space of the view presenting the popover.
+  public enum RectSource: Hashable, Sendable {
+    /// The bounds of the view.
+    case bounds
+
+    /// The rectangle `rect` of the view, in its coordinate space.
+    case rect(Rect)
+  }
+
+  /// The rectangle of the view, `source`, that the popover is attached to.
+  case rect(RectSource)
+
+  /// The point of the view, in its unit coordinate space.
+  case point(UnitPoint)
+
+  /// The rectangle the popover is attached to, in the coordinates of the presenting view's `frame`.
+  func resolvedRect(in frame: Rect) -> Rect {
+    switch self {
+    case .rect(.bounds):
+      return frame
+    case .rect(.rect(let rect)):
+      return Rect(x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height)
+    case .point(let point):
+      return Rect(
+        x: frame.x + frame.width * point.x,
+        y: frame.y + frame.height * point.y,
+        width: 0,
+        height: 0)
+    }
+  }
 }
 
 /// What a presentation shows its content as: a modal sheet over the surface, or a popover attached to the view.
+///
+/// A popover's `arrowEdge` is the edge of the popover its arrow is on, which says where it goes in relation to the
+/// view it is attached to: an arrow on the popover's top edge points up, so the popover lies below the view.
 public enum PresentationKind: Hashable, Sendable {
   case sheet
-  case popover(attachmentEdge: PresentationEdge)
+  case popover(attachmentAnchor: PopoverAttachmentAnchor, arrowEdge: Edge)
 }
 
 /// A view that draws the chrome of the sheet or popover presenting it: the presentation then draws none of its own
@@ -84,17 +113,22 @@ public enum PresentationMetrics: Sendable {
 
 // MARK: - Frames
 
-/// The frame of a popover of `popoverSize` attached to `anchorFrame` along `edge`, `spacing` from it and centered on
-/// it along the other axis, in the coordinates of `anchorFrame` and `surfaceBounds`.
+/// The frame of a popover of `popoverSize` attached to `anchorFrame`, `spacing` from it and centered on it along the
+/// other axis, in the coordinates of `anchorFrame` and `surfaceBounds`.
 ///
-/// Where it would cross an edge of `surfaceBounds` along `edge`, it is attached to the opposite side of the anchor
-/// when it fits there. Where it would cross along either axis after that, it is moved inside `surfaceBounds`, `inset`
-/// from its edges, so that it covers its anchor rather than leaving the surface; a popover wider or taller than that
-/// space starts at the inset edge.
+/// `arrowEdge` is the edge of the popover its arrow is on, as SwiftUI's `popover(attachmentAnchor:arrowEdge:content:)`
+/// takes it, and the popover lies on the side of the anchor that the arrow points away from: with the arrow on the
+/// popover's top edge the popover lies below the anchor, with it on the bottom edge above, with it on the leading edge
+/// after (to the right of) the anchor and with it on the trailing edge before it.
+///
+/// Where it would cross an edge of `surfaceBounds` on that side, it is attached to the opposite side of the anchor
+/// when it fits there. Where it would cross along either axis after that, it is moved inside `surfaceBounds`,
+/// `inset` from its edges, so that it covers its anchor rather than leaving the surface; a popover wider or taller
+/// than that space starts at the inset edge.
 public func computePopoverFrame(
   popoverSize: Size,
   anchorFrame: Rect,
-  edge: PresentationEdge,
+  arrowEdge: Edge,
   surfaceBounds: Rect,
   spacing: Double,
   inset: Double
@@ -108,13 +142,13 @@ public func computePopoverFrame(
 
   var x: Double
   var y: Double
-  switch edge {
-  case .bottom, .top:
+  switch arrowEdge {
+  case .top, .bottom:
     let below = anchorFrame.maxY + spacing
     let above = anchorFrame.y - spacing - height
     y = attachmentOrigin(
-      preferred: edge == .bottom ? below : above,
-      opposite: edge == .bottom ? above : below,
+      preferred: arrowEdge == .top ? below : above,
+      opposite: arrowEdge == .top ? above : below,
       length: height,
       within: lowerY...upperY)
     x = anchorFrame.x + anchorFrame.width / 2 - width / 2
@@ -122,8 +156,8 @@ public func computePopoverFrame(
     let after = anchorFrame.maxX + spacing
     let before = anchorFrame.x - spacing - width
     x = attachmentOrigin(
-      preferred: edge == .trailing ? after : before,
-      opposite: edge == .trailing ? before : after,
+      preferred: arrowEdge == .leading ? after : before,
+      opposite: arrowEdge == .leading ? before : after,
       length: width,
       within: lowerX...upperX)
     y = anchorFrame.y + anchorFrame.height / 2 - height / 2
@@ -217,7 +251,7 @@ enum PlainPresentationCard {
 ///
 /// The presented content is mounted in a node of its own beside `content`, laid out over the whole surface and
 /// painted after everything else presented before it. It reads `EnvironmentValues.dismiss`, which dismisses it.
-/// The `.sheet(isPresented:onDismiss:content:)` and `.popover(isPresented:attachmentEdge:onDismiss:content:)`
+/// The `.sheet(isPresented:onDismiss:content:)` and `.popover(isPresented:attachmentAnchor:arrowEdge:content:)`
 /// modifiers make one.
 @MainActor
 public struct PresentationView<Content: View, PresentedContent: View>: View {
@@ -346,27 +380,33 @@ extension View {
       presentedContent: content)
   }
 
-  /// Presents `content` as a popover while `isPresented` is true: beside this view, `PresentationMetrics.popoverSpacing`
-  /// from it along `attachmentEdge`, where `computePopoverFrame` places it, as wide and tall as the content's ideal
-  /// size where that fits the surface inset by `PresentationMetrics.surfaceInset`, else as large as the content
-  /// measures when proposed that space. A press outside the popover dismisses it and nothing else sees it; `Tab`
-  /// and `Shift-Tab` move focus among the popover's controls alone; Escape that the focused control does not
-  /// handle, or `dismiss()` read from the environment, dismisses it.
+  /// Presents `content` as a popover while `isPresented` is true, with the arrow on its `arrowEdge`, the top edge by
+  /// default: a popover lies on the side of its anchor that its arrow points away from, so one with its arrow on top
+  /// lies below the anchor, one with it at the bottom above, one with it on the leading edge after the anchor and one
+  /// with it on the trailing edge before it. Where it would leave the surface on that side, it is attached to the
+  /// opposite side when it fits there, else moved inside the surface. The anchor is `attachmentAnchor` in the
+  /// view's coordinate space: its bounds by default, a rectangle of them, or a point, on which the popover is centered
+  /// along its other axis.
+  ///
+  /// The popover is `PresentationMetrics.popoverSpacing` from its anchor, where `computePopoverFrame` places it, as
+  /// wide and tall as the content's ideal size where that fits the surface inset by `PresentationMetrics.surfaceInset`,
+  /// else as large as the content measures when proposed that space. A press outside the popover dismisses it and
+  /// nothing else sees it; `Tab` and `Shift-Tab` move focus among the popover's controls alone; Escape that the focused
+  /// control does not handle, or `dismiss()` read from the environment, dismisses it. To know when it was dismissed,
+  /// watch `isPresented` with `onChange(of:_:)`.
   ///
   /// The popover draws `PlainPresentationCard` around the content unless the content is a
-  /// `PresentationChromeView`, which draws its own chrome. `onDismiss` runs when the popover is dismissed, by any
-  /// of these ways or by `isPresented` turning false.
+  /// `PresentationChromeView`, which draws its own chrome.
   public func popover<PopoverContent: View>(
     isPresented: Binding<Bool>,
-    attachmentEdge: PresentationEdge = .bottom,
-    onDismiss: (@MainActor () -> Void)? = nil,
+    attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+    arrowEdge: Edge = .top,
     @ViewBuilder content: @escaping () -> PopoverContent
   ) -> PresentationView<Self, PopoverContent> {
     PresentationView(
       content: self,
       isPresented: isPresented,
-      kind: .popover(attachmentEdge: attachmentEdge),
-      onDismiss: onDismiss,
+      kind: .popover(attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge),
       presentedContent: content)
   }
 }

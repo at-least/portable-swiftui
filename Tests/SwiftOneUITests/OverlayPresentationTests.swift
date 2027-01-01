@@ -138,15 +138,31 @@ private struct ChromeContent: View, PresentationChromeView {
   }
 }
 
+/// Wraps `content` and counts, through `onChange(of:)`, the times the model's popover was dismissed: its flag
+/// turning from true to false, as a `.popover` has no `onDismiss` of its own.
+@MainActor
+private struct PopoverDismissalCounter<Content: View>: View {
+  let model: PresentationModel
+  let count: @MainActor () -> Void
+  let content: Content
+
+  var body: some View {
+    content.onChange(of: model.showPopover) { wasPresented, isPresented in
+      if wasPresented, !isPresented {
+        count()
+      }
+    }
+  }
+}
+
 /// A host presenting a sheet and a popover over a background of three controls, `A`, the text field `Field` and `C`,
 /// 114 points tall and centered on the surface, and a 40 x 20 control `Corner` at the surface's top-leading corner,
-/// outside a sheet's card. The popover is attached to the three controls.
+/// outside a sheet's card. The popover is attached to the three controls, below them by its default arrow edge.
 @MainActor
 private struct PresentationHost<SheetContent: View, PopoverContent: View>: View {
   @Bindable var model: PresentationModel
   let logs: Logs
   var onSheetDismiss: (@MainActor () -> Void)?
-  var onPopoverDismiss: (@MainActor () -> Void)?
   let sheetContent: () -> SheetContent
   let popoverContent: () -> PopoverContent
 
@@ -154,14 +170,12 @@ private struct PresentationHost<SheetContent: View, PopoverContent: View>: View 
     model: PresentationModel,
     logs: Logs,
     onSheetDismiss: (@MainActor () -> Void)? = nil,
-    onPopoverDismiss: (@MainActor () -> Void)? = nil,
     sheetContent: @escaping () -> SheetContent,
     popoverContent: @escaping () -> PopoverContent
   ) {
     self.model = model
     self.logs = logs
     self.onSheetDismiss = onSheetDismiss
-    self.onPopoverDismiss = onPopoverDismiss
     self.sheetContent = sheetContent
     self.popoverContent = popoverContent
   }
@@ -176,30 +190,38 @@ private struct PresentationHost<SheetContent: View, PopoverContent: View>: View 
         TestControl(label: "C", log: logs.c)
       }
       .sheet(isPresented: $model.showSheet, onDismiss: onSheetDismiss, content: sheetContent)
-      .popover(
-        isPresented: $model.showPopover, onDismiss: onPopoverDismiss, content: popoverContent)
+      .popover(isPresented: $model.showPopover, content: popoverContent)
     }
   }
 }
 
-/// A white 100 x 40 view centered on the surface, with a popover holding a 120 x 60 control attached to it along
-/// `edge`.
+/// A white 100 x 40 view centered on the surface, with a popover holding a 120 x 60 control attached to `anchor`
+/// of it, on the side its arrow edge leaves it.
 @MainActor
 private struct AnchoredPopoverHost: View {
   @Bindable var model: PresentationModel
-  let edge: PresentationEdge
+  let anchor: PopoverAttachmentAnchor
+  let arrowEdge: Edge
   let log: ControlLog
 
-  init(model: PresentationModel, edge: PresentationEdge, log: ControlLog) {
+  init(
+    model: PresentationModel,
+    anchor: PopoverAttachmentAnchor = .rect(.bounds),
+    arrowEdge: Edge,
+    log: ControlLog
+  ) {
     self.model = model
-    self.edge = edge
+    self.anchor = anchor
+    self.arrowEdge = arrowEdge
     self.log = log
   }
 
   var body: some View {
     Color.white
       .frame(width: 100, height: 40)
-      .popover(isPresented: $model.showPopover, attachmentEdge: edge) {
+      .popover(
+        isPresented: $model.showPopover, attachmentAnchor: anchor, arrowEdge: arrowEdge
+      ) {
         TestControl(label: "Pop", width: 120, height: 60, log: log)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -631,101 +653,191 @@ struct OverlayPresentationTests {
 
   // MARK: Popovers
 
-  @Test func `computePopoverFrame attaches along each edge, centered on the anchor`() {
+  @Test
+  func
+    `computePopoverFrame lays the popover on the side its arrow edge points away from, centered on the anchor`()
+  {
     let anchor = Rect(x: 150, y: 130, width: 100, height: 40)
     let size = Size(width: 120, height: 60)
+    // The arrow on the popover's top edge points up at the anchor: the popover lies below it.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: anchor, edge: .bottom, surfaceBounds: surfaceBounds,
+        popoverSize: size, anchorFrame: anchor, arrowEdge: .top, surfaceBounds: surfaceBounds,
         spacing: 6, inset: 8)
         == Rect(x: 140, y: 176, width: 120, height: 60))
+    // The arrow at the popover's bottom edge points down at the anchor: the popover lies above it.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: anchor, edge: .top, surfaceBounds: surfaceBounds,
+        popoverSize: size, anchorFrame: anchor, arrowEdge: .bottom, surfaceBounds: surfaceBounds,
         spacing: 6, inset: 8)
         == Rect(x: 140, y: 64, width: 120, height: 60))
+    // The arrow on the popover's leading edge points at the anchor's trailing side: the popover lies after it.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: anchor, edge: .trailing, surfaceBounds: surfaceBounds,
+        popoverSize: size, anchorFrame: anchor, arrowEdge: .leading, surfaceBounds: surfaceBounds,
         spacing: 6, inset: 8)
         == Rect(x: 256, y: 120, width: 120, height: 60))
+    // The arrow on the popover's trailing edge points back at the anchor: the popover lies before it.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: anchor, edge: .leading, surfaceBounds: surfaceBounds,
+        popoverSize: size, anchorFrame: anchor, arrowEdge: .trailing, surfaceBounds: surfaceBounds,
         spacing: 6, inset: 8)
         == Rect(x: 24, y: 120, width: 120, height: 60))
   }
 
   @Test
   func
-    `computePopoverFrame moves inside the surface, attaches to the other side, and starts at the inset edge when oversize`()
+    `computePopoverFrame attaches to the other side where its side has no room, moves inside the surface, and starts at the inset edge when oversize`()
   {
     let size = Size(width: 120, height: 60)
     // Crossing the leading edge along the other axis: moved in to the inset edge.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: Rect(x: 0, y: 0, width: 100, height: 40), edge: .bottom,
+        popoverSize: size, anchorFrame: Rect(x: 0, y: 0, width: 100, height: 40), arrowEdge: .top,
         surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
         == Rect(x: 8, y: 46, width: 120, height: 60))
     // No room below an anchor at the bottom: attached above it, where it fits, and moved in along x.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: Rect(x: 300, y: 260, width: 100, height: 40), edge: .bottom,
+        popoverSize: size, anchorFrame: Rect(x: 300, y: 260, width: 100, height: 40),
+        arrowEdge: .top,
         surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
         == Rect(x: 272, y: 194, width: 120, height: 60))
-    // No room after an anchor at the trailing edge: attached before it.
+    // No room above an anchor at the top, for an arrow at the bottom: attached below it.
+    #expect(
+      computePopoverFrame(
+        popoverSize: size, anchorFrame: Rect(x: 150, y: 0, width: 100, height: 40),
+        arrowEdge: .bottom,
+        surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
+        == Rect(x: 140, y: 46, width: 120, height: 60))
+    // No room after an anchor at the trailing edge, for an arrow at the leading edge: attached before it.
     #expect(
       computePopoverFrame(
         popoverSize: size, anchorFrame: Rect(x: 360, y: 130, width: 30, height: 40),
-        edge: .trailing,
+        arrowEdge: .leading,
         surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
         == Rect(x: 234, y: 120, width: 120, height: 60))
-    // Room on neither side: kept on the given edge and moved inside, over its anchor.
+    // No room before an anchor at the leading edge, for an arrow at the trailing edge: attached after it.
+    #expect(
+      computePopoverFrame(
+        popoverSize: size, anchorFrame: Rect(x: 10, y: 130, width: 30, height: 40),
+        arrowEdge: .trailing,
+        surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
+        == Rect(x: 46, y: 120, width: 120, height: 60))
+    // Room on neither side: kept on its own side and moved inside, over its anchor.
     #expect(
       computePopoverFrame(
         popoverSize: Size(width: 120, height: 240),
-        anchorFrame: Rect(x: 150, y: 120, width: 100, height: 40), edge: .bottom,
+        anchorFrame: Rect(x: 150, y: 120, width: 100, height: 40), arrowEdge: .top,
         surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
         == Rect(x: 140, y: 52, width: 120, height: 240))
     // Taller than the space inside the insets: starts at the inset edge.
     #expect(
       computePopoverFrame(
         popoverSize: Size(width: 120, height: 320),
-        anchorFrame: Rect(x: 150, y: 120, width: 100, height: 40), edge: .bottom,
+        anchorFrame: Rect(x: 150, y: 120, width: 100, height: 40), arrowEdge: .top,
         surfaceBounds: surfaceBounds, spacing: 6, inset: 8)
         == Rect(x: 140, y: 8, width: 120, height: 320))
     // Without spacing or inset the popover touches the anchor and the surface's edge.
     #expect(
       computePopoverFrame(
-        popoverSize: size, anchorFrame: Rect(x: 0, y: 0, width: 100, height: 40), edge: .bottom,
+        popoverSize: size, anchorFrame: Rect(x: 0, y: 0, width: 100, height: 40), arrowEdge: .top,
         surfaceBounds: surfaceBounds, spacing: 0, inset: 0)
         == Rect(x: 0, y: 40, width: 120, height: 60))
   }
 
-  @Test func `popover is laid out beside its anchor on each edge, inside the surface`() throws {
-    let expected: [PresentationEdge: Rect] = [
-      .bottom: Rect(x: 140, y: 176, width: 120, height: 60),
-      .top: Rect(x: 140, y: 64, width: 120, height: 60),
-      .trailing: Rect(x: 256, y: 120, width: 120, height: 60),
-      .leading: Rect(x: 24, y: 120, width: 120, height: 60),
+  @Test
+  func `popover is laid out beside its anchor on the side of each arrow edge, inside the surface`()
+    throws
+  {
+    // The white view is at (150, 130), 100 x 40, in the 400 x 300 surface.
+    let expected: [Edge: Rect] = [
+      .top: Rect(x: 140, y: 176, width: 120, height: 60),
+      .bottom: Rect(x: 140, y: 64, width: 120, height: 60),
+      .leading: Rect(x: 256, y: 120, width: 120, height: 60),
+      .trailing: Rect(x: 24, y: 120, width: 120, height: 60),
     ]
-    for edge in [PresentationEdge.bottom, .top, .trailing, .leading] {
+    for arrowEdge in [Edge.top, .bottom, .leading, .trailing] {
       let model = PresentationModel()
       let graph = ViewGraph()
       let surface = graph.addSurface(
-        AnchoredPopoverHost(model: model, edge: edge, log: ControlLog()))
+        AnchoredPopoverHost(model: model, arrowEdge: arrowEdge, log: ControlLog()))
       model.showPopover = true
       let ops = graph.render(surface: surface, in: surfaceSize)
       let tree = try #require(graph.accessibilityTree(for: surface))
       let pop = try requireNode("Pop", in: tree).info.bounds
-      #expect(pop == expected[edge], "\(edge)")
-      #expect(ops.filter(isPlainCardFill).map { rect(of: $0) } == [pop], "\(edge)")
-      #expect(!ops.contains(where: isScrim), "\(edge)")
+      #expect(pop == expected[arrowEdge], "\(arrowEdge)")
+      #expect(ops.filter(isPlainCardFill).map { rect(of: $0) } == [pop], "\(arrowEdge)")
+      #expect(!ops.contains(where: isScrim), "\(arrowEdge)")
       // The view it is attached to is still painted under the popover, where it was.
       #expect(
-        ops.first == .fillRect(Rect(x: 150, y: 130, width: 100, height: 40), .white), "\(edge)")
-      #expect(allLabels(tree) == ["", "Popover", "Pop"], "\(edge)")
+        ops.first == .fillRect(Rect(x: 150, y: 130, width: 100, height: 40), .white), "\(arrowEdge)"
+      )
+      #expect(allLabels(tree) == ["", "Popover", "Pop"], "\(arrowEdge)")
     }
+
+    // The arrow edge is the top one by default.
+    let model = PresentationModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.white.frame(width: 100, height: 40)
+        .popover(isPresented: binding(to: model, \.showPopover)) {
+          TestControl(label: "Pop", width: 120, height: 60)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity))
+    model.showPopover = true
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let pop = try requireNode("Pop", in: graph.accessibilityTree(for: surface)).info.bounds
+    #expect(pop == expected[.top])
+  }
+
+  @Test func `popover attaches to a rectangle or a point of its anchor by the attachment anchor`()
+    throws
+  {
+    // A rectangle of the view: the lower half of it, 50 x 20 at its leading edge, in the view's own coordinates.
+    // With the arrow at the leading edge, the popover lies after that rectangle, centered on it.
+    let lowerHalf = PopoverAttachmentAnchor.rect(.rect(Rect(x: 0, y: 20, width: 50, height: 20)))
+    #expect(
+      try popoverFrame(
+        anchor: lowerHalf, arrowEdge: .leading, in: Size(width: 400, height: 300))
+        == Rect(x: 150 + 50 + 6, y: 130 + 20 + 10 - 30, width: 120, height: 60))
+    // A rectangle as wide as the view, its top 10 points: below it with the arrow at the top, by default.
+    let topStrip = PopoverAttachmentAnchor.rect(.rect(Rect(x: 0, y: 0, width: 100, height: 10)))
+    #expect(
+      try popoverFrame(anchor: topStrip, arrowEdge: .top, in: Size(width: 400, height: 300))
+        == Rect(x: 150, y: 130 + 10 + 6, width: 120, height: 60))
+
+    // A point of the view: the popover is centered on it along the other axis, `spacing` from it on its own. The
+    // view's bottom-trailing corner, with the arrow at the top.
+    let corner = PopoverAttachmentAnchor.point(.bottomTrailing)
+    #expect(
+      try popoverFrame(anchor: corner, arrowEdge: .top, in: Size(width: 400, height: 300))
+        == Rect(x: 250 - 60, y: 170 + 6, width: 120, height: 60))
+    // Its center, with the arrow at the trailing edge.
+    #expect(
+      try popoverFrame(
+        anchor: .point(.center), arrowEdge: .trailing, in: Size(width: 400, height: 300))
+        == Rect(x: 200 - 6 - 120, y: 150 - 30, width: 120, height: 60))
+    // Its leading edge, halfway down, in a surface too narrow for the popover to the left of it: moved inside.
+    #expect(
+      try popoverFrame(anchor: .point(.leading), arrowEdge: .top, in: Size(width: 300, height: 300))
+        == Rect(x: 8, y: 150 + 6, width: 120, height: 60))
+  }
+
+  /// Lays a 120 x 60 popover attached to `anchor` of a white 100 x 40 view centered on a surface of `size`, with
+  /// its arrow on `arrowEdge`, and returns the popover's frame.
+  @MainActor
+  private func popoverFrame(
+    anchor: PopoverAttachmentAnchor, arrowEdge: Edge, in size: Size
+  ) throws -> Rect {
+    let model = PresentationModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      AnchoredPopoverHost(model: model, anchor: anchor, arrowEdge: arrowEdge, log: ControlLog()))
+    model.showPopover = true
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    return try requireNode("Pop", in: tree).info.bounds
   }
 
   @Test func `a popover is proposed the surface's inset where its ideal size does not fit`() {
@@ -760,10 +872,12 @@ struct OverlayPresentationTests {
     var onDismissCount = 0
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      PresentationHost(
-        model: model, logs: logs, onPopoverDismiss: { onDismissCount += 1 },
-        sheetContent: { EmptyView() },
-        popoverContent: { TestControl(label: "Pop", log: logs.popover).padding(8) }))
+      PopoverDismissalCounter(model: model, count: { onDismissCount += 1 }) {
+        PresentationHost(
+          model: model, logs: logs,
+          sheetContent: { EmptyView() },
+          popoverContent: { TestControl(label: "Pop", log: logs.popover).padding(8) })
+      })
     _ = graph.render(surface: surface, in: surfaceSize)
     let a = try requireNode("A", in: graph.accessibilityTree(for: surface)).info.bounds
     model.showPopover = true
@@ -771,12 +885,13 @@ struct OverlayPresentationTests {
     let tree = try #require(graph.accessibilityTree(for: surface))
     // The controls behind a popover stay in the tree; the popover's are grouped under a container after them.
     #expect(allLabels(tree) == ["", "Corner", "A", "Field", "C", "Popover", "Pop"])
-    // Below the three controls, 114 points tall and centered, 6 points under them.
+    // Below the three controls, 114 points tall and centered, 6 points under them, where the arrow at the top points.
     #expect(
       try requireNode("Popover", in: tree).info.bounds
         == Rect(x: 142, y: 213, width: 116, height: 46))
     let pop = try requireNode("Pop", in: tree).info.bounds
     #expect(pop == Rect(x: 150, y: 221, width: 100, height: 30))
+    #expect(onDismissCount == 0)
 
     // Inside: the popover's control takes its click, and the popover stays.
     click(graph, surface: surface, at: center(of: pop))
@@ -784,20 +899,24 @@ struct OverlayPresentationTests {
     #expect(model.showPopover)
     #expect(onDismissCount == 0)
 
-    // Outside, over a control behind it: the popover is dismissed and the control sees nothing.
+    // Outside, over a control behind it: the popover is dismissed, the flag turns false, which the test is told
+    // of once the graph takes the change, and the control sees nothing.
     click(graph, surface: surface, at: center(of: a))
     #expect(!model.showPopover)
-    #expect(onDismissCount == 1)
     #expect(logs.a.clicks == 0)
     #expect(!hasNode("Pop", in: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(onDismissCount == 1)
 
     // The same through sendPointerClick.
     model.showPopover = true
     _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(onDismissCount == 1)
     #expect(!graph.sendPointerClick(surface: surface, at: center(of: a)))
     #expect(!model.showPopover)
-    #expect(onDismissCount == 2)
     #expect(logs.a.clicks == 0)
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(onDismissCount == 2)
   }
 
   // MARK: Nested
@@ -818,16 +937,18 @@ struct OverlayPresentationTests {
         sheetContent: {
           VStack(spacing: 12) {
             SheetCard(logs: logs)
-            TestControl(label: "Anchor")
-              .popover(
-                isPresented: binding(to: model, \.showPopover), attachmentEdge: .trailing,
-                onDismiss: { popoverDismissCount += 1 }
-              ) {
-                VStack(spacing: 12) {
-                  TestControl(label: "Pop", log: logs.popover)
-                  TestControl(label: "Pop2", log: logs.popoverSecond)
+            PopoverDismissalCounter(model: model, count: { popoverDismissCount += 1 }) {
+              TestControl(label: "Anchor")
+                // After the anchor, where the arrow at the leading edge points away from it.
+                .popover(
+                  isPresented: binding(to: model, \.showPopover), arrowEdge: .leading
+                ) {
+                  VStack(spacing: 12) {
+                    TestControl(label: "Pop", log: logs.popover)
+                    TestControl(label: "Pop2", log: logs.popoverSecond)
+                  }
                 }
-              }
+            }
           }
         },
         popoverContent: { EmptyView() }))
@@ -869,13 +990,13 @@ struct OverlayPresentationTests {
     let popWrapped = try requireNode("Pop", in: graph.accessibilityTree(for: surface))
     #expect(isFocused(popWrapped), "Pop is focused")
 
-    // Escape dismisses the popover and the sheet stays; once more dismisses the sheet.
+    // Escape dismisses the popover and the sheet stays; the flag turning false is told of once the graph takes it.
     #expect(graph.sendKey(surface: surface, .escape))
     #expect(!model.showPopover)
     #expect(model.showSheet)
+    _ = graph.render(surface: surface, in: surfaceSize)
     #expect(popoverDismissCount == 1)
     #expect(sheetDismissCount == 0)
-    _ = graph.render(surface: surface, in: surfaceSize)
     #expect(graph.focusedID(for: surface) == nil)
     #expect(graph.sendKey(surface: surface, .tab))
     let s1AfterPopover = try requireNode("S1", in: graph.accessibilityTree(for: surface))
@@ -894,8 +1015,8 @@ struct OverlayPresentationTests {
     #expect(!model.showPopover)
     #expect(model.showSheet)
     #expect(logs.sheetFirst.clicks == 0)
-    #expect(popoverDismissCount == 2)
     _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(popoverDismissCount == 2)
     click(graph, surface: surface, at: center(of: s1))
     #expect(logs.sheetFirst.clicks == 1)
   }

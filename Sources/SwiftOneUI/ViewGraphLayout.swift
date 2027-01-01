@@ -132,6 +132,7 @@ extension ViewGraph {
     let built = buildLayoutNodes(
       for: root,
       inheritedPriority: 0,
+      inheritedLayoutValues: LayoutValues(),
       bindings: &bindings,
       transparentNodes: &transparentNodes,
       listBindings: &listBindings)
@@ -156,9 +157,10 @@ extension ViewGraph {
   ///
   /// Each content is as large as its ideal size where that fits the surface inset by
   /// `PresentationMetrics.surfaceInset`, and is proposed that space otherwise. A sheet's card is centered on the
-  /// surface; a popover is placed by `computePopoverFrame` beside the frame of the node presenting it. The list rows
-  /// mounted here are laid out here too, and a presentation one of them shows is laid out after, so the loop ends
-  /// when every presentation found has been laid out.
+  /// surface; a popover is placed by `computePopoverFrame` beside the rectangle of the node presenting it that its
+  /// attachment anchor names, on the side its arrow edge leaves it. The list rows mounted here are laid out here
+  /// too, and a presentation one of them shows is laid out after, so the loop ends when every presentation found has
+  /// been laid out.
   private func layoutPresentations(
     in entry: SurfaceEntry, root: Node, surfaceBounds: Rect
   ) {
@@ -184,11 +186,11 @@ extension ViewGraph {
       switch presentation.spec.kind {
       case .sheet:
         frame = computeSheetFrame(cardSize: size, in: surfaceBounds, inset: inset)
-      case .popover(let edge):
+      case .popover(let attachmentAnchor, let arrowEdge):
         frame = computePopoverFrame(
           popoverSize: size,
-          anchorFrame: presentation.node.frame,
-          edge: edge,
+          anchorFrame: attachmentAnchor.resolvedRect(in: presentation.node.frame),
+          arrowEdge: arrowEdge,
           surfaceBounds: surfaceBounds,
           spacing: PresentationMetrics.popoverSpacing,
           inset: inset)
@@ -451,6 +453,7 @@ extension ViewGraph {
     let builtRow = buildLayoutNodes(
       for: rowNode,
       inheritedPriority: 0,
+      inheritedLayoutValues: LayoutValues(),
       bindings: &bindings,
       transparentNodes: &transparentNodes,
       listBindings: &listBindings)
@@ -464,14 +467,24 @@ extension ViewGraph {
     return LayoutNode(layout: ZStackLayout(alignment: .leading), children: builtRow)
   }
 
+  /// The `LayoutNode`s that stand for `node` and, through its children, for what is under it.
+  ///
+  /// `inheritedPriority` and `inheritedLayoutValues` are what the nodes standing aside for `node` (the transparent
+  /// ones around it) pass down: a `.layoutPriority` or a `.layoutValue` set on a view reaches the layout node built
+  /// for the view it is set on, whichever transparent wrappers stand between, and no further. A value set outermost
+  /// wins over one set inside it. The children of a layout, a scroll view or a row start with none of either, as a
+  /// layout's subviews are laid out by it alone.
   private func buildLayoutNodes(
     for node: Node,
     inheritedPriority: Double,
+    inheritedLayoutValues: LayoutValues,
     bindings: inout [(Node, LayoutNode)],
     transparentNodes: inout [Node],
     listBindings: inout [(Node, LayoutNode, VirtualListNodeSpec)]
   ) -> [LayoutNode] {
     let effectivePriority = node.layoutPriorityOverride ?? inheritedPriority
+    let effectiveLayoutValues = (node.layoutValuesOverride ?? LayoutValues())
+      .merging(inheritedLayoutValues)
 
     switch node.layoutSpec {
     case .transparent:
@@ -482,6 +495,7 @@ extension ViewGraph {
           contentsOf: buildLayoutNodes(
             for: child,
             inheritedPriority: effectivePriority,
+            inheritedLayoutValues: effectiveLayoutValues,
             bindings: &bindings,
             transparentNodes: &transparentNodes,
             listBindings: &listBindings))
@@ -490,6 +504,7 @@ extension ViewGraph {
 
     case .leaf(let measure):
       let leaf = LayoutNode(priority: effectivePriority, measure: measure)
+      leaf.layoutValues = leaf.layoutValues.merging(effectiveLayoutValues)
       bindings.append((node, leaf))
       return [leaf]
 
@@ -500,11 +515,14 @@ extension ViewGraph {
           contentsOf: buildLayoutNodes(
             for: child,
             inheritedPriority: 0,
+            inheritedLayoutValues: LayoutValues(),
             bindings: &bindings,
             transparentNodes: &transparentNodes,
             listBindings: &listBindings))
       }
       let container = makeNode(childNodes, effectivePriority)
+      // After `makeNode`, so that a value it sets itself (`GridRowInfoKey`) stays for the keys it names.
+      container.layoutValues = container.layoutValues.merging(effectiveLayoutValues)
       bindings.append((node, container))
       return [container]
 
@@ -515,6 +533,7 @@ extension ViewGraph {
           contentsOf: buildLayoutNodes(
             for: child,
             inheritedPriority: 0,
+            inheritedLayoutValues: LayoutValues(),
             bindings: &bindings,
             transparentNodes: &transparentNodes,
             listBindings: &listBindings))
@@ -523,6 +542,7 @@ extension ViewGraph {
         layout: ScrollLayout(axes: axes, offset: node.scrollOffset),
         children: childNodes,
         priority: effectivePriority)
+      scrollNode.layoutValues = scrollNode.layoutValues.merging(effectiveLayoutValues)
       bindings.append((node, scrollNode))
       return [scrollNode]
 
@@ -530,6 +550,7 @@ extension ViewGraph {
       let listNode = LayoutNode(
         layout: VirtualListContainerLayout(contentHeight: spec.geometry.contentHeight),
         priority: effectivePriority)
+      listNode.layoutValues = listNode.layoutValues.merging(effectiveLayoutValues)
       bindings.append((node, listNode))
       listBindings.append((node, listNode, spec))
       return [listNode]

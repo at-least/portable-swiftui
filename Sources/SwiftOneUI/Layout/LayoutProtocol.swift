@@ -28,6 +28,22 @@ public struct LayoutValues: Sendable {
       storage[ObjectIdentifier(key)] = newValue
     }
   }
+
+  /// Whether no value is set.
+  internal var isEmpty: Bool {
+    storage.isEmpty
+  }
+
+  /// `self` with every entry of `overrides` in place of its own: where both hold a value for a key, the one of
+  /// `overrides` is kept.
+  internal func merging(_ overrides: LayoutValues) -> LayoutValues {
+    guard !overrides.isEmpty else { return self }
+    var merged = self
+    for (key, value) in overrides.storage {
+      merged.storage[key] = value
+    }
+    return merged
+  }
 }
 
 /// A two-pass layout container that measures and places a collection of subviews.

@@ -86,6 +86,9 @@ internal final class Node {
 
   var layoutSpec: NodeLayoutSpec = .transparent
   var layoutPriorityOverride: Double?
+  /// The layout values a `.layoutValue(key:value:)` on this node's view sets, which `ViewGraph.layout` carries down
+  /// to the layout node built for what the node stands aside for. An outer `.layoutValue` wins over an inner one.
+  var layoutValuesOverride: LayoutValues?
   var paintSpec: NodePaintSpec = .passthrough
   var primitiveSpec: PrimitiveNodeSpec?
   var tapAction: (@MainActor () -> Void)?
@@ -129,6 +132,7 @@ internal final class Node {
   func resetTransientSpecs() {
     layoutSpec = .transparent
     layoutPriorityOverride = nil
+    layoutValuesOverride = nil
     paintSpec = .passthrough
     primitiveSpec = nil
     tapAction = nil

@@ -42,6 +42,14 @@ extension LayoutValues {
   }
 }
 
+/// A modifier that stands aside for its content, as a `Group` does: a transparent wrapper written as a `ViewModifier`.
+@MainActor
+private struct CellGrouping: ViewModifier {
+  func body(content: Content) -> some View {
+    Group { content() }
+  }
+}
+
 private let rule = Color(red: 0.5, green: 0.5, blue: 0.5)
 
 private func fillRects(_ color: Color, in ops: [DrawOp]) -> [Rect] {
@@ -562,6 +570,53 @@ private struct GrowingCell: View {
     #expect(fillRects(.white, in: ops) == [Rect(x: 14, y: 20, width: 6, height: 10)])
     #expect(fillRects(.black, in: ops) == [Rect(x: 20, y: 20, width: 5, height: 5)])
     // In paint order: the second row's blue cell, then the third row's two.
+    #expect(
+      fillRects(.blue, in: ops)
+        == [
+          Rect(x: 0, y: 20, width: 10, height: 10), Rect(x: 0, y: 30, width: 3, height: 10),
+          Rect(x: 16, y: 30, width: 4, height: 10),
+        ])
+    #expect(fillRects(rule, in: ops) == [Rect(x: 0, y: 40, width: 500, height: 7)])
+  }
+
+  @Test @MainActor
+  func
+    `The cell modifiers reach the grid through a Group, a ViewModifier and another modifier around the cell`()
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+        GridRow(alignment: .bottom) {
+          // Inside a ViewModifier whose body is a Group.
+          Color.red.frame(width: 20, height: 10)
+            .gridCellColumns(2)
+            .modifier(CellGrouping())
+          Color.green.frame(width: 10, height: 20)
+        }
+        GridRow {
+          Color.blue.frame(width: 10, height: 10)
+          // Outside a Group.
+          Group { Color.white.frame(width: 6, height: 10) }.gridColumnAlignment(.trailing)
+          Color.black.frame(width: 5, height: 5)
+        }
+        GridRow {
+          Color.blue.frame(width: 3, height: 10)
+          Color.blue.frame(width: 4, height: 10)
+        }
+        // Outside a ViewModifier.
+        rule.frame(width: 500, height: 7)
+          .modifier(CellGrouping())
+          .gridCellUnsizedAxes(.horizontal)
+      })
+
+    // The same grid as the test above: red fills two columns at the bottom of its row, column 1 aligns trailing
+    // for each of its cells, and the rule's 500 do not count for the columns though it is given their width.
+    let ops = graph.render(surface: surface, in: Size(width: 30, height: 47))
+
+    #expect(fillRects(.red, in: ops) == [Rect(x: 0, y: 10, width: 20, height: 10)])
+    #expect(fillRects(.green, in: ops) == [Rect(x: 20, y: 0, width: 10, height: 20)])
+    #expect(fillRects(.white, in: ops) == [Rect(x: 14, y: 20, width: 6, height: 10)])
+    #expect(fillRects(.black, in: ops) == [Rect(x: 20, y: 20, width: 5, height: 5)])
     #expect(
       fillRects(.blue, in: ops)
         == [
