@@ -65,6 +65,8 @@ internal enum AnimatedProperty: String {
   case offsetY
   case scaleX
   case scaleY
+  /// How far the `animatableData` of the node's view is from the value its animation started at, 0, to its target, 1.
+  case animatableData
 }
 
 /// What a node's last reconcile set an `AnimatedProperty` to, and the track that moves it there where one ever did.
@@ -83,9 +85,8 @@ extension ViewGraph {
     }
     guard previous.target != target else { return }
 
-    let transaction = Transaction.current
     let origin = entry.displayedValue(of: previous)
-    guard let animation = transaction.animation, !transaction.disablesAnimations,
+    guard let animation = Transaction.current.effectiveAnimation,
       origin.isFinite, target.isFinite
     else {
       if let trackID = previous.trackID { entry.modifierTicker.cancel(id: trackID) }
@@ -95,9 +96,17 @@ extension ViewGraph {
     let trackID =
       previous.trackID ?? AnimationTrackID("\(node.id.rawValue).\(property.rawValue)")
     node.animatedValues[property] = AnimatedValue(target: target, trackID: trackID)
+    startModifierTrack(trackID, from: origin, to: target, animation: animation, in: entry)
+  }
+
+  /// Starts a track of `entry`'s `modifierTicker`, and wakes the host to tick it where the surface was at rest.
+  internal func startModifierTrack(
+    _ trackID: AnimationTrackID, from: Double, to target: Double, animation: Animation,
+    in entry: SurfaceEntry
+  ) {
     let wasAnimating = entry.isAnimating
     entry.modifierTicker.start(
-      id: trackID, from: origin, to: target, animation: animation, at: entry.clockForNewTrack())
+      id: trackID, from: from, to: target, animation: animation, at: entry.clockForNewTrack())
     if !wasAnimating, entry.isAnimating { wakeHost() }
   }
 
@@ -125,6 +134,8 @@ extension ViewGraph {
         scaleX: displayedValue(.scaleX, of: node, in: entry),
         y: displayedValue(.scaleY, of: node, in: entry),
         around: anchor.point(in: node.frame))
+    case .transition:
+      return transitionLook(of: node, in: entry)?.transform
     default:
       return nil
     }
@@ -142,13 +153,18 @@ extension ViewGraph {
     }
   }
 
-  /// The bounds of what the offsets and scales at and under `node` draw elsewhere than where it is laid out, in the
-  /// space `node` is laid out in; `nil` where they move nothing.
+  /// The bounds of what the offsets, scales and transitions at and under `node` draw elsewhere than where it is laid
+  /// out, and of its exiting nodes, in the space `node` is laid out in; `nil` where there is none.
   internal func movedBounds(of node: Node, in entry: SurfaceEntry) -> Rect? {
     var moved: Rect?
     for child in node.children {
       guard let childMoved = movedBounds(of: child, in: entry) else { continue }
       moved = moved?.union(childMoved) ?? childMoved
+    }
+    for exiting in node.exitingNodes {
+      let frame = exiting.node.frame
+      let drawn = movedBounds(of: exiting.node, in: entry)?.union(frame) ?? frame
+      moved = moved?.union(drawn) ?? drawn
     }
     if let transform = ownTransform(of: node, in: entry), transform != .identity {
       return transform.applied(to: moved?.union(node.frame) ?? node.frame)

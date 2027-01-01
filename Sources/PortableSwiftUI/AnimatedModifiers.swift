@@ -120,7 +120,7 @@ extension TransactionView: GraphReconcilable {
 
 extension ViewGraph {
   /// Reconciles `content` as the one child of `node`.
-  fileprivate func reconcileOnlyChild<Content: View>(
+  internal func reconcileOnlyChild<Content: View>(
     _ content: Content, of node: Node, environment: EnvironmentValues
   ) {
     var activeKeys: [ChildSlotKey] = []
@@ -170,9 +170,10 @@ extension View {
     ScaleEffectView(content: self, x: x, y: y, anchor: anchor)
   }
 
-  /// Moves the opacity, offset and scale set inside this view to their targets with `animation` in each update that
-  /// changes `value`, whatever animation the change of state carries; `nil` has them there at once. An update that leaves
-  /// `value` as it was is none of its concern, and neither is the one that mounts the view.
+  /// Moves the opacity, offset, scale and `animatableData` set inside this view to their targets, and runs the
+  /// transitions of the views that come and go in it, with `animation` in each update that changes `value`, whatever
+  /// animation the change of state carries; `nil` has them there at once. An update that leaves `value` as it was is
+  /// none of its concern, and neither is the one that mounts the view.
   public func animation<V: Equatable>(_ animation: Animation?, value: V) -> some View {
     AnimationView(content: self, animation: animation, value: value)
   }
