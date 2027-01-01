@@ -25,6 +25,7 @@ enum Probe: String, CaseIterable {
   case stage1ViewGraph = "stage1-viewgraph"
   case stage2Controls = "stage2-controls"
   case stage3Fields = "stage3-fields"
+  case win32Ime = "win32-ime"
 
   @MainActor
   func run() throws {
@@ -45,6 +46,7 @@ enum Probe: String, CaseIterable {
     case .stage1ViewGraph: try runStage1ViewGraphProbe()
     case .stage2Controls: try runStage2ControlsProbe()
     case .stage3Fields: try runStage3FieldsProbe()
+    case .win32Ime: try runWin32ImeProbe()
     }
   }
 }
@@ -925,4 +927,99 @@ private func runStage3FieldsProbe() throws {
     print("ime_stopped_on_blur=\(host.graph.activeTextInputCaretRect(for: host.surfaceID) == nil)")
   }
   print("graphics_threads_left=\(try threadNames().filter(isImpellers))")
+}
+
+// MARK: - Win32 IMM32 Integration Probe
+
+/// The IMM32 session of a real window on Windows, read back through `Win32ImmProbe` as `Win32ImeIntegrationTests`
+/// asserts it. The window is made and driven here, with no message loop running, as `Application` takes the main
+/// thread's dispatch handle, which the test runner's process does not give. The IME messages are sent through
+/// `SendMessageW`, which runs the window's procedure as the loop would. The window's pixels per point are printed
+/// with the driver, as the composition and candidate windows stand in client pixels at that scale.
+@MainActor
+private func runWin32ImeProbe() throws {
+  let (fonts, families) = try systemFonts()
+  let application = try Application(fonts: fonts)
+  let window = try application.makeWindow(
+    title: "IME Probe", size: SwiftOneUI.Size(width: 400, height: 300))
+  window.titleFontFamilies = families
+  defer { application.close(window) }
+  let scale = Win32ImmProbe.pixelsPerPoint(window)
+  let focusID = InteractionID("f1")
+
+  /// Prints what IMM32 `held` for the window at `step`, against the caret's rectangle in client pixels, which
+  /// `Win32ImeMapping.candidateExcludeRect` makes of the caret's last place in the surface at the window's scale.
+  func report(_ step: String, held: Win32ImmInspection) {
+    let area = window.textInputArea()
+    let caretBox = Win32ImeMapping.candidateExcludeRect(caretInSurface: area, scale: scale)
+    print("\(step)_area=\(area.x),\(area.y),\(area.width),\(area.height)")
+    print("\(step)_has_context=\(held.hasContext)")
+    print("\(step)_comp_style=\(held.compositionStyle)")
+    print("\(step)_cand_style=\(held.candidateStyle)")
+    print(
+      "\(step)_exclude=\(held.excludeLeft),\(held.excludeTop),\(held.excludeRight),\(held.excludeBottom)"
+    )
+    print(
+      "\(step)_exclude_matches_mapping=\(held.excludeLeft == caretBox.left && held.excludeTop == caretBox.top && held.excludeRight == caretBox.right && held.excludeBottom == caretBox.bottom)"
+    )
+    print("\(step)_comp=\(held.compositionX),\(held.compositionY)")
+    print("\(step)_cand=\(held.candidateX),\(held.candidateY)")
+    print(
+      "\(step)_comp_at_left_top=\(held.compositionX == caretBox.left && held.compositionY == caretBox.top)"
+    )
+    print(
+      "\(step)_cand_at_left_bottom=\(held.candidateX == caretBox.left && held.candidateY == caretBox.bottom)"
+    )
+  }
+
+  print("driver=\(application.videoDriver)")
+  print("scale=\(scale)")
+
+  // A text input of normal purpose is focused: the window has the default input context, its composition window
+  // stands at the caret's top-left corner (CFS_POINT) and its candidate window below the caret, kept out of the
+  // caret's rectangle in client pixels (CFS_EXCLUDE). The caret is held in the surface, under the 28 pt titlebar.
+  try window.startTextInput(
+    session: TextInputSession(
+      focusID: focusID, caretRect: Rect(x: 40, y: 50, width: 2, height: 18), purpose: .normal))
+  let started = Win32ImmProbe.inspect(window)
+  report("start", held: started)
+
+  // The window is activated with every part of the context's UI asked for: the composition window, which the field
+  // draws itself, is left out and the rest goes to the default procedure, which answers and keeps the context.
+  _ = Win32ImmProbe.sendImeSetContext(window, lParam: 0xC000_000F)
+  print("set_context_keeps_context=\(Win32ImmProbe.inspect(window).hasContext)")
+
+  var events: [WindowEvent] = []
+  window.onEvent = { events.append($0) }
+
+  // WM_IME_CHAR for a composed character commits nothing: the result string was read from WM_IME_COMPOSITION,
+  // and a WM_CHAR for it would commit it a second time.
+  _ = Win32ImmProbe.sendImeChar(window, codeUnit: 0x4E2D)
+  print("ime_char_commits_nothing=\(events.isEmpty)")
+
+  // WM_IME_COMPOSITION with no GCS_* flag is the input method ending its composition without committing, as
+  // Escape does: the preedit ends.
+  _ = Win32ImmProbe.sendImeCompositionCancel(window)
+  print("cancel_emits_empty_preedit=\(events == [.textComposing("", selection: nil)])")
+
+  // A password field: the input method is off for the window, which has no input context.
+  try window.resetTextInput(
+    session: TextInputSession(
+      focusID: focusID, caretRect: Rect(x: 40, y: 50, width: 2, height: 18), purpose: .password))
+  print("password_has_context=\(Win32ImmProbe.inspect(window).hasContext)")
+
+  // A text input of normal purpose at another caret: the context is back and the windows moved with it, to the
+  // right and down.
+  try window.resetTextInput(
+    session: TextInputSession(
+      focusID: focusID, caretRect: Rect(x: 100, y: 80, width: 3, height: 20), purpose: .normal))
+  let moved = Win32ImmProbe.inspect(window)
+  report("moved", held: moved)
+  print(
+    "moved_right_and_down=\(moved.excludeLeft > started.excludeLeft && moved.excludeTop > started.excludeTop)"
+  )
+
+  // No text input is focused: the window has no input context.
+  try window.stopTextInput()
+  print("stop_has_context=\(Win32ImmProbe.inspect(window).hasContext)")
 }
