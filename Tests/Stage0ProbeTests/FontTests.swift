@@ -1,9 +1,10 @@
 import Foundation
 import Impeller
 import PortableSwiftUI
-import PortableSwiftUIImpeller
 import TestSupport
 import Testing
+
+@testable import PortableSwiftUIImpeller
 
 private let black = PortableSwiftUI.Color(red: 0, green: 0, blue: 0)
 
@@ -128,6 +129,98 @@ struct FontTests {
       }
       return true
     }
+  }
+
+  /// The cap height of a face is `OS/2` `sCapHeight` over `head` `unitsPerEm`, which is what a control centers a title by.
+  @Test func theCapHeightIsReadFromOS2OverTheHeadUnitsPerEm() throws {
+    func ratio(_ file: String) throws -> Double? {
+      try FontFile(path: TestFonts.path(file)).capHeightRatio()
+    }
+    #expect(try ratio("NotoSans-Regular.ttf") == 714.0 / 1000.0)
+    #expect(try ratio("NotoSansTC-Regular.otf") == 733.0 / 1000.0)
+    #expect(try ratio("NotoColorEmoji.ttf") == 1900.0 / 2048.0)
+    let inter = try FontFile(path: FontRegistry.bundledFontPath("Inter-Regular.ttf"))
+    #expect(try inter.capHeightRatio() == 1490.0 / 2048.0)
+    for weight in ["Medium", "SemiBold", "Bold"] {
+      #expect(
+        try FontFile(path: FontRegistry.bundledFontPath("Inter-\(weight).ttf")).capHeightRatio()
+          == 1490.0 / 2048.0)
+    }
+  }
+
+  /// The bundled Inter 4.1 faces: four weights under one family, each drawing its own ink, and the family's cap height.
+  @Test func theBundledInterIsRegisteredUnderItsFamilyWithItsCapHeight() throws {
+    let fonts = try TestFonts.registryWithInter()
+    #expect(fonts.capHeightRatio(of: TestFonts.inter) == 1490.0 / 2048.0)
+    #expect(fonts.capHeightRatio(of: TestFonts.latin) == 714.0 / 1000.0)
+    #expect(fonts.capHeightRatio(of: "No Such Family") == FontRegistry.defaultCapHeightRatio)
+
+    // Inter has the Latin characters and not the Chinese ones, which the test font answers for.
+    #expect(
+      try fonts.runs("A你", families: TestFonts.interFamilies, weight: .regular)
+        == [
+          FontRegistry.Run(family: TestFonts.inter, text: "A"),
+          FontRegistry.Run(family: TestFonts.chinese, text: "你"),
+        ])
+    #expect(
+      try fonts.runs("SwiftUI", families: [TestFonts.inter], weight: .semibold)
+        == [FontRegistry.Run(family: TestFonts.inter, text: "SwiftUI")])
+
+    // The four faces are each their own, and of the four the weight chooses its own: each weight's ink is its face's.
+    let text = "Hamburgefonstiv"
+    let weights: [PortableSwiftUI.FontWeight] = [.regular, .medium, .semibold, .bold]
+    let alone = try ["Regular", "Medium", "SemiBold", "Bold"].map { file in
+      let registry = try FontRegistry(missingGlyphs: .refused)
+      try registry.register(path: FontRegistry.bundledFontPath("Inter-\(file).ttf"), family: "one")
+      return ink(try image(frame(text, ["one"]), registry))
+    }
+    #expect(zip(alone, alone.dropFirst()).allSatisfy { $0 < $1 })
+    for (weight, faceInk) in zip(weights, alone) {
+      #expect(ink(try image(frame(text, [TestFonts.inter], weight: weight), fonts)) == faceInk)
+    }
+  }
+
+  /// A family of faces of different coverage answers for a character with the face that the weight chooses, the one
+  /// whose own weight is nearest. Every face used to be asked, so a character that one of them lacked was refused for
+  /// the whole family.
+  @Test func aFamilyAnswersWithTheFaceOfTheRequestedWeight() throws {
+    let fonts = try FontRegistry(missingGlyphs: .refused)
+    // Noto Sans Regular has the Latin characters and weighs 400; Noto Sans TC Bold has the Chinese ones and weighs 700.
+    let family = "two weights"
+    try fonts.register(path: TestFonts.path("NotoSans-Regular.ttf"), family: family)
+    try fonts.register(path: TestFonts.path("NotoSansTC-Bold.otf"), family: family)
+
+    func runs(_ text: String, _ weight: PortableSwiftUI.FontWeight) throws(FontError)
+      -> [FontRegistry.Run]
+    {
+      try fonts.runs(text, families: [family], weight: weight)
+    }
+    let latin = [FontRegistry.Run(family: family, text: "A")]
+    let chinese = [FontRegistry.Run(family: family, text: "你")]
+    // The regular face has A; the bold one, the only face with 你, is chosen for 600 and 700, the nearer weights.
+    #expect(try runs("A", .regular) == latin)
+    #expect(try runs("A", .medium) == latin)
+    #expect(try runs("你", .semibold) == chinese)
+    #expect(try runs("你", .bold) == chinese)
+    // 500 is as near 400 as 700, and Impeller takes the lighter face there: the one without 你.
+    #expect(throws: FontError.missingGlyph(scalars: ["U+4F60"], families: [family])) {
+      try runs("你", .medium)
+    }
+    // The chosen face lacks the character: refused, as the box Impeller would draw tells nobody.
+    #expect(throws: FontError.missingGlyph(scalars: ["U+4F60"], families: [family])) {
+      try runs("A你", .regular)
+    }
+    #expect(throws: FontError.missingGlyph(scalars: ["U+41"], families: [family])) {
+      try runs("A你", .semibold)
+    }
+    // A family after it takes what the first cannot draw.
+    try fonts.register(path: TestFonts.path("NotoSansTC-Regular.otf"), family: TestFonts.chinese)
+    #expect(
+      try fonts.runs("A你", families: [family, TestFonts.chinese], weight: .regular)
+        == [
+          FontRegistry.Run(family: family, text: "A"),
+          FontRegistry.Run(family: TestFonts.chinese, text: "你"),
+        ])
   }
 
   @Test func aFileThatIsNoFontIsRefused() throws {

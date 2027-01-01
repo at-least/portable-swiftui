@@ -1,3 +1,4 @@
+import Foundation
 import Impeller
 public import PortableSwiftUI
 
@@ -36,15 +37,31 @@ public final class FontRegistry {
     case drawnAsBoxes
   }
 
+  /// The family the static Inter 4.1 faces bundled with `PortableSwiftUIImpeller` are registered under by
+  /// `registerBundledInter()`.
+  public nonisolated static let interFamily = "Inter"
+
+  /// The cap height as a fraction of the font size, for a family whose faces say none in `OS/2`.
+  public nonisolated static let defaultCapHeightRatio = 0.72
+
   let missingGlyphs: MissingGlyphs
   let context: TypographyContext
-  private var coverage: [String: [CharacterCoverage]] = [:]
+  /// The faces of each family in the order they were registered, each with the weight its tables name.
+  private var coverage: [String: [Face]] = [:]
+  /// The cap height of each family as a fraction of the font size, from the first of its faces that says one in `OS/2`.
+  private var capHeightRatios: [String: Double] = [:]
   /// One of each face, as a `FontFile` stays mapped for ever.
-  private var files: [Face: FontFile] = [:]
+  private var files: [FaceKey: FontFile] = [:]
 
-  private struct Face: Hashable {
+  private struct FaceKey: Hashable {
     var path: String
     var index: Int
+  }
+
+  private struct Face {
+    /// `OS/2` `usWeightClass`: 400 regular, 700 bold.
+    var weight: Int
+    var characters: CharacterCoverage
   }
 
   public init(missingGlyphs: MissingGlyphs) throws {
@@ -55,12 +72,20 @@ public final class FontRegistry {
   /// Adds one face to `family`. Its weight is the one its own tables name; the faces of other weights are added to the
   /// same family by further calls. `faceIndex` is for a collection (.ttc).
   public func register(path: String, faceIndex: Int = 0, family: String) throws {
-    let face = Face(path: path, index: faceIndex)
-    let file = try files[face] ?? FontFile(path: path, faceIndex: faceIndex)
-    files[face] = file
-    let covered = try CharacterCoverage(file)
+    let key = FaceKey(path: path, index: faceIndex)
+    let file = try files[key] ?? FontFile(path: path, faceIndex: faceIndex)
+    files[key] = file
+    guard let weight = try file.weightClass() else {
+      throw ImpellerError.unusableFont(
+        path: path,
+        reason: "it has no OS/2 table naming its weight, so no weight of text can choose it")
+    }
+    let characters = try CharacterCoverage(file)
     try context.register(file, family: family)
-    coverage[family, default: []].append(covered)
+    coverage[family, default: []].append(Face(weight: Int(weight), characters: characters))
+    if capHeightRatios[family] == nil, let ratio = try file.capHeightRatio() {
+      capHeightRatios[family] = ratio
+    }
   }
 
   /// Finds the family among the machine's fonts and registers a face for each weight, under the family's own name.
@@ -71,20 +96,44 @@ public final class FontRegistry {
     }
   }
 
+  /// Registers the static Inter 4.1 faces bundled with `PortableSwiftUIImpeller` (Regular, Medium, SemiBold and Bold)
+  /// under `interFamily`.
+  public func registerBundledInter() throws {
+    for file in ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf"] {
+      try register(path: Self.bundledFontPath(file), family: Self.interFamily)
+    }
+  }
+
+  /// Where the resource bundle of `PortableSwiftUIImpeller` holds `file` of its `Fonts` folder: a plain folder of the
+  /// resources themselves on Linux and Windows, or the one its `resourceURL` names where the bundle has it further in.
+  public static func bundledFontPath(_ file: String) -> String {
+    (Bundle.module.resourceURL ?? Bundle.module.bundleURL)
+      .appending(path: "Fonts/\(file)", directoryHint: .notDirectory).path
+  }
+
+  /// The height of a capital letter in `family` as a fraction of the font size: `OS/2` `sCapHeight` over `head`
+  /// `unitsPerEm` of the first face registered under it that says both, or else `defaultCapHeightRatio`.
+  public func capHeightRatio(of family: String) -> Double {
+    capHeightRatios[family] ?? Self.defaultCapHeightRatio
+  }
+
   struct Run: Equatable {
     var family: String
     var text: String
   }
 
-  /// `text` divided where the family changes. A grapheme cluster is never divided.
-  func runs(_ text: String, families: [String]) throws(FontError) -> [Run] {
-    let choices = try families.map { family throws(FontError) in
-      guard let faces = coverage[family] else {
+  /// `text` divided where the family changes. A grapheme cluster is never divided. Each character takes the first family
+  /// of `families` that has it in the face that `weight` chooses, as `nearestFace(in:weight:)` says.
+  func runs(_ text: String, families: [String], weight: PortableSwiftUI.FontWeight)
+    throws(FontError) -> [Run]
+  {
+    let characters = try families.map { family throws(FontError) in
+      guard let faces = coverage[family], let face = nearestFace(in: faces, weight: weight) else {
         throw .unregisteredFamily(family, registered: coverage.keys.sorted())
       }
-      return (family: family, faces: faces)
+      return face.characters
     }
-    guard let first = choices.first else {
+    guard let first = families.first else {
       throw .unregisteredFamily("", registered: coverage.keys.sorted())
     }
     var runs: [Run] = []
@@ -92,22 +141,34 @@ public final class FontRegistry {
       let needed = character.unicodeScalars.filter {
         !$0.properties.isDefaultIgnorableCodePoint && !isControl($0)
       }
-      let choice = choices.first { choice in
-        choice.faces.allSatisfy { face in needed.allSatisfy(face.contains) }
-      }
+      let choice = zip(families, characters).first { _, covered in
+        needed.allSatisfy(covered.contains)
+      }?.0
       if choice == nil, missingGlyphs == .refused {
         let scalars = needed.map { "U+" + String($0.value, radix: 16, uppercase: true) }
         throw .missingGlyph(scalars: scalars, families: families)
       }
       // What has no glyph of its own, as a line break, stays with the run before it.
-      let family = needed.isEmpty ? runs.last?.family ?? first.family : (choice ?? first).family
+      let family = needed.isEmpty ? runs.last?.family ?? first : (choice ?? first)
       if runs.last?.family == family {
         runs[runs.count - 1].text.append(character)
       } else {
         runs.append(Run(family: family, text: String(character)))
       }
     }
-    return runs.isEmpty ? [Run(family: first.family, text: "")] : runs
+    return runs.isEmpty ? [Run(family: first, text: "")] : runs
+  }
+
+  /// The face of a family that draws text of `weight`: the one whose own weight is nearest, and of two as near the
+  /// lighter for 500 and the heavier for 400, 600 and 700, which is how Impeller chooses among the faces registered
+  /// under one family (`FontTests.aFamilyAnswersWithTheFaceOfTheRequestedWeight`). `nil` for a family of no face.
+  private func nearestFace(in faces: [Face], weight: PortableSwiftUI.FontWeight) -> Face? {
+    func distance(_ face: Face) -> Int { abs(face.weight - weight.rawValue) }
+    return faces.min { lhs, rhs in
+      let (left, right) = (distance(lhs), distance(rhs))
+      if left != right { return left < right }
+      return weight == .medium ? lhs.weight < rhs.weight : lhs.weight > rhs.weight
+    }
   }
 
   private func isControl(_ scalar: Unicode.Scalar) -> Bool {

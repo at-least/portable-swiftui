@@ -87,7 +87,7 @@ Stage 1W replaced SDL3 and X11 with `PortableSwiftUIPlatform` (pure Wayland + Im
 
 ### Decision: Impeller Option A (adopted)
 
-Stage 0 passed, so no fallback is taken: neither Skia behind a thin C shim, nor a custom 2D renderer on `SDL_GPU`, on which shaping, glyph atlases, vector paths, and blurs exceed the scope of this library. The repository now pins our own thin patched release from `at-least/impeller-natives` (`scripts/fetch-impeller.sh`, `one-gate.Dockerfile`), which adds letter spacing (`View.tracking(_:)`), `Paragraph.rects(forRange:)`, `ImpellerVulkanSwapchainUpdateSurfaceSize`, `nextSurface(timeoutNanoseconds:)`, offscreen `DisposeThreadLocalCachedResources()` cleanup (`FontMemoryTests.anOffscreenImageReleasesItsMemory`), and a null guard for `ImpellerMapping.on_release`.
+Stage 0 passed, so no fallback is taken: neither Skia behind a thin C shim, nor a custom 2D renderer on `SDL_GPU`, on which shaping, glyph atlases, vector paths, and blurs exceed the scope of this library. The repository now pins our own thin patched release from `at-least/impeller-natives` (`scripts/fetch-impeller.sh`, `one-gate.Dockerfile`), which adds letter spacing (`View.tracking(_:)`), `ImpellerVulkanSwapchainUpdateSurfaceSize`, and offscreen `DisposeThreadLocalCachedResources()` cleanup (`FontMemoryTests.anOffscreenImageReleasesItsMemory`); the fork is being stripped to these and 4x MSAA offscreen surfaces, and the three additions nothing needed (`ImpellerParagraphGetRectsForRange`, `ImpellerVulkanSwapchainAcquireNextSurfaceWithTimeoutNew`, a null guard for `ImpellerMapping.on_release`) have no wrapper here any more.
 
 ## 3. Stages 1-3
 

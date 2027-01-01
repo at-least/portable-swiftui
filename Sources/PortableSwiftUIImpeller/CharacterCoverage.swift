@@ -10,15 +10,10 @@ struct CharacterCoverage: Sendable {
     func unusable(_ reason: String) -> ImpellerError {
       .unusableFont(path: file.path, reason: reason)
     }
-    let face = try file.faceOffset()
-    let tables = Int(try file.uint16(at: face + 4))
-    let cmapTag: UInt32 = 0x636D_6170  // "cmap"
-    var cmap: Int?
-    for table in 0..<tables where try file.uint32(at: face + 12 + 16 * table) == cmapTag {
-      cmap = Int(try file.uint32(at: face + 12 + 16 * table + 8))
+    // "cmap".
+    guard let cmap = try file.tableOffset(0x636D_6170) else {
+      throw unusable("it has no cmap table")
     }
-    guard let cmap else { throw unusable("it has no cmap table") }
-
     // Format 12 holds all of Unicode and format 4 its first 65,536 characters; a font with both repeats those in 12.
     var (all, basic): (Int?, Int?)
     for record in 0..<Int(try file.uint16(at: cmap + 2)) {

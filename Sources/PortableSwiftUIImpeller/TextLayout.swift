@@ -16,7 +16,7 @@ public final class TextLayout {
     self.text = text
     let builder = try ParagraphBuilder(fonts.context)
     let paint = try Paint(Impeller.Color(style.color))
-    for run in try fonts.runs(text, families: style.families) {
+    for run in try fonts.runs(text, families: style.families, weight: style.weight) {
       let runStyle = try ParagraphStyle()
       runStyle.setForeground(paint)
       runStyle.setFontFamily(run.family)

@@ -55,15 +55,6 @@ public final class VulkanSwapchain {
     return unsafe WindowSurface(MainThreadHandle(created) { unsafe ImpellerSurfaceRelease($0) })
   }
 
-  /// The next surface to draw on, returning `nil` if no image becomes ready within `timeoutNanoseconds`.
-  public func nextSurface(timeoutNanoseconds: UInt64) -> WindowSurface? {
-    guard
-      let pointer = unsafe ImpellerVulkanSwapchainAcquireNextSurfaceWithTimeoutNew(
-        handle.pointer, timeoutNanoseconds)
-    else { return nil }
-    return unsafe WindowSurface(MainThreadHandle(pointer) { unsafe ImpellerSurfaceRelease($0) })
-  }
-
   /// A swapchain on a surface of VK_EXT_headless_surface, which leaves the size to the program as Wayland's does, for
   /// checks on a machine with no Wayland. The context has to be made with "VK_EXT_headless_surface".
   public static func headless(context: Context, size: PixelSize) throws(ImpellerError)

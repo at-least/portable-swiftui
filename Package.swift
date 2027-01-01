@@ -67,6 +67,7 @@ let package = Package(
         .target(name: "CFontconfig", condition: linux),
         .target(name: "CWin32Support", condition: windows),
       ],
+      resources: [.copy("Fonts")],
       swiftSettings: library),
     .target(
       name: "PortableSwiftUIPlatform",

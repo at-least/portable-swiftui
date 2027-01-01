@@ -149,6 +149,41 @@ public struct FontFile: Sendable {
     UInt32(try uint16(at: offset)) << 16 | UInt32(try uint16(at: offset + 2))
   }
 
+  /// Where the table of `tag` begins in the chosen face, or `nil` where the face has no such table.
+  ///
+  /// The face's table directory lies at its offset: 4 bytes of the version, `numTables`, 6 bytes of search data, then
+  /// `numTables` entries of 16 bytes, each the tag, a checksum, the offset and the length.
+  public func tableOffset(_ tag: UInt32) throws(ImpellerError) -> Int? {
+    let face = try faceOffset()
+    let tables = Int(try uint16(at: face + 4))
+    for table in 0..<tables {
+      let entry = face + 12 + 16 * table
+      if try uint32(at: entry) == tag { return Int(try uint32(at: entry + 8)) }
+    }
+    return nil
+  }
+
+  /// The weight the face names itself, `OS/2` `usWeightClass` (400 regular, 700 bold); `nil` where it has no `OS/2`
+  /// table.
+  public func weightClass() throws(ImpellerError) -> UInt16? {
+    guard let os2 = try tableOffset(0x4F53_2F32) else { return nil }  // "OS/2"
+    return try uint16(at: os2 + 4)
+  }
+
+  /// The height of a capital letter as a fraction of the font size: `OS/2` `sCapHeight` over `head` `unitsPerEm`.
+  ///
+  /// `nil` where the face has no `head` table or its `unitsPerEm` is 0, and where it has no `OS/2` table of version 2
+  /// or later whose `sCapHeight` is positive: nothing in it says how high a capital letter is.
+  public func capHeightRatio() throws(ImpellerError) -> Double? {
+    guard let head = try tableOffset(0x6865_6164) else { return nil }  // "head"
+    let unitsPerEm = try uint16(at: head + 18)
+    guard unitsPerEm > 0, let os2 = try tableOffset(0x4F53_2F32) else { return nil }  // "OS/2"
+    guard try uint16(at: os2) >= 2 else { return nil }
+    let capHeight = Int16(bitPattern: try uint16(at: os2 + 88))
+    guard capHeight > 0 else { return nil }
+    return Double(capHeight) / Double(unitsPerEm)
+  }
+
   private func requireBytes(_ count: Int, at offset: Int) throws(ImpellerError) {
     guard offset >= 0, offset <= byteCount - count else {
       throw .unusableFont(
@@ -156,8 +191,9 @@ public struct FontFile: Sendable {
     }
   }
 
-  /// Safe to pass `on_release: nil` with the pinned `at-least/impeller-natives` release, which guards the callback.
+  /// `on_release` is a no-op and not `nil`: the pages stay mapped for ever, as the type says, and upstream Impeller,
+  /// which calls the callback only where it is not null, is not leaned on for that.
   var mapping: ImpellerMapping {
-    unsafe ImpellerMapping(data: base, length: UInt64(byteCount), on_release: nil)
+    unsafe ImpellerMapping(data: base, length: UInt64(byteCount), on_release: { _ in })
   }
 }

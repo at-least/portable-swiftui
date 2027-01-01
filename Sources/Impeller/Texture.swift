@@ -15,8 +15,8 @@ public final class Texture: Sendable {
 
   /// Uploads tightly packed RGBA8888 pixels (width * height * 4 bytes, top row first).
   ///
-  /// Uses a real non-null `on_release` callback on `ImpellerMapping` because Impeller invokes it unconditionally
-  /// (possibly on a background thread once upload completes) and crashes if `on_release` is NULL.
+  /// `on_release` releases the heap copy of the pixels: Impeller calls it once the upload is done, possibly on a
+  /// background thread, and only where the callback is not null.
   public static func makeRGBA8888(
     context: Context,
     size: PixelSize,

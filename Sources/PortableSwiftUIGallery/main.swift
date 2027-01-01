@@ -7,14 +7,16 @@ import PortableSwiftUIPlatform
 @MainActor
 private func loadGalleryFonts() throws -> (registry: FontRegistry, families: [String]) {
   let registry = try FontRegistry(missingGlyphs: .drawnAsBoxes)
+  // The bundled Inter draws Latin text first; the machine's fonts answer for what it lacks.
+  try registry.registerBundledInter()
   #if os(Windows)
     try registry.registerSystemFamily("Segoe UI", weights: [.regular, .bold])
     try registry.registerSystemFamily("Segoe UI Emoji", weights: [.regular])
-    return (registry, ["Segoe UI", "Segoe UI Emoji"])
+    return (registry, [FontRegistry.interFamily, "Segoe UI", "Segoe UI Emoji"])
   #else
     try registry.registerSystemFamily("Noto Sans CJK TC", weights: [.regular, .bold])
     try registry.registerSystemFamily("Noto Color Emoji", weights: [.regular])
-    return (registry, ["Noto Sans CJK TC", "Noto Color Emoji"])
+    return (registry, [FontRegistry.interFamily, "Noto Sans CJK TC", "Noto Color Emoji"])
   #endif
 }
 
