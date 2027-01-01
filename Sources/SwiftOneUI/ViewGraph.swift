@@ -96,6 +96,19 @@ internal final class Node {
   var childOrder: [ChildSlotKey] = []
   var childrenByKey: [ChildSlotKey: Node] = [:]
 
+  /// What this node presents while the `.sheet` or `.popover` on it has `isPresented` true, and `nil` otherwise. It
+  /// is kept across the node's reconciles, as the one that finds `isPresented` false reads `onDismiss` from it.
+  var presentationSpec: PresentationNodeSpec?
+  /// The root of the subtree of what `presentationSpec` presents, mounted in a node of its own beside the node's
+  /// children so that the passes over `children` lay out, paint and walk the node's own content alone; the passes
+  /// that handle presentations visit it through `activePresentations(in:)`.
+  var presentedChild: Node?
+
+  /// Whether this node is showing content it presents.
+  var isPresenting: Bool {
+    presentationSpec != nil && presentedChild != nil
+  }
+
   var stateStorages: [any AnyStateStorage] = []
   let environmentBox = EnvironmentBox()
   var lastEnvironment = EnvironmentValues()
@@ -330,16 +343,91 @@ public final class ViewGraph {
   }
 
   /// Returns an immutable accessibility tree snapshot for `surfaceID`, or `nil` if the surface does not exist.
+  ///
+  /// While a sheet is presented, the window's one child is the modal container of the topmost sheet, holding the
+  /// sheet's controls in place of the ones behind it. A popover's controls are grouped under a container of their own
+  /// after those of the view it is attached to, as the ones behind a popover stay reachable.
   public func accessibilityTree(for surfaceID: SurfaceID) -> AccessibilityNode? {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return nil }
-    let children = collectAccessibilityNodes(from: root, in: entry)
     let rootInfo = AccessibilityInfo(
       role: .window,
       label: "",
       value: nil,
       bounds: root.frame,
       actions: [])
-    return AccessibilityNode(info: rootInfo, children: children)
+    if let sheet = activePresentations(in: root).last(where: { $0.spec.kind == .sheet }) {
+      let container = AccessibilityNode(
+        info: sheet.spec.containerAccessibilityInfo(bounds: sheet.content.frame),
+        children: collectAccessibilityNodes(from: sheet.content, in: entry))
+      return AccessibilityNode(info: rootInfo, children: [container])
+    }
+    return AccessibilityNode(
+      info: rootInfo, children: collectAccessibilityNodes(from: root, in: entry))
+  }
+
+  /// Every presentation showing content at or under `node`, in traversal order: a node as it is met, then its
+  /// children, then the content it presents. The last one is on top.
+  internal func activePresentations(in node: Node) -> [ActivePresentation] {
+    var presentations: [ActivePresentation] = []
+    collectPresentations(from: node, into: &presentations)
+    return presentations
+  }
+
+  private func collectPresentations(
+    from node: Node, into presentations: inout [ActivePresentation]
+  ) {
+    if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
+      presentations.append(ActivePresentation(node: node, spec: spec, content: presented))
+    }
+    for child in node.children {
+      collectPresentations(from: child, into: &presentations)
+    }
+    if let presented = node.presentedChild {
+      collectPresentations(from: presented, into: &presentations)
+    }
+  }
+
+  /// Mounts or re-reconciles `view`, the content a presentation on `node` presents, in the node's `presentedChild`:
+  /// a new node when there is none or the content is of another type, else the one there, so the content keeps its
+  /// `@State` across the reconciles of the node presenting it.
+  internal func reconcilePresented<Presented: View>(
+    _ view: Presented,
+    of node: Node,
+    environment: EnvironmentValues
+  ) {
+    let viewType = ObjectIdentifier(Presented.self)
+    let presented: Node
+    if let existing = node.presentedChild, existing.viewType == viewType {
+      presented = existing
+    } else {
+      unmountPresented(of: node)
+      presented = makeNode(
+        surfaceID: node.surfaceID,
+        parent: node,
+        depth: node.depth + 1,
+        viewType: viewType)
+      node.presentedChild = presented
+    }
+    reconcileView(view, in: presented, environment: environment)
+  }
+
+  /// Unmounts the content `node` presents, if it presents any, firing the `onDisappear` of its views.
+  internal func unmountPresented(of node: Node) {
+    guard let presented = node.presentedChild else { return }
+    node.presentedChild = nil
+    unmount(presented)
+  }
+
+  /// Dismisses the presentation `node` is showing, as `EnvironmentValues.dismiss`, Escape and a press outside a
+  /// popover do: `isPresented` is set to false, the content is unmounted, `onDismiss` runs, and the node is marked
+  /// dirty for its surface to be laid out again and the host woken. A node showing nothing is left alone.
+  internal func dismissPresentation(_ node: Node) {
+    guard node.isMounted, let spec = node.presentationSpec else { return }
+    node.presentationSpec = nil
+    spec.isPresented.wrappedValue = false
+    unmountPresented(of: node)
+    spec.onDismiss?()
+    markDirty(node)
   }
 
   // MARK: - Internal Reconciliation
@@ -455,6 +543,7 @@ public final class ViewGraph {
 
   internal func unmount(_ node: Node) {
     guard node.isMounted else { return }
+    unmountPresented(of: node)
     for key in node.childOrder {
       if let child = node.childrenByKey[key] {
         unmount(child)
@@ -589,7 +678,23 @@ public final class ViewGraph {
     }
   }
 
+  /// The accessibility nodes of `node` and what is under it, each presentation's content grouped under its container
+  /// after the nodes of the view it is attached to.
   private func collectAccessibilityNodes(
+    from node: Node,
+    in entry: SurfaceEntry
+  ) -> [AccessibilityNode] {
+    var nodes = collectOwnAccessibilityNodes(from: node, in: entry)
+    if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
+      nodes.append(
+        AccessibilityNode(
+          info: spec.containerAccessibilityInfo(bounds: presented.frame),
+          children: collectAccessibilityNodes(from: presented, in: entry)))
+    }
+    return nodes
+  }
+
+  private func collectOwnAccessibilityNodes(
     from node: Node,
     in entry: SurfaceEntry
   ) -> [AccessibilityNode] {

@@ -3,13 +3,25 @@ extension ViewGraph {
   /// Dispatches a pointer event through the surface's `PointerDispatcher`, invoking matched
   /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`.
   /// Marks the surface needing layout and wakes the host on hover or press transitions.
+  ///
+  /// The topmost presentation showing content takes the event first: one inside it reaches its controls alone; a
+  /// press outside a popover dismisses it and nothing else sees it; a press on a sheet's scrim reaches nothing and
+  /// leaves focus as it is.
   @discardableResult
   public func sendPointerEvent(surface id: SurfaceID, _ event: PointerEvent) -> [PointerAction] {
     guard let entry = surfaces[id], let root = entry.rootNode else { return [] }
+    let topmost = activePresentations(in: root).last
+    if let topmost, case .down = event, let position = pointerEventPosition(event),
+      topmost.isPressOutsidePopover(at: position)
+    {
+      dismissPresentation(topmost.node)
+      return []
+    }
+    let hitRoot = topmost?.content ?? root
     var tapActionsByID: [InteractionID: @MainActor () -> Void] = [:]
     var primitiveNodesByID: [InteractionID: Node] = [:]
     let target = buildHitTarget(
-      for: root,
+      for: hitRoot,
       tapActions: &tapActionsByID,
       primitiveNodes: &primitiveNodesByID)
     let tree = HitTestTree(roots: [target])
@@ -21,7 +33,9 @@ extension ViewGraph {
     let wasUncaptured = previousCaptured == nil
 
     let actions = entry.pointerDispatcher.dispatch(event, in: tree)
-    if wasUncaptured, case .down(.primary, let position, _) = event {
+    if wasUncaptured, case .down(.primary, let position, _) = event,
+      !(topmost?.isOnScrim(at: position) ?? false)
+    {
       if let hitID = tree.hitTest(position) {
         if let hitNode = primitiveNodesByID[hitID],
           let spec = hitNode.primitiveSpec,
@@ -31,7 +45,7 @@ extension ViewGraph {
           _ = entry.focusManager.focus(hitID)
         }
       } else if !hitsDisabledControl(
-        at: position, in: root, ancestorClip: nil, ancestorDisabled: false)
+        at: position, in: hitRoot, ancestorClip: nil, ancestorDisabled: false)
       {
         _ = entry.focusManager.clearFocus()
       }
@@ -55,6 +69,16 @@ extension ViewGraph {
       wakeHost()
     }
     return actions
+  }
+
+  /// The position a move, press or release event happened at; `nil` for a cancel or a leave.
+  private func pointerEventPosition(_ event: PointerEvent) -> Point? {
+    switch event {
+    case .move(let position, _), .down(_, let position, _), .up(_, let position, _):
+      return position
+    case .cancel, .leave:
+      return nil
+    }
   }
 
   /// Dispatches a keyboard key to `surfaceID`. `Tab` and `Shift-Tab` advance focus around the
@@ -156,7 +180,8 @@ extension ViewGraph {
     surfaces[surfaceID]?.animationTicker.isAnimating ?? false
   }
 
-  /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent.
+  /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent, the content every sheet
+  /// and popover presents included.
   public func mountedNodeCount(for surfaceID: SurfaceID) -> Int {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return 0 }
     return countMountedNodes(from: root)
@@ -186,11 +211,15 @@ extension ViewGraph {
       animationValues: entry.animationValues)
   }
 
+  /// Brings the surface's pointer dispatcher and focus ring in step with the tree as laid out. While a presentation
+  /// shows content, both cover the content of the topmost one alone: what is behind it is neither hovered nor focused,
+  /// and the text input that was focused is told by `handleTextInputEnded()` that it no longer is.
   internal func reconcileInteractions(for entry: SurfaceEntry, root: Node) {
+    let hitRoot = activePresentations(in: root).last?.content ?? root
     var tapActionsByID: [InteractionID: @MainActor () -> Void] = [:]
     var primitiveNodesByID: [InteractionID: Node] = [:]
     let target = buildHitTarget(
-      for: root,
+      for: hitRoot,
       tapActions: &tapActionsByID,
       primitiveNodes: &primitiveNodesByID)
     let hitTree = HitTestTree(roots: [target])
@@ -200,9 +229,11 @@ extension ViewGraph {
     }
 
     var focusRing: [FocusNode] = []
-    buildFocusRing(for: root, into: &focusRing)
+    buildFocusRing(for: hitRoot, into: &focusRing)
     entry.focusManager.windowAppearsActive = entry.environment.appearsActive
-    _ = entry.focusManager.setRing(focusRing)
+    if let change = entry.focusManager.setRing(focusRing) {
+      notifyTextInputFocusEnded(for: change.previous, in: entry)
+    }
   }
 
   internal func buildHitTarget(
@@ -291,6 +322,8 @@ extension ViewGraph {
     }
   }
 
+  /// The node of the primitive whose interaction ID is `targetID`, at or under `node`, in the content a
+  /// presentation under `node` presents too, or `nil` when there is none.
   internal func findNode(withPrimitiveID targetID: InteractionID, in node: Node) -> Node? {
     if node.primitiveSpec != nil && primitiveInteractionID(for: node) == targetID {
       return node
@@ -299,6 +332,9 @@ extension ViewGraph {
       if let found = findNode(withPrimitiveID: targetID, in: child) {
         return found
       }
+    }
+    if let presented = node.presentedChild {
+      return findNode(withPrimitiveID: targetID, in: presented)
     }
     return nil
   }
@@ -352,6 +388,7 @@ extension ViewGraph {
   }
 
   private func countMountedNodes(from node: Node) -> Int {
-    node.children.reduce(1) { $0 + countMountedNodes(from: $1) }
+    let presented = node.presentedChild.map { countMountedNodes(from: $0) } ?? 0
+    return node.children.reduce(1 + presented) { $0 + countMountedNodes(from: $1) }
   }
 }
