@@ -497,7 +497,7 @@ struct MenuTests {
       #expect(
         delete == Rect(x: popover.x, y: popover.y + 49, width: popover.width, height: 22), scheme)
 
-      // The button is drawn pressed while its menu is open: its bezel, half a point inside its bounds, in the
+      // The button is drawn pressed while its menu is open: its bezel, the whole of its bounds, in the
       // pressed fill of its appearance (SequoiaButtonVisualTests holds the colors).
       let pressedFill =
         theme.colorScheme == .light
@@ -505,7 +505,7 @@ struct MenuTests {
         : Color(red: 120 / 255.0, green: 120 / 255.0, blue: 120 / 255.0)
       let material = SequoiaMaterialSurface().style(for: .popover, theme: theme)
       #expect(
-        squircleFills(of: pressedFill, in: ops) == [SequoiaButtonRenderer.bezelRect(for: trigger)],
+        squircleFills(of: pressedFill, in: ops) == [trigger],
         scheme)
       // The material of the popover role at the panel's corner radius: one shadow, the blur and the hairline.
       var shadows = 0
@@ -681,10 +681,10 @@ struct MenuTests {
     let options = try #require(findNode("Options", in: tree)).info.bounds
     let button = try #require(findNode(role: .button, value: "collapsed", in: tree)).info.bounds
     let metrics = SequoiaTheme.light.metrics(for: .regular)
-    // The chrome is at least the control's height, with the control's padding on either side of the label.
-    #expect(button.height >= metrics.height)
-    #expect(options.x == button.x + metrics.horizontalPadding)
-    #expect(button.width == options.width + 4 + 8 + metrics.horizontalPadding * 2)
+    // The chrome is at least a button's height, with a button's padding on either side of the label.
+    #expect(button.height >= metrics.buttonHeight)
+    #expect(options.x == button.x + metrics.buttonHorizontalPadding)
+    #expect(button.width == options.width + 4 + 8 + metrics.buttonHorizontalPadding * 2)
 
     // A click on the label opens the menu, and picking the item runs it.
     click(graph, surface: surface, at: center(of: options), timestamp: 0)

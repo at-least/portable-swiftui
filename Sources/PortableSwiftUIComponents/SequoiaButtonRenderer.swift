@@ -12,31 +12,18 @@ public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
 
 /// Pure-Swift renderer for macOS 15 Sequoia push buttons, emitting `[DrawOp]` and `AccessibilityInfo`.
 ///
-/// The bezel, the fill with its inner border and its shadow, is painted half a point inside the top and the bottom of
-/// a frame at least 20 pt tall, centered in it, and the focus ring goes around the bezel; the frame stays the
-/// accessibility bounds and the title's capitals are centered in the bezel. The colors are the sRGB ones measured of
-/// macOS 15.7.7, Light and Dark. In a window that is not active a prominent button is painted as a bordered one.
+/// The bezel, the fill with its inner border, fills the whole frame, with its shadow below it and the focus ring around
+/// it; the title's capitals are centered in it. The colors are the sRGB ones measured of macOS 15.7.7, Light and Dark.
+/// In a window that is not active a prominent button is painted as a bordered one.
 public struct SequoiaButtonRenderer: Sendable {
   public init() {}
-
-  /// How far the bezel lies inside the top and the bottom of a frame tall enough for it.
-  public static let bezelInset: Double = 0.5
-
-  /// The shortest frame whose bezel is inset; a shorter one is its own bezel.
-  public static let bezelInsetMinimumHeight: Double = 20
 
   /// The width of the inner border of every bezel that has one.
   public static let borderWidth: Double = 0.5
 
-  /// The rect of the bezel: `frame`, inset by `bezelInset` at the top and the bottom where it is at least
-  /// `bezelInsetMinimumHeight` tall, and `frame` itself where it is shorter.
+  /// The rect of the bezel: the whole of `frame`, as macOS 15.7.7 paints a push button as tall as it lays it out.
   public static func bezelRect(for frame: Rect) -> Rect {
-    guard frame.height >= bezelInsetMinimumHeight else { return frame }
-    return Rect(
-      x: frame.x,
-      y: frame.y + bezelInset,
-      width: frame.width,
-      height: frame.height - bezelInset * 2)
+    frame
   }
 
   /// Draws the button titled `title` in `frame`, the title's capital letters centered in the bezel by what
@@ -117,8 +104,8 @@ public struct SequoiaButtonRenderer: Sendable {
         size: metrics.fontSize,
         weight: titleWeight(for: style, role: role),
         color: look.textColor)
-      let textX = frame.x + metrics.horizontalPadding
-      let textWidth = max(0, frame.width - metrics.horizontalPadding * 2)
+      let textX = frame.x + metrics.buttonHorizontalPadding
+      let textWidth = max(0, frame.width - metrics.buttonHorizontalPadding * 2)
       let textMetrics = textMeasurer.measureMetrics(title, style: textStyle, proposedWidth: nil)
       let textY =
         bezelRect.y + (bezelRect.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
@@ -136,10 +123,10 @@ public struct SequoiaButtonRenderer: Sendable {
     return RenderedControl(drawOps: ops, accessibility: accessibility)
   }
 
-  /// The weight of the title: semibold on a prominent button of either role, as its width is measured too, and
-  /// regular on a bordered or plain one.
+  /// The weight of the title, as its width is measured too: regular whatever the style and the role, as macOS 15.7.7
+  /// writes a prominent button's title too.
   public func titleWeight(for style: SequoiaButtonStyle, role: ButtonRole? = nil) -> FontWeight {
-    style == .borderedProminent ? .semibold : .regular
+    .regular
   }
 
   // MARK: - What a button is painted with

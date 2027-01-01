@@ -79,7 +79,7 @@ struct SliderControl: CustomPrimitiveView {
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 160.0
-    return Size(width: width, height: max(metrics.height, metrics.sliderKnobDiameter))
+    return Size(width: width, height: metrics.sliderHeight)
   }
 
   func draw(

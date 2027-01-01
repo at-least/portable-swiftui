@@ -1,6 +1,7 @@
 public import PortableSwiftUI
 
-/// A declarative macOS 15 Sequoia radio group backed by `SequoiaRadioGroupRenderer`.
+/// A declarative macOS 15 Sequoia radio group backed by `SequoiaRadioGroupRenderer`. Its options stand `spacing` apart:
+/// of a vertical group each is as wide as the widest, and of a horizontal one as wide as its own label asks.
 @MainActor
 public struct RadioGroup: CustomPrimitiveView {
   public var label: String
@@ -9,6 +10,7 @@ public struct RadioGroup: CustomPrimitiveView {
   public var axis: SequoiaRadioAxis
   public var spacing: Double
 
+  @Environment(\.self) private var environment
   @State private var pressedID: String?
   @State private var measurerBox = TextMeasurerBox()
 
@@ -37,32 +39,22 @@ public struct RadioGroup: CustomPrimitiveView {
     guard !options.isEmpty else { return Size(width: 0, height: 0) }
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
-    let textStyle = TextStyle(
-      families: theme.typography.families,
-      size: metrics.fontSize,
-      weight: .regular,
-      color: theme.colors.labelPrimary)
     let gap = max(0, spacing)
-    let itemHeight = metrics.height
-    let maxItemWidth =
-      options.map { option -> Double in
-        if option.label.isEmpty {
-          return metrics.checkboxSize
-        }
-        let width = textMeasurer.measure(option.label, style: textStyle, proposedWidth: nil).width
-        return metrics.checkboxSize + 6.0 + width
-      }.max() ?? 0
-    let totalGap = gap * Double(max(0, options.count - 1))
+    let itemWidths = options.map { option in
+      SequoiaRadioRenderer().width(
+        of: option.label, size: environment.controlSize, theme: theme, textMeasurer: textMeasurer)
+    }
+    let totalGap = gap * Double(options.count - 1)
 
     switch axis {
     case .vertical:
       return Size(
-        width: maxItemWidth,
-        height: Double(options.count) * itemHeight + totalGap)
+        width: itemWidths.max() ?? 0,
+        height: Double(options.count) * metrics.radioHeight + totalGap)
     case .horizontal:
       return Size(
-        width: Double(options.count) * maxItemWidth + totalGap,
-        height: itemHeight)
+        width: itemWidths.reduce(0, +) + totalGap,
+        height: metrics.radioHeight)
     }
   }
 
@@ -111,15 +103,14 @@ public struct RadioGroup: CustomPrimitiveView {
   }
 
   public func handlePointer(_ action: PointerAction, in frame: Rect) {
-    let renderer = SequoiaRadioGroupRenderer()
     switch action {
     case .pressed(_, .primary, let position, _):
-      pressedID = enabledOptionID(at: position, in: frame, renderer: renderer)
+      pressedID = enabledOptionID(at: position, in: frame)
     case .dragged(_, .primary, let position, let isInside):
-      pressedID = isInside ? enabledOptionID(at: position, in: frame, renderer: renderer) : nil
+      pressedID = isInside ? enabledOptionID(at: position, in: frame) : nil
     case .clicked(_, .primary, let position, _):
       pressedID = nil
-      if let optionID = enabledOptionID(at: position, in: frame, renderer: renderer) {
+      if let optionID = enabledOptionID(at: position, in: frame) {
         selection.wrappedValue = optionID
       }
     case .released(_, .primary, _, _), .cancelled(_, .primary):
@@ -147,23 +138,13 @@ public struct RadioGroup: CustomPrimitiveView {
     return true
   }
 
-  private func enabledOptionID(
-    at position: Point,
-    in frame: Rect,
-    renderer: SequoiaRadioGroupRenderer
-  ) -> String? {
-    guard
-      let index = renderer.optionIndex(
-        at: position,
-        count: options.count,
-        axis: axis,
-        spacing: spacing,
-        in: frame),
-      options.indices.contains(index),
-      !options[index].isDisabled
-    else {
-      return nil
+  private func enabledOptionID(at position: Point, in frame: Rect) -> String? {
+    let rects = SequoiaRadioGroupRenderer().optionRects(
+      of: options, axis: axis, spacing: spacing, size: environment.controlSize, in: frame,
+      theme: resolvedSequoiaTheme(in: environment), textMeasurer: measurerBox.measurer)
+    for (option, rect) in zip(options, rects) where rect.contains(position) {
+      return option.isDisabled ? nil : option.id
     }
-    return options[index].id
+    return nil
   }
 }

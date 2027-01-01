@@ -497,7 +497,8 @@ struct PickerTests {
     #expect(label.info.bounds.maxY <= group.info.bounds.y)
     #expect(label.info.bounds.x == group.info.bounds.x)
     let rects = SequoiaRadioGroupRenderer().optionRects(
-      count: 3, axis: .vertical, spacing: 6, in: group.info.bounds)
+      of: flavorTitles.map { SequoiaRadioOption(id: $0, label: $0) }, axis: .vertical, spacing: 6,
+      in: group.info.bounds, textMeasurer: FixedWidthTextMeasurer())
 
     _ = mounted.click(at: center(of: rects[1]))
     #expect(selection.value == "vanilla")
@@ -902,7 +903,8 @@ struct PickerTests {
       Picker("Flavor", selection: radio.binding, content: optionalOptions).pickerStyle(.radioGroup))
     let radioGroup = try #require(findNode(role: .group, label: "Flavor", in: radioMounted.tree))
     let radioRects = SequoiaRadioGroupRenderer().optionRects(
-      count: 2, axis: .vertical, spacing: 6, in: radioGroup.info.bounds)
+      of: ["None", "Chocolate"].map { SequoiaRadioOption(id: $0, label: $0) }, axis: .vertical,
+      spacing: 6, in: radioGroup.info.bounds, textMeasurer: FixedWidthTextMeasurer())
     _ = radioMounted.click(at: center(of: radioRects[1]))
     #expect(radio.value == "chip")
 
