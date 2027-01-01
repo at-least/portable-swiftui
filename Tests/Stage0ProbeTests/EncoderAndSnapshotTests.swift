@@ -117,7 +117,7 @@ struct EncoderAndSnapshotTests {
     #expect(midShadow > nearBottom)
     #expect(farEdge >= midShadow)
 
-    try SnapshotBaselines.verifyShared(image, named: "sequoia-blur-shadow")
+    try SnapshotBaselines.verifyPlatform(image, named: "sequoia-blur-shadow")
   }
 
   @Test func `in-window backdrop blur mixes underlying colors across boundary`() throws {
@@ -155,7 +155,7 @@ struct EncoderAndSnapshotTests {
     #expect(blurredLeftOfSeam.blue > outsideLeft.blue + 40)
     #expect(blurredRightOfSeam.red > outsideRight.red + 40)
 
-    try SnapshotBaselines.verifyShared(image, named: "backdrop-blur")
+    try SnapshotBaselines.verifyPlatform(image, named: "backdrop-blur")
   }
 
   @Test func `saveLayer applies group opacity without interior bleed-through`() throws {
@@ -279,17 +279,20 @@ struct EncoderAndSnapshotTests {
     try SnapshotBaselines.verifyPlatform(image, named: "sequoia-composite-card")
   }
 
-  /// Text is rasterized by the system's own font engine, so each system keeps its own copy of the same six text
-  /// baselines. One that a system lacks fails there alone, on that system's run only, so both sets are held to the
-  /// same names here, on both systems.
-  @Test func `per-system text baselines cover the same set on Linux and Windows`() throws {
+  /// Each system keeps its own copy of the same eight baselines: the six with text in them, which the system's
+  /// own font engine rasterizes, and the two with a Gaussian blur in them, which the system's Mesa `lavapipe`
+  /// filters differently on Debian 13 and on the Windows VM. One that a system lacks fails there alone, on
+  /// that system's run only, so both sets are held to the same names here, on both systems.
+  @Test func `per-system baselines cover the same set of eight on Linux and Windows`() throws {
     #expect(Machine.platformName == (Machine.isLinux ? "linux" : "windows"))
     #expect(SnapshotBaselines.platformDirectory.lastPathComponent == Machine.platformName)
     #expect(
       SnapshotBaselines.platformDirectory.deletingLastPathComponent()
         == SnapshotBaselines.sharedDirectory)
 
-    let textBaselineNames = [
+    let platformBaselineNames = [
+      "backdrop-blur",
+      "sequoia-blur-shadow",
       "sequoia-composite-card",
       "stage1-declarative-card",
       "stage2-sequoia-dark",
@@ -308,8 +311,9 @@ struct EncoderAndSnapshotTests {
       .map { $0.deletingPathExtension().lastPathComponent }
       .sorted()
       #expect(
-        present == textBaselineNames,
-        "Snapshots/\(system)/ holds the six text baselines, and only them")
+        present == platformBaselineNames,
+        "Snapshots/\(system)/ holds the eight per-system baselines, six text and two MSAA Gaussian-blur, and only them"
+      )
       for name in present {
         let url = directory.appending(path: "\(name).png")
         let bytes = try Data(contentsOf: url)

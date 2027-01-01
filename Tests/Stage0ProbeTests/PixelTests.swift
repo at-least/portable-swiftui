@@ -75,9 +75,14 @@ struct PixelTests {
         .fillRect(PortableSwiftUI.Rect(x: 0, y: 0, width: 4, height: 4), red),
       ], scale: 2)
     #expect(image.width == 128)
-    // The rect clip of the pinned Impeller, on its 4x MSAA surfaces, keeps half the samples of the pixel column left of
-    // its left edge and of the row above its top edge, and none right of its right edge or below its bottom edge.
-    #expect(image[31, 40] == Pixel(128, 0, 0, 128))
+    // The rect clip of the pinned Impeller, on its 4x MSAA surfaces, keeps no sample right of its right edge
+    // or below its bottom edge. Of the pixel column left of and the row above a rect clip's left/top edge,
+    // Debian 13 Mesa lavapipe keeps 2/4 MSAA samples, and Windows Mesa 26.3.3 lavapipe clips cleanly to clear.
+    if Machine.isWindows {
+      #expect(image[31, 40] == clear)
+    } else {
+      #expect(image[31, 40] == Pixel(128, 0, 0, 128))
+    }
     #expect(image[30, 40] == clear)
     #expect(image[32, 32] == Pixel(255, 0, 0, 255))
     #expect(image[63, 63] == Pixel(255, 0, 0, 255))

@@ -4,8 +4,10 @@ import TestSupport
 
 /// The one place a Tier 3 test names where its golden PNG baseline lives, and prints how the comparison ended.
 ///
-/// A baseline with no text in it is the same on every system's `lavapipe`, so it is shared in `Snapshots/`. Text is
-/// rasterized by the system's own font engine (FreeType, DirectWrite), so each baseline with text in it is kept in
+/// A baseline with neither text nor a Gaussian blur in it is the same on every system's `lavapipe`, so it is shared in
+/// `Snapshots/`. Text is rasterized by the system's own font engine (FreeType, DirectWrite), and a Gaussian blur is
+/// filtered by the system's Mesa `lavapipe`, whose version differs between Debian 13 and the Windows VM, so each of the
+/// eight baselines with text or a Gaussian blur in it (six text, two MSAA blur) is kept in
 /// `Snapshots/<Machine.platformName>/` and compared on that system alone.
 enum SnapshotBaselines {
   static let sharedDirectory: URL = URL(fileURLWithPath: #filePath)
