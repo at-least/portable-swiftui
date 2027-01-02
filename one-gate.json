@@ -196,7 +196,7 @@
         {
           "step": "stage-0-probes",
           "why": "PLAN.md, section 2 and Stage 1W: each probe has its budget in its test",
-          "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"] },
+          "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"], "one-at-a-time": true },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller", "VK_LOADER_DRIVERS_SELECT": "lvp_icd*" },
           "reads": ["Package.swift", "Sources", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,

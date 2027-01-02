@@ -8,7 +8,10 @@ import Testing
 /// What a frame drawn with no window looks like on `lavapipe` at the four scales a window has: the multisampling of the
 /// pinned Impeller, the hairline of `innerBorder`, the device pixels `SceneEncoder` puts edges on, and the pixels a
 /// window and an offscreen frame of one size agree on.
+// Serialized: each case makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at once
+// exhaust the memory of `windows-2022`.
 @MainActor
+@Suite(.serialized)
 struct PixelSnappingTests {
   private static let scales = [1.0, 1.25, 1.5, 2.0]
   private static let black = Color(red: 0, green: 0, blue: 0)
