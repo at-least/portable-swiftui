@@ -11,7 +11,8 @@ extension App {
     do {
       // Before the display is asked for: an `init` that ends the program itself needs none.
       let app = Self()
-      let launcher = try AppLauncher()
+      // The environment variables as they are at the launch.
+      let launcher = try AppLauncher(environment: environmentOfProgram())
       try launcher.openWindows(of: app)
       try launcher.run()
     } catch {
@@ -40,10 +41,56 @@ package enum OpenWindowError: Error, Equatable, CustomStringConvertible {
   package var description: String {
     switch self {
     case .noScene(let app, let id, let valueType):
-      "openWindow(\([id.map { "id: \"\($0)\"" }, valueType.map { "value: \($0)" }].compactMap(\.self).joined(separator: ", "))) "
-        + "names no scene of \(app); declare in its body a Window, WindowGroup or Settings of that id"
-        + (valueType.map { ", as a WindowGroup(for: \($0).self)" } ?? "")
+      let named = id.map { "id: \"\($0)\"" }
+      let found = [named, valueType.map { "value: \($0)" }].compactMap(\.self).joined(
+        separator: ", ")
+      let group = [named, valueType.map { "for: \($0).self" }].compactMap(\.self).joined(
+        separator: ", ")
+      // `Settings` takes no `id`: its scene is "settings" always.
+      let wanted =
+        if valueType != nil {
+          "a WindowGroup(\(group))"
+        } else if id == "settings" {
+          "a Settings scene"
+        } else {
+          "a Window or a WindowGroup of that id"
+        }
+      return "openWindow(\(found)) names no scene of \(app); declare in its body \(wanted)"
     }
+  }
+}
+
+/// Runs the work of each `openWindow` in a task of its own, until the app is ending: at the first work that fails, or
+/// when `end()` is called. Work that has not run by then does not run.
+@MainActor
+package final class OpenWindowSchedule {
+  /// What the first `openWindow` to fail failed by.
+  package private(set) var failure: (any Error)?
+  private var hasEnded = false
+  private let stop: @MainActor () -> Void
+
+  /// `stop` is called once, by the first `fail(_:)` before the end.
+  package init(stop: @escaping @MainActor () -> Void) {
+    self.stop = stop
+  }
+
+  /// Runs `work` later, as a view calls `openWindow` while an event is dispatched to it, where no window is to be made.
+  @discardableResult
+  package func schedule(_ work: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    Task { @MainActor in
+      if !self.hasEnded { work() }
+    }
+  }
+
+  package func fail(_ error: any Error) {
+    guard !hasEnded else { return }
+    failure = error
+    end()
+    stop()
+  }
+
+  package func end() {
+    hasEnded = true
   }
 }
 
@@ -215,17 +262,17 @@ package final class AppLauncher {
   /// The windows opened at a launch, closed ones too, for a probe to name by their index.
   private var launchHosts: [ViewWindowHost] = []
   private var apps: [SceneWindows<ViewWindowHost>] = []
-  /// What an `openWindow` failed by, which ends `run()`.
-  private var openFailure: (any Error)?
+  /// Where the work of an `openWindow` runs; what it failed by ends `run()`.
+  private let openWork: OpenWindowSchedule
 
-  package init() throws {
+  /// `environment` holds the program's environment variables.
+  package init(environment: [String: String]) throws {
     let (fonts, families) = try FontRegistry.withSystemFallbacks()
     let application = try Application(fonts: fonts)
     self.application = application
     application.stopsAfterLastWindowCloses = true
     fontFamilies = families
-    // The environment variables as they are at the launch.
-    let environment = environmentOfProgram()
+    openWork = OpenWindowSchedule(stop: { [weak application] in application?.stop() })
     services = AppServices(
       appStorageStore: try AppStorageStore(
         fileURL: AppStorageStore.defaultConfigURL(
@@ -233,8 +280,7 @@ package final class AppLauncher {
       sceneStorageStore: try SceneStorageStore(
         fileURL: AppServices.sceneStorageURL(
           appName: Self.programName, environment: environment)),
-      // There is no platform handler yet: `DesktopNotificationCommand` builds commands and nothing runs them.
-      desktopNotificationHandler: .noop,
+      desktopNotificationHandler: .system(environment: environment),
       fileDialogHandler: Self.platformFileDialogHandler,
       clipboard: Clipboard(
         read: { [weak application] in application?.clipboard ?? "" },
@@ -245,12 +291,8 @@ package final class AppLauncher {
   package func openWindows<A: App>(of app: A) throws {
     let windows = SceneWindows<ViewWindowHost>(
       app: "\(A.self)", untitled: Self.programName, scenes: try Self.scenes(of: app),
-      // A view calls `openWindow` while an event is dispatched to it, where no window is to be made.
-      schedule: { work in Task { @MainActor in work() } },
-      fail: { [weak self] error in
-        self?.openFailure = error
-        self?.application.stop()
-      },
+      schedule: { [openWork] work in openWork.schedule(work) },
+      fail: { [openWork] error in openWork.fail(error) },
       make: { [unowned self] window, presented, openWindow in
         try makeHost(window, presented: presented, openWindow: openWindow)
       })
@@ -272,8 +314,8 @@ package final class AppLauncher {
         openWindow: openWindow))
     host.onModifiersChanged = { [weak host] modifiers in
       guard let host else { return }
-      host.graph.updateSurfaceEnvironment(host.surfaceID) {
-        $0.pressedKeyModifiers = Self.primitiveModifiers(from: modifiers)
+      if Self.setPressedModifiers(modifiers, in: host.graph, surface: host.surfaceID) {
+        host.window.setNeedsDisplay()
       }
     }
     setScenePhase(of: host, isFocused: host.window.chromeState.isFocused)
@@ -329,9 +371,21 @@ package final class AppLauncher {
     return result
   }
 
+  /// Puts the modifier keys held in the environment of `surface` and rebuilds the views that read them, so that the
+  /// event dispatched next finds them. Whether a view was rebuilt.
+  package static func setPressedModifiers(
+    _ modifiers: KeyModifiers, in graph: ViewGraph, surface: SurfaceID
+  ) -> Bool {
+    graph.updateSurfaceEnvironment(surface) {
+      $0.pressedKeyModifiers = primitiveModifiers(from: modifiers)
+    }
+    return !graph.update().isEmpty
+  }
+
   package func run() throws {
+    defer { openWork.end() }
     try application.run()
-    if let openFailure { throw openFailure }
+    if let failure = openWork.failure { throw failure }
   }
 
   /// Closes the window opened as the `index`th at a launch, as its red button does: for a probe, which has no pointer.

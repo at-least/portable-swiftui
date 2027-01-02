@@ -282,10 +282,21 @@ struct SwiftUIAppTests {
         .noScene(app: "ScenesApp", id: nil, valueType: "Double"),
       ])
     #expect(windows.handles.count == 4)
+    let opening = "names no scene of ScenesApp; declare in its body"
     #expect(
-      failures.all.first?.description
-        == "openWindow(id: \"nowhere\") names no scene of ScenesApp; declare in its body a Window, WindowGroup or "
-        + "Settings of that id")
+      failures.all.map(\.description) == [
+        "openWindow(id: \"nowhere\") \(opening) a Window or a WindowGroup of that id",
+        "openWindow(id: \"number\", value: String) \(opening) a WindowGroup(id: \"number\", for: String.self)",
+        "openWindow(value: Double) \(opening) a WindowGroup(for: Double.self)",
+      ])
+  }
+
+  @Test func aMissingSettingsSceneIsAskedForAsOne() {
+    let missing = OpenWindowError.noScene(app: "Plain", id: "settings", valueType: nil)
+    #expect(
+      missing.description
+        == "openWindow(id: \"settings\") names no scene of Plain; declare in its body a Settings scene"
+    )
   }
 
   @Test func aViewOpensAWindowThroughItsEnvironment() throws {
@@ -302,5 +313,95 @@ struct SwiftUIAppTests {
     #expect(windows.handles.map(\.title) == ["Main"])
     later.run()
     #expect(windows.handles.map(\.title) == ["Main", "About"])
+  }
+}
+
+private struct Fruit: Identifiable {
+  let id: Int
+  var name: String
+}
+
+@MainActor
+private final class Chosen {
+  var ids: Set<Int> = []
+}
+
+private struct Failed: Error, Equatable {
+  var number: Int
+}
+
+private struct DataOnlyApp: App {
+  var body: some Scene {
+    WindowGroup(for: Int.self) { @MainActor $number in Text("number \(number ?? 0)") }
+    WindowGroup("Names", for: String.self) { @MainActor $name in Text(name ?? "nobody") }
+  }
+}
+
+@MainActor
+struct AppLauncherWorkTests {
+  @Test func aClickRightAfterShiftIsHeldExtendsTheSelectionOfAList() throws {
+    let chosen = Chosen()
+    let fruits = ["Ada", "Bo", "Cy"].enumerated().map { Fruit(id: $0.offset, name: $0.element) }
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      List(fruits, selection: Binding(get: { chosen.ids }, set: { chosen.ids = $0 })) { fruit in
+        Text(fruit.name)
+      })
+    let size = Size(width: 200, height: 200)
+    _ = graph.render(surface: surface, in: size)
+    func rect(of label: String, in node: AccessibilityNode) -> Rect? {
+      node.info.label == label
+        ? node.info.bounds : node.children.lazy.compactMap { rect(of: label, in: $0) }.first
+    }
+    func click(_ label: String) throws {
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      let bounds = try #require(rect(of: label, in: tree))
+      let point = Point(x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2)
+      _ = graph.sendPointerEvent(
+        surface: surface, .down(button: .primary, position: point, timestamp: 0))
+      _ = graph.sendPointerEvent(
+        surface: surface, .up(button: .primary, position: point, timestamp: 0.1))
+    }
+    try click("Ada")
+    _ = graph.render(surface: surface, in: size)
+    #expect(chosen.ids == [0])
+    // No frame is drawn between the key and the click.
+    _ = AppLauncher.setPressedModifiers(.shift, in: graph, surface: surface)
+    try click("Cy")
+    #expect(chosen.ids == [0, 1, 2])
+  }
+
+  @Test func theFirstOpenWindowThatFailsStopsTheAppAndNoLaterWorkRuns() async {
+    var stops = 0
+    var ran: [Int] = []
+    let schedule = OpenWindowSchedule(stop: { stops += 1 })
+    let first = schedule.schedule { schedule.fail(Failed(number: 1)) }
+    let second = schedule.schedule {
+      ran.append(2)
+      schedule.fail(Failed(number: 2))
+    }
+    await first.value
+    await second.value
+    #expect(ran.isEmpty)
+    #expect(stops == 1)
+    #expect(schedule.failure as? Failed == Failed(number: 1))
+  }
+
+  @Test func workScheduledBeforeTheEndDoesNotRunAfterIt() async {
+    var ran = false
+    let schedule = OpenWindowSchedule(stop: {})
+    let work = schedule.schedule { ran = true }
+    schedule.end()
+    await work.value
+    #expect(!ran)
+  }
+
+  @Test func aWindowGroupOfATypeAndNoIDIsOpenedByAValueOfIt() throws {
+    let windows = try launched(DataOnlyApp())
+    windows.action(value: 7)
+    windows.action(value: 7)
+    windows.action(value: "Ada")
+    #expect(windows.handles.map(\.title) == ["program", "Names", "program", "Names"])
+    #expect(windows.handles.map(\.text) == ["number 0", "nobody", "number 7", "Ada"])
   }
 }

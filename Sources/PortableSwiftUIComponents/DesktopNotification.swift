@@ -1,6 +1,5 @@
 public import Foundation
 public import PortableSwiftUI
-import Synchronization
 
 // MARK: - Request
 
@@ -83,12 +82,15 @@ public struct DesktopNotificationRequest: Hashable, Sendable {
 
 /// Why a desktop notification was not shown or withdrawn.
 public enum DesktopNotificationError: Error, Hashable, Sendable, CustomStringConvertible {
-  /// The request names nothing: `reason` says what was found in `DesktopNotificationRequest.id` and what is wanted.
+  /// The request is refused: its `id` names nothing, or its toast is too long. `reason` says what was found and what is
+  /// wanted.
   case invalidRequest(reason: String)
   /// `limit` calls of the handler are in flight, the most it keeps (`DesktopNotificationHandler.limitingInFlight(to:)`).
   case tooManyInFlight(limit: Int)
-  /// The platform could not show or withdraw the notification: `reason` says what it said.
+  /// The platform could not show the notification: `reason` says what it said.
   case deliveryFailed(reason: String)
+  /// The platform could not withdraw the notification: `reason` says what it said.
+  case withdrawalFailed(reason: String)
 
   public var description: String {
     switch self {
@@ -99,6 +101,8 @@ public enum DesktopNotificationError: Error, Hashable, Sendable, CustomStringCon
         + "the environment that keeps more (DesktopNotificationHandler.limitingInFlight(to:))"
     case .deliveryFailed(let reason):
       "the notification was not delivered: \(reason)"
+    case .withdrawalFailed(let reason):
+      "the notification was not withdrawn: \(reason)"
     }
   }
 }
@@ -126,44 +130,236 @@ public struct DesktopNotificationHandler: Sendable {
 
   /// A handler that keeps at most `limit` calls of this one in flight, `deliver` and `withdraw` alike: a call made
   /// while that many are in flight throws `DesktopNotificationError.tooManyInFlight(limit:)` and this handler is not
-  /// asked, and one that ended, well or ill, makes room for the next. The count is this handler's alone, kept under a
-  /// `Mutex` as calls come from any task.
+  /// asked, and one that ended, well or ill, makes room for the next. The count is this handler's alone.
   public func limitingInFlight(to limit: Int = 8) -> DesktopNotificationHandler {
     let inFlight = InFlightCalls(limit: limit)
     return DesktopNotificationHandler(
       deliver: { request in
-        try inFlight.enter()
-        defer { inFlight.leave() }
-        try await self.deliver(request)
+        try await inFlight.run { try await self.deliver(request) }
       },
       withdraw: { id in
-        try inFlight.enter()
-        defer { inFlight.leave() }
-        try await self.withdraw(id)
+        try await inFlight.run { try await self.withdraw(id) }
       })
   }
 }
 
-/// How many calls of a handler are in flight, for one that bounds them: the count alone is read and written under the
-/// `Mutex`, and nothing slow is done while it is held.
-private final class InFlightCalls: Sendable {
+/// How many calls of a handler are in flight, for one that bounds them.
+private actor InFlightCalls {
   private let limit: Int
-  private let count = Mutex(0)
+  private var count = 0
 
   init(limit: Int) {
     self.limit = limit
   }
 
-  /// Counts one call more, or refuses where `limit` are in flight.
-  func enter() throws {
-    try count.withLock { count in
-      guard count < limit else { throw DesktopNotificationError.tooManyInFlight(limit: limit) }
-      count += 1
-    }
+  /// Runs `call` counted as one in flight, or refuses it where `limit` are.
+  func run(_ call: @Sendable () async throws -> Void) async throws {
+    guard count < limit else { throw DesktopNotificationError.tooManyInFlight(limit: limit) }
+    count += 1
+    defer { count -= 1 }
+    try await call()
+  }
+}
+
+// MARK: - System
+
+extension DesktopNotificationHandler {
+  /// The notifications of the desktop: on Linux the freedesktop daemon of the session, asked by `gdbus`, and on Windows
+  /// a toast, shown by Windows PowerShell under its own name. Each program is run with `environment`, one at a time in
+  /// the order of the calls, and killed where it has not ended within `timeout`; at most 8 calls are in flight
+  /// (`limitingInFlight(to:)`). What fails is thrown as `deliveryFailed` or `withdrawalFailed`.
+  ///
+  /// A request delivered under the id of one that is shown takes its place. On Linux the daemon names a notification by
+  /// an id of its own, which this handler keeps for the `remembering` ids delivered last: `withdraw` of any other id,
+  /// as of one delivered by an earlier run of the app, does nothing.
+  package static func system(
+    environment: [String: String], timeout: Duration = .seconds(10), remembering: Int = 1024
+  ) -> DesktopNotificationHandler {
+    let notifier = SystemNotifier(
+      environment: environment, timeout: timeout, remembering: remembering)
+    return DesktopNotificationHandler(
+      deliver: { request in try await notifier.deliver(request) },
+      withdraw: { id in try await notifier.withdraw(id) }
+    ).limitingInFlight()
+  }
+}
+
+/// Runs the programs of `DesktopNotificationHandler.system(environment:timeout:remembering:)`.
+private actor SystemNotifier {
+  private let environment: [String: String]
+  private let timeout: Duration
+  private let remembering: Int
+  /// The daemon's id of each notification shown, the one delivered last at the end.
+  private var shown: [(id: String, daemonID: UInt32)] = []
+  /// Ends when the call made last has ended.
+  private var lastCall: Task<Void, Never>?
+
+  /// How much of what a program wrote is read.
+  private let outputLimit = 4096
+
+  init(environment: [String: String], timeout: Duration, remembering: Int) {
+    self.environment = environment
+    self.timeout = timeout
+    self.remembering = remembering
   }
 
-  func leave() {
-    count.withLock { $0 -= 1 }
+  func deliver(_ request: DesktopNotificationRequest) async throws {
+    try DesktopNotificationRequest.validateID(request.id)
+    try await inTurn { try await self.show(request) }
+  }
+
+  func withdraw(_ id: String) async throws {
+    try DesktopNotificationRequest.validateID(id)
+    try await inTurn { try await self.takeAway(id) }
+  }
+
+  /// Runs `call` after every call made before it, so that a withdrawal finds what a delivery before it showed.
+  private func inTurn(_ call: @escaping @Sendable () async throws -> Void) async throws {
+    let previous = lastCall
+    let mine = Task {
+      await previous?.value
+      try await call()
+    }
+    lastCall = Task { _ = await mine.result }
+    try await mine.value
+  }
+
+  private func show(_ request: DesktopNotificationRequest) async throws {
+    #if os(Windows)
+      let call = try DesktopNotificationCommand.toastShow(
+        request, systemRoot: systemRoot(DesktopNotificationError.deliveryFailed))
+      _ = try await run(
+        call.command, named: "powershell", variables: call.variables,
+        failure: DesktopNotificationError.deliveryFailed)
+    #else
+      let replaced = shown.first { $0.id == request.id }?.daemonID
+      let output = try await run(
+        DesktopNotificationCommand.gdbusNotify(request, replacing: replaced ?? 0), named: "gdbus",
+        failure: DesktopNotificationError.deliveryFailed)
+      let answer = output.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard answer.hasPrefix("(uint32 "), answer.hasSuffix(",)"),
+        let daemonID = UInt32(answer.dropFirst("(uint32 ".count).dropLast(",)".count))
+      else {
+        throw DesktopNotificationError.deliveryFailed(
+          reason:
+            "gdbus answered \(String(reflecting: answer)) to Notify where (uint32 N,) was wanted")
+      }
+      shown.removeAll { $0.id == request.id }
+      shown.append((request.id, daemonID))
+      shown.removeFirst(max(0, shown.count - remembering))
+    #endif
+  }
+
+  private func takeAway(_ id: String) async throws {
+    #if os(Windows)
+      let call = try DesktopNotificationCommand.toastRemove(
+        id: id, systemRoot: systemRoot(DesktopNotificationError.withdrawalFailed))
+      _ = try await run(
+        call.command, named: "powershell", variables: call.variables,
+        failure: DesktopNotificationError.withdrawalFailed)
+    #else
+      guard let daemonID = shown.first(where: { $0.id == id })?.daemonID else { return }
+      _ = try await run(
+        DesktopNotificationCommand.gdbusCloseNotification(daemonID: daemonID), named: "gdbus",
+        failure: DesktopNotificationError.withdrawalFailed)
+      shown.removeAll { $0.id == id }
+    #endif
+  }
+
+  private func systemRoot(_ failure: (String) -> DesktopNotificationError) throws -> String {
+    guard let root = windowsSystemRoot(in: environment) else {
+      let found = windowsEnvironmentValue("SystemRoot", in: environment)
+      throw failure(
+        "powershell is looked for under SystemRoot, which is \(found.map { String(reflecting: $0) } ?? "not set"); "
+          + "start the app with SystemRoot an absolute path, as C:\\Windows")
+    }
+    return root
+  }
+
+  /// What `command` wrote on standard output, where it ended with status 0 in time. The output goes to files, so that a
+  /// process the program leaves behind holds no read up.
+  private func run(
+    _ command: DesktopNotificationCommand, named name: String, variables: [String: String] = [:],
+    failure: (String) -> DesktopNotificationError
+  ) async throws -> String {
+    let files = FileManager.default
+    let base = files.temporaryDirectory.appending(path: "notification-\(UUID().uuidString)")
+    let outputURL = base.appendingPathExtension("out")
+    let errorURL = base.appendingPathExtension("err")
+    defer {
+      try? files.removeItem(at: outputURL)
+      try? files.removeItem(at: errorURL)
+    }
+    let output: FileHandle
+    let errors: FileHandle
+    do {
+      try Data().write(to: outputURL)
+      try Data().write(to: errorURL)
+      output = try FileHandle(forWritingTo: outputURL)
+      errors = try FileHandle(forWritingTo: errorURL)
+    } catch {
+      throw failure("the files for the output of \(name) were not made: \(error)")
+    }
+    defer {
+      try? output.close()
+      try? errors.close()
+    }
+
+    let process = Process()
+    process.executableURL = command.executable
+    process.arguments = command.arguments
+    process.environment = environment.merging(variables) { _, added in added }
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = errors
+    // It starts once this call waits for the program below, so the program is running when it first looks.
+    let deadline = Task {
+      do {
+        try await Task.sleep(for: timeout)
+      } catch {
+        return false
+      }
+      guard process.isRunning else { return false }
+      #if os(Windows)
+        process.terminate()
+      #else
+        kill(process.processIdentifier, SIGKILL)
+      #endif
+      return true
+    }
+    let status: Int32
+    do {
+      status = try await withCheckedThrowingContinuation { continuation in
+        process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+        do {
+          try process.run()
+        } catch {
+          process.terminationHandler = nil
+          continuation.resume(throwing: error)
+        }
+      }
+    } catch {
+      deadline.cancel()
+      throw failure("\(name) was not started: \(error)")
+    }
+    deadline.cancel()
+    if await deadline.value {
+      throw failure("\(name) did not end within \(timeout) and was killed")
+    }
+    func head(of url: URL) throws -> String {
+      do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        return String(decoding: try handle.read(upToCount: outputLimit) ?? Data(), as: UTF8.self)
+      } catch {
+        throw failure("the output of \(name) was not read: \(error)")
+      }
+    }
+    guard status == 0 else {
+      let said = try head(of: errorURL).trimmingCharacters(in: .whitespacesAndNewlines)
+      throw failure("\(name) ended with status \(status): \(said)")
+    }
+    return try head(of: outputURL)
   }
 }
 
@@ -243,13 +439,14 @@ public struct DesktopNotificationCommand: Hashable, Sendable {
   /// Every parameter is written as the text format of a GVariant of the method's type, which `gdbus` sends as it is
   /// whether or not the daemon answers `Introspect`: a bare `0` or `[]` is sent as an `int32` or a string where it
   /// cannot. The strings are quoted, with a backslash, a quote, a line feed and a tab escaped; `app_name` and `app_icon`
-  /// are empty; `replaces_id` is `uint32 0`; there is no action and no hint; and `expire_timeout` is `int32 -1`, the
+  /// are empty; `replaces_id` is `daemonID`, the notification this one takes the place of, or `uint32 0`; there is no
+  /// action and no hint; and `expire_timeout` is `int32 -1`, the
   /// daemon's own. The title is the summary and the body the body, under the subtitle as its first line where there is
   /// one that is not empty. Control characters are taken out first (`DesktopNotificationRequest.withoutControlCharacters`)
   /// and `--` ends the options, so that no parameter is read as one.
-  public static func gdbusNotify(_ request: DesktopNotificationRequest) throws
-    -> DesktopNotificationCommand
-  {
+  public static func gdbusNotify(
+    _ request: DesktopNotificationRequest, replacing daemonID: UInt32 = 0
+  ) throws -> DesktopNotificationCommand {
     try DesktopNotificationRequest.validateID(request.id)
     let text = request.withoutControlCharacters
     var body = text.body
@@ -259,7 +456,7 @@ public struct DesktopNotificationCommand: Hashable, Sendable {
     return gdbus(
       method: "Notify",
       parameters: [
-        gvariantString(""), "uint32 0", gvariantString(""),
+        gvariantString(""), "uint32 \(daemonID)", gvariantString(""),
         gvariantString(text.title), gvariantString(body),
         "@as []", "@a{sv} {}", "int32 -1",
       ])
@@ -286,6 +483,78 @@ public struct DesktopNotificationCommand: Hashable, Sendable {
     return "<toast><visual><binding template=\"ToastGeneric\">"
       + lines.map { "<text>\($0)</text>" }.joined()
       + "</binding></visual></toast>"
+  }
+
+  /// The application a toast is shown as: Windows shows toasts only of an application it knows, and knows Windows
+  /// PowerShell by this id without anything written to the registry.
+  private static let toastApplication =
+    #"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"#
+  private static let toastGroup = "PortableSwiftUI"
+
+  /// Windows: the command that shows the toast of `toastXML(_:)` under the tag of `request.id`, and the environment
+  /// variables it reads the toast from: no text of a request is part of the script.
+  package static func toastShow(
+    _ request: DesktopNotificationRequest, systemRoot: String
+  ) throws -> (command: DesktopNotificationCommand, variables: [String: String]) {
+    let xml = try toastXML(request)
+    // An environment variable holds 32,767 UTF-16 code units at most.
+    let limit = 32_000
+    guard xml.utf16.count <= limit else {
+      throw DesktopNotificationError.invalidRequest(
+        reason:
+          "the toast is \(xml.utf16.count) UTF-16 code units, over the limit of \(limit); shorten its text"
+      )
+    }
+    let script = """
+      $ErrorActionPreference = 'Stop'
+      [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+      $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
+      $xml.LoadXml($env:PORTABLE_SWIFTUI_TOAST_XML)
+      $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+      $toast.Tag = $env:PORTABLE_SWIFTUI_TOAST_TAG
+      $toast.Group = '\(toastGroup)'
+      [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('\(toastApplication)').Show($toast)
+      """
+    return (
+      powershell(script, systemRoot: systemRoot),
+      ["PORTABLE_SWIFTUI_TOAST_XML": xml, "PORTABLE_SWIFTUI_TOAST_TAG": toastTag(request.id)]
+    )
+  }
+
+  /// Windows: the command that takes the toast of `id` away, from the screen and from the notification center.
+  package static func toastRemove(
+    id: String, systemRoot: String
+  ) throws -> (command: DesktopNotificationCommand, variables: [String: String]) {
+    try DesktopNotificationRequest.validateID(id)
+    let script = """
+      $ErrorActionPreference = 'Stop'
+      [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($env:PORTABLE_SWIFTUI_TOAST_TAG, '\(toastGroup)', '\(toastApplication)')
+      """
+    return (
+      powershell(script, systemRoot: systemRoot), ["PORTABLE_SWIFTUI_TOAST_TAG": toastTag(id)]
+    )
+  }
+
+  /// A tag holds 64 characters at most, and an id any number: the tag is the 64-bit FNV-1a hash of the id.
+  private static func toastTag(_ id: String) -> String {
+    let hash = id.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) {
+      ($0 ^ UInt64($1)) &* 0x100_0000_01b3
+    }
+    return String(hash, radix: 16)
+  }
+
+  /// Windows PowerShell of `systemRoot` running `script`, given as UTF-16 in base64, which no quoting rule changes.
+  private static func powershell(_ script: String, systemRoot: String) -> DesktopNotificationCommand
+  {
+    let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+    return DesktopNotificationCommand(
+      executable: URL(filePath: "\(systemRoot)\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+      arguments: [
+        "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand",
+        encoded.base64EncodedString(),
+      ])
   }
 
   /// `gdbus call` on the session bus, asking the freedesktop notification daemon for `method` of its interface with
@@ -321,14 +590,17 @@ public struct DesktopNotificationCommand: Hashable, Sendable {
   private static func xmlText(_ text: String) -> String {
     var escaped = ""
     escaped.reserveCapacity(text.utf8.count)
-    for character in text {
-      switch character {
+    // By scalar: a `&` or `<` that a combining mark follows is one `Character` with it, which is neither.
+    for scalar in text.unicodeScalars {
+      switch scalar {
       case "&": escaped += "&amp;"
       case "<": escaped += "&lt;"
       case ">": escaped += "&gt;"
       case "\"": escaped += "&quot;"
       case "'": escaped += "&apos;"
-      default: escaped.append(character)
+      // Noncharacters that XML does not hold, not even as a reference.
+      case "\u{FFFE}", "\u{FFFF}": break
+      default: escaped.unicodeScalars.append(scalar)
       }
     }
     return escaped
