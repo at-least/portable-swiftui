@@ -366,6 +366,25 @@ struct NamedCoordinateSpaceTests {
     let proxy = try #require(proxies.values.last)
     #expect(proxy.frame(in: .named("behind")) == proxy.frame(in: .global))
   }
+
+  @Test(arguments: [2.0, -1.0])
+  func `a point in a named space under a scale is in the space's own points`(scale: Double) {
+    let tapped = Log<Point>()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        Box(width: 40, height: 10)
+        Box(width: 40, height: 30)
+          .onTapGesture(count: 1, coordinateSpace: .named("panel")) { tapped.values.append($0) }
+      }
+      .coordinateSpace(name: "panel")
+      .scaleEffect(scale))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    // The panel is 40 by 40, its point (20, 20) at the surface's middle; the click is on its point (10, 35).
+    let click = Point(x: 50 - 10 * scale, y: 50 + 15 * scale)
+    #expect(graph.sendPointerClick(surface: surface, at: click))
+    #expect(tapped.values == [Point(x: 10, y: 35)])
+  }
 }
 
 @Suite

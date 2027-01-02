@@ -98,6 +98,16 @@ struct PointerStyleTests {
     let surface = graph.addSurface(block(100).pointerStyle(.link))
     _ = graph.render(surface: surface, in: canvas)
     #expect(graph.activePointerStyle(surface: surface, at: center) == .link)
+    for given: PointerStyle? in [nil, .crosshair, nil] {
+      graph.updateSurface(surface, with: block(100).pointerStyle(given))
+      _ = graph.render(surface: surface, in: canvas)
+      #expect(graph.activePointerStyle(surface: surface, at: center) == given)
+    }
+    graph.updateSurface(surface, with: block(100).pointerStyle(.link))
+    _ = graph.render(surface: surface, in: canvas)
+    graph.updateSurface(surface, with: block(100))
+    _ = graph.render(surface: surface, in: canvas)
+    #expect(graph.activePointerStyle(surface: surface, at: center) == nil)
     graph.removeSurface(surface)
     #expect(graph.activePointerStyle(surface: surface, at: center) == nil)
   }

@@ -277,8 +277,8 @@ extension ViewGraph {
   /// The surface point `point` in `space`, the space `GeometryProxy.frame(in:)` places `node` in. `.global` is the
   /// surface's own. `.local` is the view's own, its origin at the view's and its points unscaled by a `.scaleEffect`
   /// inside it, as `SecondaryClickPlaces.viewLocalPoint` is. `.named` is the space a `.coordinateSpace(name:)` on the
-  /// nearest view around names, whose origin that view is drawn at on the surface; a name no view around carries gives
-  /// the surface's.
+  /// nearest view around names, whose origin that view is drawn at on the surface and whose points a `.scaleEffect`
+  /// leaves unscaled; a name no view around carries gives the surface's.
   internal func surfacePoint(_ point: Point, in space: CoordinateSpace, of node: Node) -> Point {
     switch space {
     case .global:
@@ -287,11 +287,8 @@ extension ViewGraph {
       let drawn = node.drawnNode
       let layout = drawn.surfaceTransform.unapplied(to: point)
       return Point(x: layout.x - drawn.frame.x, y: layout.y - drawn.frame.y)
-    case .namedSpace:
-      let proxy = geometryProxy(of: node)
-      let global = proxy.frame(in: .global)
-      let inSpace = proxy.frame(in: space)
-      return Point(x: point.x - global.x + inSpace.x, y: point.y - global.y + inSpace.y)
+    case .namedSpace(let name):
+      return geometryProxy(of: node).point(drawnAt: point, inNamed: name)
     }
   }
 }
@@ -300,7 +297,7 @@ extension ViewGraph {
 
 /// A view that has the graph recognize a gesture on what it stands aside for, as `.gesture(_:)` and
 /// `.simultaneousGesture(_:)` do, and `onTapGesture(count:coordinateSpace:perform:)`, which is a tap gesture. It lays
-/// its `content` out, draws it and reads it to assistive technology as without it.
+/// its `content` out and draws it as without it. Assistive technology reads it as `Node.isClickedOnce` says.
 @MainActor
 struct GestureView<Content: View>: View {
   var content: Content
@@ -491,9 +488,10 @@ extension ViewGraph {
   private func endTaps(
     of press: GesturePress, at position: Point, time: Double, in entry: SurfaceEntry, hitRoot: Node
   ) {
+    // A view is released inside where it or a view in it draws the point, as `appendFrontmostNodes` takes a press.
     let inside = nodes(at: position, in: hitRoot) { _ in true }
     let taps = press.taps.filter { tap in
-      tap.node.isShown && inside.contains { $0 === tap.node }
+      tap.node.isShown && inside.contains { $0.isAtOrUnder(tap.node) }
     }
     guard let innermost = taps.first else {
       entry.tapStreak = nil

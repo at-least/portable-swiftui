@@ -62,6 +62,12 @@ public struct GeometryProxy: Equatable, Sendable {
       return space.frame(drawnAt: globalFrame)
     }
   }
+
+  /// The point of `coordinateSpace` that the surface draws at `point`. A name no view around the view carries gives
+  /// `point` itself.
+  func point(drawnAt point: Point, inNamed name: CoordinateSpaceName) -> Point {
+    namedSpaces[name]?.point(drawnAt: point) ?? point
+  }
 }
 
 /// Where the surface draws a named space: the point it draws the space's origin at, and how much it scales it by.
@@ -70,16 +76,23 @@ private struct PlacedSpace: Equatable, Sendable {
   var scaleX: Double
   var scaleY: Double
 
-  /// The rectangle of this space that the surface draws at `rect`. An axis scaled by 0 draws every point at one place,
+  /// The point of this space that the surface draws at `point`. An axis scaled by 0 draws every point at one place,
   /// and is taken as not scaled.
+  func point(drawnAt point: Point) -> Point {
+    Point(
+      x: (point.x - origin.x) / (scaleX == 0 ? 1 : scaleX),
+      y: (point.y - origin.y) / (scaleY == 0 ? 1 : scaleY))
+  }
+
+  /// The rectangle of this space that the surface draws at `rect`.
   func frame(drawnAt rect: Rect) -> Rect {
-    let x = (rect.x - origin.x) / (scaleX == 0 ? 1 : scaleX)
-    let y = (rect.y - origin.y) / (scaleY == 0 ? 1 : scaleY)
+    let corner = point(drawnAt: Point(x: rect.x, y: rect.y))
     let width = rect.width / (scaleX == 0 ? 1 : scaleX)
     let height = rect.height / (scaleY == 0 ? 1 : scaleY)
     // A negative scale draws the leading edge of the space at the trailing edge of `rect`.
     return Rect(
-      x: x + min(0, width), y: y + min(0, height), width: abs(width), height: abs(height))
+      x: corner.x + min(0, width), y: corner.y + min(0, height), width: abs(width),
+      height: abs(height))
   }
 }
 
