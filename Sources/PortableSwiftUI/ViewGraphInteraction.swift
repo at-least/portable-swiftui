@@ -324,6 +324,11 @@ extension ViewGraph {
       for node in exitingPrimitives(in: entry) {
         primitiveNodesByID[primitiveInteractionID(for: node)] = node
       }
+      // As is a control that was hidden, which stays mounted.
+      for targetID in reconcileActions.map(pointerActionTargetID)
+      where primitiveNodesByID[targetID] == nil {
+        primitiveNodesByID[targetID] = hiddenNode(withPrimitiveID: targetID, in: root)
+      }
       deliverPointerActions(reconcileActions, primitiveNodes: primitiveNodesByID, tapActions: [:])
     }
 
@@ -334,6 +339,17 @@ extension ViewGraph {
       notifyTextInputFocusEnded(for: change.previous, in: entry)
     }
     exitNoLongerHovered(in: entry, root: root)
+  }
+
+  /// The node of the primitive whose interaction ID is `targetID` among those at or under `node` that are hidden.
+  private func hiddenNode(withPrimitiveID targetID: InteractionID, in node: Node) -> Node? {
+    if node.isHiddenMounted { return findNode(withPrimitiveID: targetID, in: node) }
+    for child in node.children + [node.presentedChild].compactMap(\.self) {
+      if let found = hiddenNode(withPrimitiveID: targetID, in: child) {
+        return found
+      }
+    }
+    return nil
   }
 
   private func deliverPointerActions(
@@ -376,7 +392,7 @@ extension ViewGraph {
           isEnabled: node.lastEnvironment.isEnabled,
           isFocusable: true))
     }
-    for child in node.children {
+    for child in node.shownChildren {
       buildFocusRing(for: child, into: &ring)
     }
   }
@@ -427,7 +443,7 @@ extension ViewGraph {
     {
       return true
     }
-    for child in node.children
+    for child in node.shownChildren
     where hitsDisabledControl(
       at: position,
       in: child,
@@ -576,7 +592,7 @@ extension ViewGraph {
     if node.hoverAction != nil, node.drawnBounds.contains(position) {
       hovered.append(node)
     }
-    for child in node.children {
+    for child in node.shownChildren {
       appendHoveredNodes(
         at: position, in: child, ancestorClip: effectiveClip, ancestorDisabled: isDisabled,
         into: &hovered)

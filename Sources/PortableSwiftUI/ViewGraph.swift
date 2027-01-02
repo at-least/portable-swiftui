@@ -84,6 +84,8 @@ internal final class Node {
   var isMounting = true
   /// Whether the node is at or under an exiting node, and stays as last drawn.
   var isFrozen = false
+  /// Whether the node and all under it stay mounted while they are not shown, as `hiddenMounted(_:)` says.
+  var isHiddenMounted = false
   /// What the node's primitive drew last. A frozen one draws it again, as what its bindings read may be gone.
   var drawnOps: [DrawOp] = []
   var needsRebuild = false
@@ -193,6 +195,12 @@ internal final class Node {
 
   var children: [Node] {
     childOrder.compactMap { childrenByKey[$0] }
+  }
+
+  /// The children on screen, which every pass that lays out, draws, finds or reads what is shown goes through: none
+  /// of a hidden node, and no hidden one. A pass over all that is mounted, shown or not, reads `children`.
+  var shownChildren: [Node] {
+    isHiddenMounted ? [] : children.filter { !$0.isHiddenMounted }
   }
 
   func resetTransientSpecs() {
@@ -590,7 +598,7 @@ public final class ViewGraph {
   private func collectOwnPresentations(
     from node: Node, into presentations: inout [ActivePresentation]
   ) {
-    for child in node.children {
+    for child in node.shownChildren {
       collectOwnPresentations(from: child, into: &presentations)
     }
     if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
@@ -627,14 +635,20 @@ public final class ViewGraph {
   /// once the content is unmounted no pass finds it, and the layout that clears its focus could not reach it.
   internal func unmountPresented(of node: Node) {
     guard let presented = node.presentedChild else { return }
+    releaseFocus(under: presented)
+    node.presentedChild = nil
+    unmount(presented)
+  }
+
+  /// Takes the focus from the primitive at or under `node` that holds it, if one does, telling its text input first, by
+  /// `handleTextInputEnded()`, that it is no longer the input method's.
+  internal func releaseFocus(under node: Node) {
     if let entry = surfaces[node.surfaceID], let focusedID = entry.focusManager.focusedID,
-      findNode(withPrimitiveID: focusedID, in: presented) != nil
+      findNode(withPrimitiveID: focusedID, in: node) != nil
     {
       notifyTextInputFocusEnded(for: focusedID, in: entry)
       entry.focusManager.clearFocus()
     }
-    node.presentedChild = nil
-    unmount(presented)
   }
 
   /// Dismisses the presentation `node` is showing, as `EnvironmentValues.dismiss`, Escape and a press outside a
@@ -1051,6 +1065,7 @@ public final class ViewGraph {
       current.primitiveSpec == nil,
       current.childOrder.count == 1,
       let onlyChild = current.childrenByKey[current.childOrder[0]],
+      !onlyChild.isHiddenMounted,
       !onlyChild.accessibilityOverride.isEmpty
     {
       override = override.merged(over: onlyChild.accessibilityOverride)
@@ -1059,7 +1074,7 @@ public final class ViewGraph {
     }
     if override.isHidden { return [] }
 
-    let childElements = current.children.flatMap {
+    let childElements = current.shownChildren.flatMap {
       collectAccessibilityElements(from: $0, in: entry)
     }
     let press: Set<AccessibilityAction> = current.tapAction == nil ? [] : [.press]

@@ -80,16 +80,15 @@ public struct SequoiaProgressRenderer: Sendable {
   private static let spinnerEdgeInset = 1.0
 
   /// Draws the progress view labelled `label` as a spinner centered in `frame`, as large as the shorter side of it:
-  /// `spinnerTickCount` radial ticks, rounded, one every 45 degrees from its top, clockwise, the spinner's own size at
-  /// `size` being `spinnerDiameter(for:)` on a side. Indeterminate, the ticks' opacities step from the leading one
+  /// `spinnerTickCount` radial ticks, rounded, one every 45 degrees from its top, clockwise; a `ProgressView` sizes
+  /// `frame` to `spinnerDiameter(for:)` of its control size on a side. Indeterminate, the ticks' opacities step from the leading one
   /// back around the circle as `phase` turns, clockwise; determinate, the first ticks up to the fraction are in the
   /// filled color and the others in the unfilled track's, from the top clockwise. In a window that is not active the
-  /// filled color is the inactive track's. The colors are `SequoiaTrackColors`', of the bar. `size` changes nothing
-  /// here, as `frame`, which a `ProgressView` sizes by it, says how large the spinner is; an empty frame has no ticks.
+  /// filled color is the inactive track's. The colors are `SequoiaTrackColors`', of the bar. An empty frame has no
+  /// ticks.
   public func renderCircular(
     label: String,
     value: SequoiaProgressValue,
-    size: ControlSize = .regular,
     appearsActive: Bool = true,
     frame: Rect,
     theme: SequoiaTheme = .light

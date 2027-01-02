@@ -65,7 +65,7 @@ private func preferenceValue<Key: PreferenceKey>(of key: Key.Type, under node: N
     return value
   }
   var result: Key.Value?
-  for child in node.children {
+  for child in node.shownChildren {
     guard let next = preferenceValue(of: key, under: child) else { continue }
     if var reduced = result {
       Key.reduce(value: &reduced) { next }

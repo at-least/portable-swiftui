@@ -123,7 +123,7 @@ extension ViewGraph {
     of node: Node, isScrolled: Bool = false, where matches: (ChildSlotKey) -> Bool
   ) -> Node? {
     for key in node.childOrder {
-      guard let child = node.childrenByKey[key] else { continue }
+      guard let child = node.childrenByKey[key], !child.isHiddenMounted else { continue }
       if isScrolled, matches(key) { return child }
       let scrolls = isScrolled || child.scrollAxes != nil
       if let found = scrolledDescendant(of: child, isScrolled: scrolls, where: matches) {

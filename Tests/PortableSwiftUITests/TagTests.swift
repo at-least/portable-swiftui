@@ -170,7 +170,6 @@ struct TagTests {
 
   @Test func `a reader by value looks through an AnyView to the view it holds`() {
     let anyView = AnyView(Text("Held").tag(1))
-    #expect((anyView as any View) is any AnyContentWrappingView)
     #expect(optionChildren(of: anyView).map { $0.optionTitle() } == ["Held"])
     #expect(wrappingChildren(of: anyView).count == 1)
     #expect(

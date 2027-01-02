@@ -113,7 +113,7 @@ private struct GridRowAssigner {
   }
 
   mutating func assign(from gridNode: Node) {
-    visit(gridNode.children)
+    visit(gridNode.shownChildren)
     guard nextCell == cells.count else {
       fatalError(
         "PortableSwiftUI: Grid paired \(nextCell) of the \(cells.count) layout nodes under it with its content; a NodeLayoutSpec case builds a count of LayoutNode other than one."
@@ -130,7 +130,7 @@ private struct GridRowAssigner {
             rowIndex: rowIndex, rowAlignment: row.alignment, isStandaloneRow: false)
         }
       } else if case .transparent = item.layoutSpec {
-        visit(item.children)
+        visit(item.shownChildren)
         continue
       } else {
         for cell in layoutNodes(under: item) {
@@ -146,7 +146,7 @@ private struct GridRowAssigner {
   private mutating func layoutNodes(under node: Node) -> [LayoutNode] {
     if case .transparent = node.layoutSpec {
       var nodes: [LayoutNode] = []
-      for child in node.children {
+      for child in node.shownChildren {
         nodes.append(contentsOf: layoutNodes(under: child))
       }
       return nodes

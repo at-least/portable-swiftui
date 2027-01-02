@@ -109,7 +109,7 @@ extension ViewGraph {
 
   /// Every node at and under `node` that is not leaving, what a node presents included, each after those under it.
   private func collectLaidOutNodes(from node: Node, into nodes: inout [Node]) {
-    for child in node.children {
+    for child in node.shownChildren {
       collectLaidOutNodes(from: child, into: &nodes)
     }
     if let presented = node.presentedChild {
@@ -346,7 +346,7 @@ extension ViewGraph {
 
     // Back-fill transparent wrapper frames from their laid-out descendants (deepest first).
     for node in transparentNodes.reversed() {
-      let childFrames = node.children.map(\.frame)
+      let childFrames = node.shownChildren.map(\.frame)
       if childFrames.isEmpty {
         node.frame = Rect(x: 0, y: 0, width: 0, height: 0)
       } else if childFrames.count == 1 {
@@ -587,7 +587,7 @@ extension ViewGraph {
     case .transparent:
       transparentNodes.append(node)
       var collected: [LayoutNode] = []
-      for child in node.children {
+      for child in node.shownChildren {
         collected.append(
           contentsOf: buildLayoutNodes(
             for: child,
@@ -607,7 +607,7 @@ extension ViewGraph {
 
     case .layout(let makeNode):
       var childNodes: [LayoutNode] = []
-      for child in node.children {
+      for child in node.shownChildren {
         childNodes.append(
           contentsOf: buildLayoutNodes(
             for: child,
@@ -626,7 +626,7 @@ extension ViewGraph {
 
     case .scroll(let axes):
       var childNodes: [LayoutNode] = []
-      for child in node.children {
+      for child in node.shownChildren {
         childNodes.append(
           contentsOf: buildLayoutNodes(
             for: child,
@@ -659,6 +659,7 @@ extension ViewGraph {
     // The nodes that are leaving are drawn before the parent's other children: each at the place the parent has among
     // the views around it, and behind what else the parent draws. A background or an overlay has none, as the types of
     // both its children are part of its own.
+    guard !node.isHiddenMounted else { return }
     let children = node.exitingNodes.map(\.node) + node.children
     switch node.paintSpec {
     case .passthrough:
@@ -824,6 +825,7 @@ extension ViewGraph {
   private func emitVisibleDrawOps(
     from node: Node, within viewport: Rect?, in entry: SurfaceEntry, into ops: inout [DrawOp]
   ) {
+    guard !node.isHiddenMounted else { return }
     guard let viewport else {
       emitDrawOps(from: node, in: entry, into: &ops)
       return
@@ -896,14 +898,13 @@ extension ViewGraph {
       children: childTargets)
   }
 
+  /// The shown children of `node`, the one painted first first.
   internal func paintOrderedChildren(of node: Node) -> [Node] {
-    let children = node.children
-    switch node.paintSpec {
-    case .backgroundContainer where children.count > 1:
-      return Array(children[1...]) + [children[0]]
-    default:
-      return children
+    var ordered = node.children
+    if case .backgroundContainer = node.paintSpec, ordered.count > 1 {
+      ordered = Array(ordered[1...]) + [ordered[0]]
     }
+    return node.isHiddenMounted ? [] : ordered.filter { !$0.isHiddenMounted }
   }
 }
 

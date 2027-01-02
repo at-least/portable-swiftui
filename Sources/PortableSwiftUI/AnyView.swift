@@ -31,5 +31,3 @@ extension AnyView: GraphReconcilable {
     graph.reconcileOnlyChild(content, of: node, environment: environment)
   }
 }
-
-extension AnyView: AnyContentWrappingView {}

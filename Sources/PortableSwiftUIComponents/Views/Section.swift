@@ -140,7 +140,7 @@ private func showsNoView(_ view: any View) -> Bool {
     return views.allSatisfy(showsNoView)
   }
   guard
-    view is any StructuralContentView || view is any AnyContentWrappingView
+    view is any StructuralContentView || view is AnyView
       || view is any GroupOfViews
   else { return false }
   return wrappingChildren(of: view).allSatisfy(showsNoView)

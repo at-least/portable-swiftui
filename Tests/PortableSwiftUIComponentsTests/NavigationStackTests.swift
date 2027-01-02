@@ -234,6 +234,71 @@ private struct FolderPage: View {
   }
 }
 
+/// A value the hidden root of a stack reads, as an app holds it.
+@Observable @MainActor private final class FeedModel {
+  var revision = 0
+}
+
+/// What the root of `HomeRoot` was told, in its order.
+@MainActor private final class HomeLog {
+  var appeared = 0
+  var disappeared = 0
+  var counts: [Int] = []
+  var revisions: [Int] = []
+  var presses = 0
+  var hovers: [Bool] = []
+}
+
+/// The root of a stack with state of its own, whose destination for an `Item` is declared on a view inside it, beside
+/// a header, and whose pushed page shows and changes that state.
+private struct HomeRoot: View {
+  var path: Binding<NavigationPath>
+  var feed: FeedModel
+  var log: HomeLog
+
+  var body: some View {
+    NavigationStack(path: path) {
+      Home(feed: feed, log: log)
+    }
+  }
+}
+
+private struct Home: View {
+  var feed: FeedModel
+  var log: HomeLog
+  @State private var count = 0
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Root Header")
+      Text("Home count \(count) revision \(feed.revision)")
+        .onChange(of: count) { log.counts.append(count) }
+        .onChange(of: feed.revision) { log.revisions.append(feed.revision) }
+      Button("Root press") { log.presses += 1 }
+        .onHover { log.hovers.append($0) }
+      HomeLinks(count: $count)
+    }
+    .onAppear { log.appeared += 1 }
+    .onDisappear { log.disappeared += 1 }
+  }
+}
+
+private struct HomeLinks: View {
+  @Binding var count: Int
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      NavigationLink("Open", value: Item(name: "one"))
+    }
+    .navigationDestination(for: Item.self) { item in
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Page of \(item.name) sees \(count)")
+        Button("Add to home") { count += 1 }
+      }
+    }
+  }
+}
+
 /// The window the stacks of the tests are laid out in. Text is measured by `ViewGraph()`'s own
 /// `FixedWidthTextMeasurer`: 0.6 of the size per character, a line 1.25 of the size rounded up, which the sizes the
 /// tests expect come from.
@@ -973,6 +1038,143 @@ struct NavigationStackTests {
     #expect(!hasNode("Folder A count 1", in: tree))
     #expect(log.appeared == ["A", "A/sub"])
     #expect(log.disappeared == ["A"])
+  }
+
+  // MARK: A destination declared inside the root
+
+  @Test func `a destination declared inside the root replaces the whole root page`() throws {
+    let model = PathModel()
+    let log = HomeLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      HomeRoot(path: Bindable(model).path, feed: FeedModel(), log: log))
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: stackSize)
+
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Page of one sees 0", in: tree))
+    #expect(hasNode("Back", in: tree))
+    #expect(!hasNode("Root Header", in: tree))
+    #expect(!hasNode("Home count 0 revision 0", in: tree))
+    #expect(!hasNode("Root press", in: tree))
+    #expect(drawnText("Page of one sees 0", in: ops) != nil)
+    #expect(drawnText("Root Header", in: ops) == nil)
+    #expect(drawnText("Root press", in: ops) == nil)
+
+    click(graph, surface: surface, try requireNode("Back", tree: tree), timestamp: 1)
+    _ = graph.render(surface: surface, in: stackSize)
+    let backTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Root Header", in: backTree))
+    #expect(!hasNode("Page of one", in: backTree))
+    #expect(!hasNode("Back", in: backTree))
+  }
+
+  @Test
+  func `the hidden root keeps its state, stays mounted and takes what the pushed page changes`()
+    throws
+  {
+    let model = PathModel()
+    let feed = FeedModel()
+    let log = HomeLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(HomeRoot(path: Bindable(model).path, feed: feed, log: log))
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+
+    click(
+      graph, surface: surface,
+      try requireNode("Add to home", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    _ = graph.render(surface: surface, in: stackSize)
+    _ = graph.render(surface: surface, in: stackSize)
+    // The hidden root reacted to the change of its state, and the page of the destination reads it.
+    #expect(log.counts == [1])
+    #expect(hasNode("Page of one sees 1", in: graph.accessibilityTree(for: surface)))
+
+    // As it does to a change of a model it reads.
+    feed.revision = 7
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(log.revisions == [7])
+    // Nothing is left to do: the page and the root under it settle.
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(graph.update().isEmpty)
+
+    click(
+      graph, surface: surface,
+      try requireNode("Back", tree: graph.accessibilityTree(for: surface)), timestamp: 2)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Home count 1 revision 7", in: graph.accessibilityTree(for: surface)))
+    #expect(log.appeared == 1)
+    #expect(log.disappeared == 0)
+
+    // The state is the same one for the next push.
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)), timestamp: 3)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Page of one sees 1", in: graph.accessibilityTree(for: surface)))
+  }
+
+  @Test
+  func `a path filled before the first render shows the page of a destination inside the root`()
+    throws
+  {
+    let model = PathModel()
+    model.path.append(Item(name: "first"))
+    let log = HomeLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      HomeRoot(path: Bindable(model).path, feed: FeedModel(), log: log))
+    let ops = graph.render(surface: surface, in: stackSize)
+
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Page of first sees 0", in: tree))
+    #expect(!hasNode("Root Header", in: tree))
+    #expect(drawnText("Root Header", in: ops) == nil)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(graph.update().isEmpty)
+  }
+
+  @Test func `the controls of the hidden root are neither pressed, hovered nor focused`() throws {
+    let model = PathModel()
+    let log = HomeLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      HomeRoot(path: Bindable(model).path, feed: FeedModel(), log: log))
+    _ = graph.render(surface: surface, in: stackSize)
+    let rootPress = try requireNode("Root press", tree: graph.accessibilityTree(for: surface))
+    let position = center(of: rootPress.info.bounds)
+
+    // Focus on the root's button, and the pointer over it.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .space))
+    #expect(log.presses == 1)
+    _ = graph.sendPointerEvent(surface: surface, .move(position: position, timestamp: 1))
+    #expect(log.hovers == [true])
+
+    model.path.append(Item(name: "one"))
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(log.hovers == [true, false])
+    #expect(graph.focusedID(for: surface) == nil)
+
+    // Where the button was, a press and a move find nothing of the root.
+    click(graph, surface: surface, rootPress, timestamp: 2)
+    _ = graph.sendPointerEvent(surface: surface, .move(position: position, timestamp: 3))
+    #expect(log.presses == 1)
+    #expect(log.hovers == [true, false])
+
+    // Tab goes round the back button and the button of the page alone.
+    var focused: [InteractionID] = []
+    for _ in 0..<6 {
+      #expect(graph.sendKey(surface: surface, .tab))
+      focused.append(try #require(graph.focusedID(for: surface)))
+    }
+    #expect(Set(focused).count == 2)
   }
 
   // MARK: Bar

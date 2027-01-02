@@ -15,8 +15,8 @@ public enum SceneEncoderError: Error, Equatable, Sendable, CustomStringConvertib
   }
 }
 
-/// The coordinate system that a frame's `save`, `restore`, `translate`, `scale` and `rotate` commands make of the
-/// window's, in points; the display scale is not part of it. One transform is current and the saved ones wait under
+/// The coordinate system that a frame's `save`, `restore`, `saveLayer`, `translate`, `scale` and `rotate` commands make
+/// of the window's, in points; the display scale is not part of it. One transform is current and the saved ones wait under
 /// it, as in the display list builder.
 private struct TransformStack {
   private struct Transform {

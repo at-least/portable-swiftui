@@ -96,13 +96,6 @@ package protocol ContentWrappingView: View {
   var content: Wrapped { get }
 }
 
-/// A view of this module that stands aside for a view of any type, an `AnyView`. What is read from it by value is read
-/// from the view it holds, as it is from the `content` of a `ContentWrappingView`.
-@MainActor
-package protocol AnyContentWrappingView: View {
-  var content: any View { get }
-}
-
 /// A view of this module that shows views side by side, one of two, or one or none: a `TupleView`, an `if` or an
 /// `if let`. What is read from it by value is read from each view it shows, in order.
 @MainActor
@@ -196,7 +189,7 @@ package protocol TitledView: View {
 @MainActor
 package func optionChildren(of view: any View) -> [any View] {
   if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
-  if let wrapping = view as? any AnyContentWrappingView { return [wrapping.content] }
+  if let wrapping = view as? AnyView { return [wrapping.content] }
   if let structural = view as? any StructuralContentView { return structural.shownViews }
   if let titled = view as? any TitledView { return [titled.titleView] }
   if let enumerable = view as? any ForEachContentEnumerable {
@@ -217,7 +210,7 @@ package func optionChildren(of view: any View) -> [any View] {
 @MainActor
 package func wrappingChildren(of view: any View) -> [any View] {
   if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
-  if let wrapping = view as? any AnyContentWrappingView { return [wrapping.content] }
+  if let wrapping = view as? AnyView { return [wrapping.content] }
   if let structural = view as? any StructuralContentView { return structural.shownViews }
   return []
 }

@@ -197,7 +197,6 @@ public struct ProgressView: CustomPrimitiveView {
       return SequoiaProgressRenderer().renderCircular(
         label: label,
         value: value,
-        size: size,
         appearsActive: appearsActive,
         frame: frame,
         theme: theme)

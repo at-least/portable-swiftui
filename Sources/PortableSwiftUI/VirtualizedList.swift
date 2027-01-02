@@ -268,7 +268,7 @@ extension ViewGraph {
     if case .virtualList(let spec) = node.layoutSpec, case .variable(let heights) = spec.geometry {
       layouts.append(heights.value)
     }
-    for child in node.children {
+    for child in node.shownChildren {
       collectVariableHeightListLayouts(from: child, into: &layouts)
     }
   }

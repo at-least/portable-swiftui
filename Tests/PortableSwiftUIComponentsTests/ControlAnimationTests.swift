@@ -359,7 +359,7 @@ private func toggleDrawOps(
     #expect(node.info.value == "indeterminate")
     func drawn(at phase: Double) -> [DrawOp] {
       SequoiaProgressRenderer().renderCircular(
-        label: "Syncing", value: .indeterminate(phase: phase), size: .regular, appearsActive: true,
+        label: "Syncing", value: .indeterminate(phase: phase), appearsActive: true,
         frame: node.info.bounds, theme: .light
       ).drawOps
     }

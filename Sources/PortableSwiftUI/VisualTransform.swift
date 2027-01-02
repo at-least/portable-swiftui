@@ -157,7 +157,7 @@ extension ViewGraph {
   /// out, and of its exiting nodes, in the space `node` is laid out in; `nil` where there is none.
   internal func movedBounds(of node: Node, in entry: SurfaceEntry) -> Rect? {
     var moved: Rect?
-    for child in node.children {
+    for child in node.shownChildren {
       guard let childMoved = movedBounds(of: child, in: entry) else { continue }
       moved = moved?.union(childMoved) ?? childMoved
     }
@@ -198,7 +198,8 @@ extension Node {
   var drawnNode: Node {
     var drawn = self
     while case .transparent = drawn.layoutSpec, !drawn.clipsChildren, drawn.childOrder.count == 1,
-      let onlyChild = drawn.childrenByKey[drawn.childOrder[0]]
+      let onlyChild = drawn.childrenByKey[drawn.childOrder[0]],
+      !onlyChild.isHiddenMounted
     {
       drawn = onlyChild
     }
