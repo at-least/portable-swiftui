@@ -10,6 +10,7 @@ extension ViewGraph {
         "PortableSwiftUI: layout(surface:in:) called for unknown or removed surface \(id).")
     }
     let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
+    entry.focusedValuesStore.openRound()
     for pass in 1...Self.maxLayoutPasses {
       layoutPass(entry: entry, root: root, size: clampedSize)
       lastLayoutPassCount = pass
@@ -75,6 +76,8 @@ extension ViewGraph {
     }
     if rebuilds { return true }
 
+    let focusWaits = settleFocus(in: entry, mayRebuild: mayRebuild)
+
     var movedScroll = false
     var waitsForUpdate = false
     var actions: [@MainActor () -> Void] = []
@@ -104,7 +107,7 @@ extension ViewGraph {
     }
     for action in actions { action() }
     takeObservedChanges()
-    return movedScroll || waitsForUpdate || (!actions.isEmpty && entry.needsLayout)
+    return movedScroll || waitsForUpdate || focusWaits || (!actions.isEmpty && entry.needsLayout)
   }
 
   /// Every node at and under `node` that is not leaving, what a node presents included, each after those under it.

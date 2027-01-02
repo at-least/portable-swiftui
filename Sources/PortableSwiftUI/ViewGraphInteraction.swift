@@ -57,6 +57,7 @@ extension ViewGraph {
     // Before the field that was pressed handles it: the one that lost focus drops its composition first.
     if previousFocused != entry.focusManager.focusedID {
       notifyTextInputFocusEnded(for: previousFocused, in: entry)
+      focusDidChange(in: entry)
     }
     deliverPointerActions(
       actions,
@@ -101,7 +102,8 @@ extension ViewGraph {
   }
 
   /// Dispatches a keyboard key to `surfaceID`. `Tab` and `Shift-Tab` advance focus around the
-  /// surface's `FocusManager` ring; other keys route to the focused `CustomPrimitiveView.handleKey`.
+  /// surface's `FocusManager` ring. It is `sendKeyPress` of a key going down, so `.onKeyPress`, the focused
+  /// `CustomPrimitiveView.handleKey`, the exit and delete commands and keyboard shortcuts are tried for other keys.
   @discardableResult
   public func sendKey(surface id: SurfaceID, _ key: PrimitiveKey, shift: Bool = false) -> Bool {
     sendKey(surface: id, key, modifiers: shift ? [.shift] : [])
@@ -115,6 +117,7 @@ extension ViewGraph {
     let previousFocused = entry.focusManager.focusedID
     if let change = entry.focusManager.focus(targetID) {
       notifyTextInputFocusEnded(for: previousFocused, in: entry)
+      focusDidChange(in: entry)
       entry.needsLayout = true
       wakeHost()
       return change.current == targetID
@@ -128,6 +131,7 @@ extension ViewGraph {
     let previousFocused = entry.focusManager.focusedID
     if entry.focusManager.clearFocus() != nil {
       notifyTextInputFocusEnded(for: previousFocused, in: entry)
+      focusDidChange(in: entry)
       entry.needsLayout = true
       wakeHost()
     }

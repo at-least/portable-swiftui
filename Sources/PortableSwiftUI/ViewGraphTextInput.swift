@@ -1,39 +1,32 @@
 /// Keyboard modifier, IME text input, clipboard, and active caret-rect routing on `ViewGraph`.
 extension ViewGraph {
-  /// Dispatches a keyboard key with `modifiers` to `surfaceID`. `Tab` advances focus around the
-  /// surface's `FocusManager` ring (backward when `.shift` is present); other keys route to the
-  /// focused `CustomPrimitiveView.handleKey(_:modifiers:)`. The text input that loses focus on `Tab`
-  /// is told so by `handleTextInputEnded()`.
+  /// Dispatches a keyboard key going down with `modifiers` to `surfaceID`, as `sendKeyPress` routes it: the focused
+  /// control takes it by `CustomPrimitiveView.handleKey(_:modifiers:)` once no `onKeyPress` has, and `Tab` advances
+  /// focus around the surface's `FocusManager` ring (backward when `.shift` is present). The text input that loses
+  /// focus on `Tab` is told so by `handleTextInputEnded()`.
   ///
-  /// While a sheet or popover is presented, the ring holds its controls alone. Escape that the focused control does
-  /// not handle dismisses the presentation on top, and returns `true` where one was.
+  /// While a sheet or popover is presented, the ring holds its controls alone. Escape that nothing else takes dismisses
+  /// the presentation on top, and returns `true` where one was.
   @discardableResult
   public func sendKey(
     surface id: SurfaceID,
     _ key: PrimitiveKey,
     modifiers: PrimitiveKeyModifiers
   ) -> Bool {
-    guard let entry = surfaces[id] else { return false }
-    if key == .tab {
-      let direction: FocusDirection = modifiers.contains(.shift) ? .backward : .forward
-      let previousFocused = entry.focusManager.focusedID
-      guard entry.focusManager.moveFocus(direction) != nil else { return false }
-      notifyTextInputFocusEnded(for: previousFocused, in: entry)
-      entry.needsLayout = true
-      wakeHost()
-      return true
-    }
-    guard let node = focusedPrimitiveNode(in: entry), let spec = node.primitiveSpec else {
-      return key == .escape && dismissTopmostPresentation(in: entry)
-    }
-    if spec.handleKey(key, modifiers) {
-      return true
-    }
-    return key == .escape && dismissTopmostPresentation(in: entry)
+    let equivalent = Self.equivalent(of: key)
+    var held: EventModifiers = []
+    if modifiers.contains(.shift) { held.insert(.shift) }
+    if modifiers.contains(.control) { held.insert(.control) }
+    if modifiers.contains(.option) { held.insert(.option) }
+    if modifiers.contains(.command) { held.insert(.command) }
+    return route(
+      KeyPress(key: equivalent, characters: String(equivalent.character), modifiers: held),
+      primitive: (key, modifiers),
+      surface: id)
   }
 
   /// Dismisses the presentation on top of `entry`, where one is presented; returns whether one was.
-  private func dismissTopmostPresentation(in entry: SurfaceEntry) -> Bool {
+  internal func dismissTopmostPresentation(in entry: SurfaceEntry) -> Bool {
     guard let root = entry.rootNode, let topmost = activePresentations(in: root).last else {
       return false
     }
