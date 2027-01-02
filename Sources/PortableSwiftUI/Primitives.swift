@@ -166,7 +166,8 @@ public protocol Shape: View {
   func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp]
   func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp]
   /// The ops of a stroke of `lineWidth` lying inside `rect`, as `strokeBorder(_:lineWidth:)` draws it: the shape inset
-  /// by half the width and stroked with it, so that the stroke's outer edge is the shape's own.
+  /// by half the width and stroked with it, so that the stroke's outer edge is the shape's own. A width that takes all of
+  /// `rect` or more fills the shape, and one that is not a positive finite number draws nothing.
   func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp]
   func clipDrawOp(in rect: Rect) -> DrawOp
 }
@@ -190,7 +191,12 @@ extension Shape {
   }
 
   public func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
-    strokeDrawOps(
+    guard lineWidth > 0, lineWidth.isFinite else { return [] }
+    // A stroke this wide covers the whole shape, and inset by half of it would leave the frame.
+    guard lineWidth < min(rect.width, rect.height) else {
+      return fillDrawOps(in: rect, color: color)
+    }
+    return strokeDrawOps(
       in: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2), color: color, lineWidth: lineWidth)
   }
 
@@ -199,6 +205,21 @@ extension Shape {
   /// shape does.
   public func strokeBorder(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
     StrokedShape(shape: self, color: color, lineWidth: lineWidth, isBorder: true)
+  }
+
+  /// A view that fills this shape with what `style` resolves to around the view. A `Color` takes `fill(_:)` above.
+  public func fill<S: ShapeStyle>(_ style: S) -> some View {
+    ShapeStyleFill(shape: self, style: style)
+  }
+
+  /// A view that strokes this shape as `stroke(_:lineWidth:)` does, in what `style` resolves to around the view.
+  public func stroke<S: ShapeStyle>(_ style: S, lineWidth: Double = 1) -> some View {
+    ShapeStyleStroke(shape: self, style: style, lineWidth: lineWidth, isBorder: false)
+  }
+
+  /// A view that strokes this shape as `strokeBorder(_:lineWidth:)` does, in what `style` resolves to around the view.
+  public func strokeBorder<S: ShapeStyle>(_ style: S, lineWidth: Double = 1) -> some View {
+    ShapeStyleStroke(shape: self, style: style, lineWidth: lineWidth, isBorder: true)
   }
 }
 
@@ -323,6 +344,10 @@ public struct RoundedRectangle: Shape, Hashable, Sendable {
 
   /// The inset rectangle keeps its corners' radius on the outside: the inset one's are smaller by the inset.
   public func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    guard lineWidth > 0, lineWidth.isFinite else { return [] }
+    guard lineWidth < min(rect.width, rect.height) else {
+      return fillDrawOps(in: rect, color: color)
+    }
     let inset = rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
     let radius = max(0, cornerRadius - lineWidth / 2)
     switch style {

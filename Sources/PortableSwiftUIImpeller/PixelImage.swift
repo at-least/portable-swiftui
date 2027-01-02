@@ -31,21 +31,28 @@ public struct PixelImage: Hashable, Sendable {
     return Pixel(bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3])
   }
 
+  /// `bytes` with the colors divided by the alpha, and no color where the alpha is nothing.
+  func straightBytes() -> [UInt8] {
+    var straight = bytes
+    for start in stride(from: 0, to: width * height * 4, by: 4) {
+      let alpha = Int(straight[start + 3])
+      for channel in start..<(start + 3) {
+        straight[channel] =
+          alpha == 0 ? 0 : UInt8(min(255, (Int(straight[channel]) * 255 + alpha / 2) / alpha))
+      }
+    }
+    return straight
+  }
+
   /// The image as a PNG file, for a person or an agent that looks at what a test drew. Not compressed.
   public func pngData() -> Data {
     var rows: [UInt8] = []
     rows.reserveCapacity(height * (width * 4 + 1))
+    // PNG's colors are not multiplied by the alpha.
+    let straight = straightBytes()
     for y in 0..<height {
       rows.append(0)  // The row's filter: none.
-      for x in 0..<width {
-        // PNG's colors are not multiplied by the alpha.
-        let pixel = self[x, y]
-        let alpha = Int(pixel.alpha)
-        for part in [pixel.red, pixel.green, pixel.blue] {
-          rows.append(alpha == 0 ? 0 : UInt8(min(255, (Int(part) * 255 + alpha / 2) / alpha)))
-        }
-        rows.append(pixel.alpha)
-      }
+      rows += straight[(y * width * 4)..<((y + 1) * width * 4)]
     }
     var data = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
     // 8 bits a channel, red green blue alpha, and the only compression, filter method and interlace of a plain file.
@@ -73,24 +80,13 @@ private func storedZlibStream(_ bytes: [UInt8]) -> [UInt8] {
     stream += bytes[start..<end]
     start = end
   } while start < bytes.count
-  var (low, high): (UInt32, UInt32) = (1, 0)
-  for byte in bytes {
-    low = (low + UInt32(byte)) % 65_521
-    high = (high + low) % 65_521
-  }
-  return stream + bigEndian(high << 16 | low)
-}
-
-private let crcTable: [UInt32] = (0..<256).map { (index: UInt32) in
-  (0..<8).reduce(index) { value, _ in value & 1 == 1 ? 0xEDB8_8320 ^ value >> 1 : value >> 1 }
+  return stream + bigEndian(adler32(bytes))
 }
 
 extension Data {
   fileprivate mutating func appendChunk(_ type: String, _ content: [UInt8]) {
     let body = Array(type.utf8) + content
-    let crc = ~body.reduce(UInt32.max) { crc, byte in
-      crcTable[Int((crc ^ UInt32(byte)) & 0xFF)] ^ crc >> 8
-    }
-    append(contentsOf: bigEndian(UInt32(content.count)) + body + bigEndian(crc))
+    append(
+      contentsOf: bigEndian(UInt32(content.count)) + body + bigEndian(pngCRC32(body[...])))
   }
 }

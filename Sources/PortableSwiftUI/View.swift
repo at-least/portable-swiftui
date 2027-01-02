@@ -315,7 +315,7 @@ internal struct AccessibilityOverride: Equatable, Sendable {
     if let hint { result.hint = hint }
     result.addedTraits = base.addedTraits.union(addedTraits)
     result.removedTraits = base.removedTraits.union(removedTraits)
-    result.customActions = base.customActions + customActions
+    result.customActions = Self.joined(base.customActions, customActions)
     if isHidden { result.isHidden = true }
     if let childBehavior { result.childBehavior = childBehavior }
     return result
@@ -330,8 +330,14 @@ internal struct AccessibilityOverride: Equatable, Sendable {
     if let identifier { result.identifier = identifier }
     if let hint { result.hint = hint }
     result.traits = result.traits.union(addedTraits).subtracting(removedTraits)
-    result.customActions = customActions
+    result.customActions = Self.joined(info.customActions, customActions)
     return result
+  }
+
+  /// `inner` and the names of `outer` it lacks, each name once, as one name runs one handler.
+  private static func joined(_ inner: [String], _ outer: [String]) -> [String] {
+    var seen: Set<String> = []
+    return (inner + outer).filter { seen.insert($0).inserted }
   }
 }
 

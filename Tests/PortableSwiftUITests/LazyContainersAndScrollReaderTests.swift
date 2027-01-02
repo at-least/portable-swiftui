@@ -122,6 +122,37 @@ struct LazyVGridTests {
     #expect(leading.map(\.x) == [0])
   }
 
+  @Test func `a grid whose columns were emptied or given an endless spacing says so as it traps`()
+    async
+  {
+    let emptied = await #expect(
+      processExitsWith: .failure, observing: [\.standardErrorContent]
+    ) {
+      await MainActor.run {
+        var grid = LazyVGrid(columns: [GridItem()]) { Color.red }
+        grid.columns = []
+        let graph = ViewGraph()
+        _ = graph.render(surface: graph.addSurface(grid), in: Size(width: 100, height: 100))
+      }
+    }
+    let emptiedMessage = String(decoding: emptied?.standardErrorContent ?? [], as: UTF8.self)
+    #expect(emptiedMessage.contains("was given no GridItem"))
+
+    let endless = await #expect(
+      processExitsWith: .failure, observing: [\.standardErrorContent]
+    ) {
+      await MainActor.run {
+        let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 50), spacing: .infinity)]) {
+          Color.red
+        }
+        let graph = ViewGraph()
+        _ = graph.render(surface: graph.addSurface(grid), in: Size(width: 100, height: 100))
+      }
+    }
+    let endlessMessage = String(decoding: endless?.standardErrorContent ?? [], as: UTF8.self)
+    #expect(endlessMessage.contains("wanted a finite spacing"))
+  }
+
   @Test func `a grid with no column traps`() async {
     await #expect(processExitsWith: .failure) {
       await MainActor.run {
@@ -513,6 +544,29 @@ struct ScrollModifierTests {
       AnchoredScene(model: ScrollModel(), drawn: drawn, anchor: .top))
     draw(graph, surface, drawn)
     #expect(drawn.frames[0]?.y == 0)
+  }
+
+  @Test func `defaultScrollAnchor reaches content that has no size across the scrolled axis`() {
+    var origins: [Point] = []
+    func content(width: Double? = nil, height: Double? = nil) -> some View {
+      Spacer().frame(width: width, height: height)
+        .onGeometryChange(for: Rect.self) {
+          $0.frame(in: .global)
+        } action: { frame in
+          origins.append(Point(x: frame.x, y: frame.y))
+        }
+    }
+    let graph = ViewGraph()
+    let vertical = graph.addSurface(
+      ScrollView { content(width: 0, height: 1000) }.defaultScrollAnchor(.bottom)
+        .frame(width: 100, height: 100))
+    let horizontal = graph.addSurface(
+      ScrollView(.horizontal) { content(width: 1000, height: 0) }.defaultScrollAnchor(.trailing)
+        .frame(width: 100, height: 100))
+    _ = graph.render(surface: vertical, in: surfaceSize)
+    #expect(origins.last?.y == -900)
+    _ = graph.render(surface: horizontal, in: surfaceSize)
+    #expect(origins.last?.x == -900)
   }
 
   @Test

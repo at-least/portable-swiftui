@@ -96,7 +96,8 @@ extension EnvironmentValues {
     set { self[MultilineTextAlignmentKey.self] = newValue }
   }
 
-  /// Whether the `Text` views in this subtree may be selected, as `textSelection(_:)` sets it.
+  /// Whether the `Text` views in this subtree may be selected, as `textSelection(_:)` sets it. No view or renderer reads
+  /// it yet, so no `Text` can be selected whatever it says.
   public var textSelection: TextSelectionAbility {
     get { self[TextSelectionKey.self] }
     set { self[TextSelectionKey.self] = newValue }
