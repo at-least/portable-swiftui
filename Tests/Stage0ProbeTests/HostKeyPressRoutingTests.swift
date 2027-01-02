@@ -84,6 +84,33 @@ private struct EditingForm: View {
   }
 }
 
+private struct ClipboardShortcuts: View {
+  var log: Log
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Button("Copy") { log.events.append("shortcut c") }
+        .keyboardShortcut("c")
+      Button("Cut") { log.events.append("shortcut x") }
+        .keyboardShortcut("x")
+      Button("Paste") { log.events.append("shortcut v") }
+        .keyboardShortcut("v")
+    }
+  }
+}
+
+private struct ClipboardForm: View {
+  var log: Log
+
+  var body: some View {
+    VStack(spacing: 0) {
+      TextField("Name", text: Binding(get: { log.name }, set: { log.name = $0 }))
+      SecureField("Password", text: Binding(get: { log.name }, set: { log.name = $0 }))
+      ClipboardShortcuts(log: log)
+    }
+  }
+}
+
 /// One rendered surface, driven by window events alone, as `ViewWindowHost.handleEvent` drives its own.
 @MainActor
 private struct Host {
@@ -213,6 +240,34 @@ private struct Host {
 
     #expect(host.down(.enter))
     #expect(log.events == [])
+  }
+
+  @Test func aClipboardShortcutWithNothingToCopyOrPasteStaysWithTheFocusedField() {
+    let log = Log()
+    let host = Host(log, ClipboardForm(log: log))
+
+    // The text field, and then the secure field, both empty, as the clipboard is.
+    for _ in 0..<2 {
+      host.down(.tab)
+      for modifier in [KeyModifiers.command, .control] {
+        for key in [Key.c, .x, .v] {
+          host.down(key, modifier)
+          host.up(key, modifier)
+        }
+      }
+    }
+    #expect(log.events == [])
+    #expect(log.name == "")
+  }
+
+  @Test func aClipboardShortcutWithNoFocusedTextInputRunsItsButton() {
+    let log = Log()
+    let host = Host(log, ClipboardShortcuts(log: log))
+
+    for key in [Key.c, .x, .v] {
+      #expect(host.down(key, [.command]))
+    }
+    #expect(log.events == ["shortcut c", "shortcut x", "shortcut v"])
   }
 
   @Test func aPressThatOnKeyPressKeepsTypesNothingIntoTheFocusedField() {

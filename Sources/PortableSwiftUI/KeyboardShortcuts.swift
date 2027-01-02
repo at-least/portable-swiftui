@@ -190,7 +190,8 @@ extension ViewGraph {
   /// 6. for Escape, the topmost presentation, which it dismisses.
   ///
   /// A release reaches `onKeyPress` alone, and a repeat `onKeyPress`, the control and `Tab`. While a text input has
-  /// focus, a key that types a character runs no shortcut. Returns whether the event was taken.
+  /// focus, neither a key that types a character nor C, X or V with Command or Control alone runs a shortcut. Returns
+  /// whether the event was taken.
   @discardableResult
   public func sendKeyPress(
     surface id: SurfaceID,
@@ -240,7 +241,12 @@ extension ViewGraph {
     guard press.phase == .down else { return false }
     if performCommand(press.key, along: chain) { return true }
     let types = focused?.acceptsTextInput == true && !isCommandChord && isPrintable(press.key)
-    if !types, performShortcut(press, in: entry) { return true }
+    // A text input keeps its clipboard chords also where there is nothing to copy, cut or paste.
+    let clipboardChord =
+      focused?.acceptsTextInput == true && isCommandChord && !press.modifiers.contains(.shift)
+      && !press.modifiers.contains(.option)
+      && (["c", "x", "v"] as [KeyEquivalent]).contains { $0.isSameKey(as: press.key) }
+    if !types, !clipboardChord, performShortcut(press, in: entry) { return true }
     return press.key == .escape && dismissTopmostPresentation(in: entry)
   }
 
