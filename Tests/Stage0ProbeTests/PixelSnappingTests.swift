@@ -46,6 +46,17 @@ struct PixelSnappingTests {
     }
   }
 
+  /// A `scale` that collapses a space: along both axes or along one of them, by which a width in device pixels is
+  /// not to be taken.
+  struct CollapsedScale: Sendable, CustomTestStringConvertible {
+    var x: Double
+    var y: Double
+    static let all = [
+      CollapsedScale(x: 0, y: 0), CollapsedScale(x: 0, y: 2), CollapsedScale(x: 2, y: 0),
+    ]
+    var testDescription: String { "scale(\(x), \(y))" }
+  }
+
   /// The pixel column or row that an edge of points lies in at `scale`: `SceneEncoder` puts it on the nearest one.
   private func pixel(_ point: Double, _ scale: Double) -> Int { Int((point * scale).rounded()) }
 
@@ -71,8 +82,11 @@ struct PixelSnappingTests {
   }
 
   /// What is wrong with `image` along the middle row and the middle column of `rect` in the window, where the pixels
-  /// outside it should be clear and the pixels inside it ink, each at its snapped place: nothing where all are.
-  private func solidRectProblems(_ image: PixelImage, rect: Rect, scale: Double) -> [String] {
+  /// outside it should be clear and the pixels inside it `ink`, each at its snapped place: nothing where all are.
+  /// `ink` tells a pixel of the fill: of one color throughout, or opaque whatever its color, as a gradient's is.
+  private func solidRectProblems(
+    _ image: PixelImage, rect: Rect, scale: Double, ink: (Pixel) -> Bool = { $0 == Self.ink }
+  ) -> [String] {
     let (left, top) = (pixel(rect.x, scale), pixel(rect.y, scale))
     let (right, bottom) = (pixel(rect.maxX, scale), pixel(rect.maxY, scale))
     let row = Int(((rect.y + rect.height / 2) * scale).rounded())
@@ -81,7 +95,7 @@ struct PixelSnappingTests {
     for x in 0..<left where image[x, row] != Self.clear {
       problems.append("column \(x), before the rect, is \(image[x, row])")
     }
-    for x in left..<right where image[x, row] != Self.ink {
+    for x in left..<right where !ink(image[x, row]) {
       problems.append("column \(x), in the rect, is \(image[x, row])")
     }
     for x in right..<image.width where image[x, row] != Self.clear {
@@ -90,7 +104,7 @@ struct PixelSnappingTests {
     for y in 0..<top where image[column, y] != Self.clear {
       problems.append("row \(y), before the rect, is \(image[column, y])")
     }
-    for y in top..<bottom where image[column, y] != Self.ink {
+    for y in top..<bottom where !ink(image[column, y]) {
       problems.append("row \(y), in the rect, is \(image[column, y])")
     }
     for y in bottom..<image.height where image[column, y] != Self.clear {
@@ -249,6 +263,143 @@ struct PixelSnappingTests {
       Rect(x: 50.3, y: 30.6, width: 8, height: 10),
     ] {
       problems += solidRectProblems(image, rect: rect, scale: scale)
+    }
+    #expect(problems == [])
+  }
+
+  /// A saved layer takes nothing from the space around it: its `restore` closes the layer, as the display list
+  /// builder's does, and the `save` and `scale` it was opened inside stay in their own right, so a fill after it has
+  /// its edges on the pixels of its place in the window, exactly as in a frame with no layer in it.
+  @Test(arguments: Scale.all)
+  func aSavedLayerInsideAScaledSpaceLeavesTheSpaceAroundItAlone(scale example: Scale) throws {
+    let scale = example.scale
+    // In the space of scale 2: the fill lies at (20.6, 21.2) of the window, 20 by 16 points. The layer's content lies at
+    // the top left of the page, away from the fill's middle row and column.
+    let fill = Rect(x: 10.3, y: 10.6, width: 10, height: 8)
+    let content = Rect(x: 0.3, y: 0.4, width: 4, height: 4)
+    let around: [DrawOp] = [.save, .scale(x: 2, y: 2)]
+    let after: [DrawOp] = [.fillSquircle(fill, cornerRadius: 0, Self.black), .restore]
+    let layer: [DrawOp] = [
+      .saveLayer(bounds: content, opacity: 0.5), .fillRect(content, Self.white), .restore,
+    ]
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let withLayer = try renderer.image(of: around + layer + after, size: Self.page, scale: scale)
+    let withoutLayer = try renderer.image(of: around + after, size: Self.page, scale: scale)
+
+    let place = Rect(x: 20.6, y: 21.2, width: 20, height: 16)
+    var problems = solidRectProblems(withLayer, rect: place, scale: scale)
+    problems += solidRectProblems(withoutLayer, rect: place, scale: scale)
+    #expect(problems == [])
+    // Outside the layer's content, at (0.6, 0.8) of the window and 8 points square, the two frames draw the same
+    // pixels. The content reaches every pixel its edges lie in, partly covered as the multisampling resolves them.
+    let contentInWindow = Rect(x: 0.6, y: 0.8, width: 8, height: 8)
+    let (columns, rows) = (
+      Int((contentInWindow.maxX * scale).rounded(.up)),
+      Int((contentInWindow.maxY * scale).rounded(.up))
+    )
+    var differing = 0
+    for y in 0..<withLayer.height {
+      for x in 0..<withLayer.width where x >= columns || y >= rows {
+        if withLayer[x, y] != withoutLayer[x, y] { differing += 1 }
+      }
+    }
+    #expect(differing == 0)
+  }
+
+  /// An inner border of no width, of a negative one or of one that is not a finite number draws nothing: no hairline
+  /// comes of a width that asks for none, and no whole rect of an infinite one.
+  @Test(arguments: [0.0, -1.0, Double.infinity, Double.nan])
+  func anInnerBorderOfNoWidthDrawsNothing(width: Double) throws {
+    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+      of: [
+        .innerBorder(
+          fractionalRect, cornerRadius: 8, continuous: true, width: width, stops: blackStops())
+      ], size: Self.page, scale: 1)
+    #expect(alphas(image).all.subtracting([0]).isEmpty, "width \(width)")
+  }
+
+  /// An inner border in a space that a `scale` has collapsed, along both axes or along one, draws nothing and ends
+  /// well, and what is drawn after it, in the space around, is what is drawn without it: its width in device pixels
+  /// is not taken by dividing by the scale that collapsed the space.
+  @Test(arguments: CollapsedScale.all)
+  func anInnerBorderInACollapsedSpaceDrawsNothing(collapsed: CollapsedScale) throws {
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let border = DrawOp.innerBorder(
+      fractionalRect, cornerRadius: 8, continuous: true, width: 1, stops: blackStops())
+    let after: [DrawOp] = [.fillSquircle(fractionalRect, cornerRadius: 8, Self.black)]
+    let withBorder = try renderer.image(
+      of: [.save, .scale(x: collapsed.x, y: collapsed.y), border, .restore] + after,
+      size: Self.page, scale: 1)
+    let withoutBorder = try renderer.image(
+      of: [.save, .scale(x: collapsed.x, y: collapsed.y), .restore] + after, size: Self.page,
+      scale: 1)
+    #expect(withBorder == withoutBorder)
+    let empty = try renderer.image(
+      of: [.save, .scale(x: collapsed.x, y: collapsed.y), border, .restore], size: Self.page,
+      scale: 1)
+    #expect(alphas(empty).all.subtracting([0]).isEmpty)
+  }
+
+  /// A rotation by no degrees, or by whole turns, turns nothing: a fill after it, in a space moved to where it is drawn,
+  /// has its edges on the pixels of its place, the same pixels as the fill drawn in no such space at every scale.
+  @Test(arguments: Scale.all)
+  func aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale example: Scale) throws {
+    let scale = example.scale
+    let fill = Rect(x: 15.6, y: 17.85, width: 10, height: 8)
+    let local = Rect(x: 0, y: 0, width: fill.width, height: fill.height)
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let plain = try renderer.image(
+      of: [.fillSquircle(fill, cornerRadius: 0, Self.black)], size: Self.page, scale: scale)
+    #expect(alphas(plain).partlyCovered == 0)
+    for degrees in [0.0, 360.0, -720.0] {
+      let turned = try renderer.image(
+        of: [
+          .save, .translate(x: fill.x, y: fill.y), .rotate(degrees: degrees),
+          .fillSquircle(local, cornerRadius: 0, Self.black),
+          .restore,
+        ], size: Self.page, scale: scale)
+      #expect(alphas(turned).partlyCovered == 0, "after a rotation by \(degrees) degrees")
+      #expect(turned == plain, "after a rotation by \(degrees) degrees")
+    }
+  }
+
+  /// A gradient fill in a scaled space, moved or not, has the edges of its rect on the pixels of its place in the window
+  /// at every scale, as a fill of one color has; its gradient runs on from its own points.
+  @Test(arguments: Scale.all)
+  func aGradientFillInsideAScaledSpaceIsSnappedToThePixelsOfItsPlace(scale example: Scale) throws {
+    let scale = example.scale
+    let stops = blackStops()
+    func gradient(_ rect: Rect) -> DrawOp {
+      .fillLinearGradient(
+        rect, cornerRadius: 0, continuous: false,
+        start: Point(x: rect.x, y: rect.y), end: Point(x: rect.maxX, y: rect.maxY), stops: stops)
+    }
+    // Each fill alone on its page: in a space of scale 2, in one moved to (5.3, 7.25) and of scale 1.5, and in one of
+    // scale a half, with where its rect lies in the window.
+    let cases: [(space: [DrawOp], rect: Rect, place: Rect)] = [
+      (
+        [.save, .scale(x: 2, y: 2)], Rect(x: 10.3, y: 10.6, width: 10, height: 8),
+        Rect(x: 20.6, y: 21.2, width: 20, height: 16)
+      ),
+      (
+        [.save, .translate(x: 5.3, y: 7.25), .scale(x: 1.5, y: 1.5)],
+        Rect(x: 10.3, y: 20.6, width: 10, height: 8),
+        Rect(x: 20.75, y: 38.15, width: 15, height: 12)
+      ),
+      (
+        [.save, .scale(x: 0.5, y: 0.5)], Rect(x: 10.3, y: 10.6, width: 20, height: 16),
+        Rect(x: 5.15, y: 5.3, width: 10, height: 8)
+      ),
+    ]
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    var problems: [String] = []
+    for example in cases {
+      let image = try renderer.image(
+        of: example.space + [gradient(example.rect), .restore], size: Self.page, scale: scale)
+      #expect(alphas(image).partlyCovered == 0, "in \(example.space)")
+      // A gradient's color is dithered by a two-hundred-and-fifty-fifth, so its ink is told by its alpha.
+      problems += solidRectProblems(
+        image, rect: example.place, scale: scale, ink: { $0.alpha == 255 })
     }
     #expect(problems == [])
   }
