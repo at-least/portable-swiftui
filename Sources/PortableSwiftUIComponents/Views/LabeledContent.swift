@@ -2,17 +2,17 @@ public import PortableSwiftUI
 
 /// The dimensions of a `LabeledContent` on macOS 15 Sequoia.
 enum LabeledContentMetrics: Sendable {
-  /// Between the label, the space and the content.
-  static let spacing: Double = 12
   /// The least room between the label and the content, which the space between them keeps however wide the content is.
   static let minimumGap: Double = 12
 }
 
 /// A macOS 15 Sequoia labeled content: a label at the leading edge and its content at the trailing edge of the row,
-/// their middles on one line, with at least `LabeledContentMetrics.minimumGap` between them.
+/// their middles on one line, with at least `LabeledContentMetrics.minimumGap` between them, and no more where the
+/// row is wide enough.
 ///
 /// The label is drawn in the primary label color. `LabeledContent(_:value:)` draws its value in the secondary label
-/// color, as a value the user does not edit; a content of any other view keeps the colors it draws itself in.
+/// color, as a value the user does not edit; a content of any other view is drawn in the primary label color too,
+/// unless it names a color of its own.
 @MainActor
 public struct LabeledContent<Label: View, Content: View>: View {
   public var label: Label
@@ -30,13 +30,15 @@ public struct LabeledContent<Label: View, Content: View>: View {
 
   public var body: some View {
     let theme = resolvedSequoiaTheme(in: environment)
-    HStack(alignment: .center, spacing: LabeledContentMetrics.spacing) {
+    // No spacing of the stack's own: the room between the label and the content is the space's alone, which takes
+    // what the two leave and at least the minimum gap.
+    HStack(alignment: .center, spacing: 0) {
       label.foregroundStyle(theme.colors.labelPrimary)
       Spacer(minLength: LabeledContentMetrics.minimumGap)
       if showsValueInSecondaryColor, let value = content as? Text {
         value.foregroundStyle(theme.colors.labelSecondary)
       } else {
-        content
+        content.foregroundStyle(theme.colors.labelPrimary)
       }
     }
   }

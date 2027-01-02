@@ -242,13 +242,142 @@ struct SequoiaPresentationTests {
     #expect(surfaceFrame.x + surfaceFrame.width / 2 == 150)
   }
 
-  @Test func `the surfaces group their content under the material panel's node`() throws {
-    let (_, tree) = render(SequoiaSheetSurface { Text("Alpha") }, theme: .light)
-    let root = try #require(tree)
-    #expect(root.children.map { $0.info.label } == ["Alpha", "popover", ""])
+  @Test
+  func
+    `the surfaces group their content, the material panel's node and the shadows' as siblings over one frame`()
+    throws
+  {
+    // What a surface is in the accessibility tree: childless siblings, the content's nodes from the leading edge, then
+    // the material panel, a group named for the material's role, then the shadows, a group with no name, the panel
+    // and the shadows over the frame of the whole content. The panel is the background of the content, so it comes
+    // after the content's nodes, not around them: the surface groups them beside its own two.
+    func expectSurface(
+      _ tree: AccessibilityNode?, content: [String], material: String,
+      where frameOf: (AccessibilityNode) -> Bool
+    ) throws {
+      let root = try #require(tree)
+      #expect(root.children.map { $0.info.label } == content + [material, ""])
+      for node in root.children {
+        #expect(frameOf(node), "\(node.info.label.debugDescription) lies at \(node.info.bounds)")
+        #expect(node.children.isEmpty, "\(node.info.label.debugDescription)")
+      }
+      let panel = try #require(root.children.dropFirst(content.count).first)
+      #expect(panel.info.role == .group)
+      #expect(panel.info.actions == [])
+    }
+    // "Alpha" is 39 x 17 at the default measurer, centered on the 200 x 100 surface: everything is over that frame.
+    let frame = Rect(x: 80.5, y: 41.5, width: 39, height: 17)
+    let (_, sheetTree) = render(SequoiaSheetSurface { Text("Alpha") }, theme: .light)
+    try expectSurface(sheetTree, content: ["Alpha"], material: "popover") {
+      $0.info.bounds == frame
+    }
     let (_, popoverTree) = render(SequoiaPopoverSurface { Text("Alpha") }, theme: .light)
-    let popoverRoot = try #require(popoverTree)
-    #expect(popoverRoot.children.map { $0.info.label } == ["Alpha", "popover", ""])
+    try expectSurface(popoverTree, content: ["Alpha"], material: "popover") {
+      $0.info.bounds == frame
+    }
+
+    // Two views of the content are two siblings before the panel's node, each over its own place, "Beta" a stack's
+    // spacing under "Alpha", the two centered on the surface as one 39 x 42 content; the panel and the shadows are
+    // over the frame of both.
+    let (_, stackedTree) = render(
+      SequoiaSheetSurface {
+        Text("Alpha")
+        Text("Beta")
+      }, theme: .light)
+    let both = Rect(x: 80.5, y: 29, width: 39, height: 42)
+    try expectSurface(stackedTree, content: ["Alpha", "Beta"], material: "popover") { node in
+      node.info.bounds == Rect(x: 80.5, y: 29, width: 39, height: 17)
+        || node.info.bounds == Rect(x: 80.5, y: 54, width: 31.2, height: 17)
+        || node.info.bounds == both
+    }
+  }
+
+  @Test
+  func `a surface of several views stacks them 8 pt apart from the leading edge, over one panel`()
+    throws
+  {
+    // "Alpha" is 39 and "Beta" 31.2 wide, 17 tall; stacked a stack's spacing apart they are 39 x 42, centered.
+    let surface = Rect(x: 80.5, y: 29, width: 39, height: 42)
+    for theme in [SequoiaTheme.light, .dark] {
+      let (sheetOps, sheetTree) = render(
+        SequoiaSheetSurface {
+          Text("Alpha")
+          Text("Beta")
+        }, theme: theme)
+      let sheetRoot = try #require(sheetTree, "\(theme.colorScheme)")
+      #expect(
+        sheetRoot.children.map { $0.info.label } == ["Alpha", "Beta", "popover", ""],
+        "\(theme.colorScheme)")
+      #expect(
+        sheetRoot.children.map { $0.info.bounds }
+          == [
+            Rect(x: 80.5, y: 29, width: 39, height: 17),
+            Rect(x: 80.5, y: 54, width: 31.2, height: 17),
+            surface, surface,
+          ], "\(theme.colorScheme)")
+      // The shadows, the material and the hairline are drawn over the one frame of both, the texts where their nodes are.
+      #expect(shadows(in: sheetOps).map { $0.offset.y } == [2, 14], "\(theme.colorScheme)")
+      #expect(
+        sheetOps.filter(isBlurShadow).allSatisfy { frame(of: $0) == surface },
+        "\(theme.colorScheme)")
+      #expect(
+        sheetOps.filter(isBackdropBlur).map { rect(of: $0) } == [surface], "\(theme.colorScheme)")
+      #expect(
+        sheetOps.filter(isInnerBorder).map { rect(of: $0) } == [surface], "\(theme.colorScheme)")
+
+      let (popoverOps, popoverTree) = render(
+        SequoiaPopoverSurface {
+          Text("Alpha")
+          Text("Beta")
+        }, theme: theme)
+      let popoverRoot = try #require(popoverTree, "\(theme.colorScheme)")
+      #expect(
+        popoverRoot.children.map { $0.info.bounds }
+          == [
+            Rect(x: 80.5, y: 29, width: 39, height: 17),
+            Rect(x: 80.5, y: 54, width: 31.2, height: 17),
+            surface, surface,
+          ], "\(theme.colorScheme)")
+      #expect(
+        popoverOps.filter(isBlurShadow).allSatisfy { frame(of: $0) == surface },
+        "\(theme.colorScheme)")
+    }
+  }
+
+  @Test func `a sheet presenting a sheet surface of a fixed width draws no plain card around it`()
+    throws
+  {
+    let model = PresentationFlag()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.white.frame(width: 100, height: 40)
+        .sheet(isPresented: model.showSheetBinding) {
+          SequoiaSheetSurface { Text("Alpha") }.frame(width: 240)
+        })
+    model.showSheet = true
+    let ops = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    // The sheet is 240 pt wide and as tall as the surface; the surface's own chrome is around the text in the middle
+    // of it, its two shadows, its material and its hairline, and no plain white card of the sheet's anywhere.
+    let sheet = try #require(tree.children.first)
+    #expect(sheet.info.label == "Sheet")
+    #expect(sheet.info.bounds == Rect(x: 30, y: 91.5, width: 240, height: 17))
+    #expect(ops.filter(isScrim).count == 1)
+    #expect(!ops.contains(where: isPlainCardFill))
+    #expect(
+      ops.filter(isBlurShadow).map { frame(of: $0) } == [
+        Rect(x: 130.5, y: 91.5, width: 39, height: 17),
+        Rect(x: 130.5, y: 91.5, width: 39, height: 17),
+      ])
+    #expect(
+      ops.filter(isBackdropBlur).map { rect(of: $0) } == [
+        Rect(x: 130.5, y: 91.5, width: 39, height: 17)
+      ])
+    #expect(
+      ops.filter(isInnerBorder).map { rect(of: $0) } == [
+        Rect(x: 130.5, y: 91.5, width: 39, height: 17)
+      ])
+    #expect(ops.filter(isText).map { text(of: $0) } == ["Alpha"])
   }
 }
 
@@ -260,6 +389,17 @@ private func text(of op: DrawOp) -> String? {
 private func frame(of op: DrawOp) -> Rect? {
   if case .blurShadow(let rect, _, _, _, _, _, _) = op { return rect }
   return nil
+}
+
+private func rect(of op: DrawOp) -> Rect? {
+  switch op {
+  case .fillRect(let rect, _), .fillSquircle(let rect, _, _),
+    .blurShadow(let rect, _, _, _, _, _, _), .backdropBlur(let rect, _, _, _),
+    .innerBorder(let rect, _, _, _, _):
+    return rect
+  default:
+    return nil
+  }
 }
 
 /// What the chrome test presents: an `@Observable` model, read under observation by the node presenting.
