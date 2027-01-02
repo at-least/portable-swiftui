@@ -272,11 +272,24 @@ public struct TaskView<Content: View, ID: Equatable>: View {
   }
 }
 
+/// What the `accessibility` modifiers on a view say of the element it stands for, over what the view itself says: each
+/// `nil` leaves it as it is.
 internal struct AccessibilityOverride: Equatable, Sendable {
   var role: AccessibilityRole?
   var label: String?
   var value: AccessibilityValueOverride = .unset
   var actions: Set<AccessibilityAction>?
+  var identifier: String?
+  var hint: String?
+  /// The traits `accessibilityAddTraits(_:)` gave and those `accessibilityRemoveTraits(_:)` took: what was taken wins
+  /// over what was given, wherever around the view each was set.
+  var addedTraits: AccessibilityTraits = []
+  var removedTraits: AccessibilityTraits = []
+  /// The names of the actions `accessibilityAction(named:_:)` gave, the innermost first.
+  var customActions: [String] = []
+  /// Whether `accessibilityHidden(true)` hid the view and all that is inside it.
+  var isHidden = false
+  var childBehavior: AccessibilityChildBehavior?
 
   enum AccessibilityValueOverride: Equatable, Sendable {
     case unset
@@ -284,15 +297,27 @@ internal struct AccessibilityOverride: Equatable, Sendable {
   }
 
   var isEmpty: Bool {
-    role == nil && label == nil && value == .unset && actions == nil
+    role == nil && label == nil && value == .unset && actions == nil && identifier == nil
+      && hint == nil
+      && addedTraits.isEmpty && removedTraits.isEmpty && customActions.isEmpty && !isHidden
+      && childBehavior == nil
   }
 
+  /// `self` as the modifiers around the view carrying `base` say of it: what `self` sets wins, the traits and the custom
+  /// action names of both are joined, and a view hidden by either is hidden.
   func merged(over base: AccessibilityOverride) -> AccessibilityOverride {
     var result = base
     if let role { result.role = role }
     if let label { result.label = label }
     if case .set = value { result.value = value }
     if let actions { result.actions = actions }
+    if let identifier { result.identifier = identifier }
+    if let hint { result.hint = hint }
+    result.addedTraits = base.addedTraits.union(addedTraits)
+    result.removedTraits = base.removedTraits.union(removedTraits)
+    result.customActions = base.customActions + customActions
+    if isHidden { result.isHidden = true }
+    if let childBehavior { result.childBehavior = childBehavior }
     return result
   }
 
@@ -302,7 +327,27 @@ internal struct AccessibilityOverride: Equatable, Sendable {
     if let label { result.label = label }
     if case .set(let newValue) = value { result.value = newValue }
     if let actions { result.actions = actions }
+    if let identifier { result.identifier = identifier }
+    if let hint { result.hint = hint }
+    result.traits = result.traits.union(addedTraits).subtracting(removedTraits)
+    result.customActions = customActions
     return result
+  }
+}
+
+/// An action `accessibilityAction(named:_:)` gave a view, kept on its node apart from the `AccessibilityInfo` the tree
+/// shows, which names it alone.
+internal struct CustomAccessibilityAction {
+  var name: String
+  var handler: @MainActor () -> Void
+}
+
+extension Array where Element == CustomAccessibilityAction {
+  /// `self` as the nodes around a view carrying `base` carry theirs: those of `base`, the view's own, first, and of
+  /// `self` those whose name `base` does not have.
+  func merged(over base: [CustomAccessibilityAction]) -> [CustomAccessibilityAction] {
+    let baseNames = Set(base.map(\.name))
+    return base + filter { !baseNames.contains($0.name) }
   }
 }
 
@@ -321,6 +366,27 @@ public struct AccessibilityModifierView<Content: View>: View {
     fatalError("PortableSwiftUI: AccessibilityModifierView is reconciled directly by ViewGraph.")
   }
 }
+
+/// A view wrapper that gives what it stands aside for an action a screen reader names, as `accessibilityAction(named:_:)`
+/// does. It lays its `content` out as the content is, draws nothing, and names the action on the element the content is.
+@MainActor
+public struct AccessibilityActionView<Content: View>: View {
+  public var content: Content
+  public var name: String
+  public var handler: @MainActor () -> Void
+
+  internal init(content: Content, name: String, handler: @escaping @MainActor () -> Void) {
+    self.content = content
+    self.name = name
+    self.handler = handler
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: AccessibilityActionView is reconciled directly by ViewGraph.")
+  }
+}
+
+extension AccessibilityActionView: ContentWrappingView {}
 
 extension View {
   /// Applies a reusable `ViewModifier` to this view.
@@ -408,6 +474,68 @@ extension View {
     AccessibilityModifierView(
       content: self,
       override: AccessibilityOverride(actions: actions))
+  }
+
+  /// Names the element for a test or an agent that finds it by `identifier` in the accessibility tree.
+  public func accessibilityIdentifier(_ identifier: String) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(identifier: identifier))
+  }
+
+  /// Gives the element a sentence a screen reader says after its label.
+  public func accessibilityHint(_ hint: String) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(hint: hint))
+  }
+
+  /// Hides this view and all that is inside it from the accessibility tree while `hidden` is true. A hidden view is
+  /// drawn and pressed as it is without it; `accessibilityTree(for:)` leaves it and its subtree out.
+  public func accessibilityHidden(_ hidden: Bool = true) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(isHidden: hidden))
+  }
+
+  /// Makes this view one element for a screen reader, saying by `behavior` what becomes of what is inside it: `.ignore`
+  /// leaves it out and keeps the view's element alone; `.combine` leaves it out too and names the element by the labels
+  /// of what is inside, joined with a comma, where the view has no label of its own; `.contain` keeps the view's element
+  /// as a group holding what is inside as its children. Where the view is an element of its own, as a `Text` is, and
+  /// no label is set on it, `.ignore` and `.combine` keep that element's label, role and value.
+  public func accessibilityElement(
+    children behavior: AccessibilityChildBehavior = .ignore
+  ) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(childBehavior: behavior))
+  }
+
+  /// Adds `traits` to what the element is to a screen reader.
+  public func accessibilityAddTraits(
+    _ traits: AccessibilityTraits
+  ) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(addedTraits: traits))
+  }
+
+  /// Takes `traits` from what the element is to a screen reader, wherever around the view they were added: what is taken
+  /// wins over what is added.
+  public func accessibilityRemoveTraits(
+    _ traits: AccessibilityTraits
+  ) -> AccessibilityModifierView<Self> {
+    AccessibilityModifierView(
+      content: self,
+      override: AccessibilityOverride(removedTraits: traits))
+  }
+
+  /// Gives the element the custom action `name`, which a screen reader offers by its name and runs by
+  /// `ViewGraph.performAccessibilityAction(surface:named:at:)`; the element's `customActions` lists it.
+  public func accessibilityAction(
+    named name: String, _ handler: @escaping @MainActor () -> Void
+  ) -> AccessibilityActionView<Self> {
+    AccessibilityActionView(content: self, name: name, handler: handler)
   }
 }
 

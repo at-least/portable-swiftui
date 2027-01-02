@@ -65,6 +65,14 @@ public struct Rect: Hashable, Sendable {
   public func offset(by point: Point) -> Rect {
     Rect(x: x + point.x, y: y + point.y, width: width, height: height)
   }
+
+  /// The rectangle with each edge `dx` across and `dy` down from this one's: smaller where `dx` and `dy` are positive,
+  /// and of no size where they take more than each side holds.
+  func insetBy(dx: Double, dy: Double) -> Rect {
+    Rect(
+      x: x + dx, y: y + dy,
+      width: max(0, width - 2 * dx), height: max(0, height - 2 * dy))
+  }
 }
 
 /// An sRGB color, its red, green and blue not multiplied by its alpha; each part from 0 to 1.
@@ -104,4 +112,28 @@ public struct Color: Hashable, Sendable {
   public static let primary = Color(red: 0, green: 0, blue: 0, opacity: 0.85)
   /// Default foreground color for secondary content in light appearance.
   public static let secondary = Color(red: 0, green: 0, blue: 0, opacity: 0.5)
+
+  /// The color a control shows it is the one selected or pressed, as `tint(_:)` sets it where it is set; the accent
+  /// blue by default.
+  public static let accentColor = Color.blue
+  /// Apple's system orange in sRGB.
+  public static let orange = Color(red: 1, green: 0.584, blue: 0)
+  /// Apple's system yellow in sRGB.
+  public static let yellow = Color(red: 1, green: 0.8, blue: 0)
+  /// Apple's system pink in sRGB.
+  public static let pink = Color(red: 1, green: 0.176, blue: 0.333)
+  /// Apple's system purple in sRGB.
+  public static let purple = Color(red: 0.686, green: 0.322, blue: 0.871)
+  /// Apple's system indigo in sRGB.
+  public static let indigo = Color(red: 0.345, green: 0.337, blue: 0.839)
+  /// Apple's system teal in sRGB.
+  public static let teal = Color(red: 0.188, green: 0.69, blue: 0.78)
+  /// Apple's system mint in sRGB.
+  public static let mint = Color(red: 0, green: 0.78, blue: 0.745)
+  /// Apple's system cyan in sRGB.
+  public static let cyan = Color(red: 0.196, green: 0.678, blue: 0.902)
+  /// Apple's system brown in sRGB.
+  public static let brown = Color(red: 0.635, green: 0.518, blue: 0.369)
+  /// Apple's system gray in sRGB.
+  public static let gray = Color(red: 0.557, green: 0.557, blue: 0.576)
 }

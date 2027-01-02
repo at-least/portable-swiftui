@@ -165,6 +165,9 @@ public protocol Shape: View {
   func sizeThatFits(_ proposal: ProposedViewSize) -> Size
   func fillDrawOps(in rect: Rect, color: Color) -> [DrawOp]
   func strokeDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp]
+  /// The ops of a stroke of `lineWidth` lying inside `rect`, as `strokeBorder(_:lineWidth:)` draws it: the shape inset
+  /// by half the width and stroked with it, so that the stroke's outer edge is the shape's own.
+  func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp]
   func clipDrawOp(in rect: Rect) -> DrawOp
 }
 
@@ -184,6 +187,18 @@ extension Shape {
 
   public func stroke(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
     StrokedShape(shape: self, color: color, lineWidth: lineWidth)
+  }
+
+  public func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    strokeDrawOps(
+      in: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2), color: color, lineWidth: lineWidth)
+  }
+
+  /// A view that strokes this shape with `lineWidth` points of `color` lying inside its frame, the stroke's outer edge
+  /// being the shape's own; a `RoundedRectangle`'s corners keep their radius on the outside. The view takes the size the
+  /// shape does.
+  public func strokeBorder(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
+    StrokedShape(shape: self, color: color, lineWidth: lineWidth, isBorder: true)
   }
 }
 
@@ -213,17 +228,20 @@ extension FilledShape: GraphReconcilable {
   }
 }
 
-/// A shape stroked with a solid `Color` and `lineWidth`.
+/// A shape stroked with a solid `Color` and `lineWidth`: centered on the shape's edge, or inside its frame where
+/// `isBorder` is true, as `strokeBorder(_:lineWidth:)` draws it.
 @MainActor
 public struct StrokedShape<S: Shape>: View {
   public var shape: S
   public var color: Color
   public var lineWidth: Double
+  public var isBorder: Bool
 
-  public init(shape: S, color: Color, lineWidth: Double) {
+  public init(shape: S, color: Color, lineWidth: Double, isBorder: Bool = false) {
     self.shape = shape
     self.color = color
     self.lineWidth = lineWidth
+    self.isBorder = isBorder
   }
 
   public var body: Never {
@@ -236,9 +254,13 @@ extension StrokedShape: GraphReconcilable {
     let shape = self.shape
     let strokeColor = self.color
     let width = self.lineWidth
+    let isBorder = self.isBorder
     node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
     node.paintSpec = .leaf { frame in
-      shape.strokeDrawOps(in: frame, color: strokeColor, lineWidth: width)
+      if isBorder {
+        return shape.strokeBorderDrawOps(in: frame, color: strokeColor, lineWidth: width)
+      }
+      return shape.strokeDrawOps(in: frame, color: strokeColor, lineWidth: width)
     }
     graph.finalizeChildren(of: node, activeKeys: [])
   }
@@ -296,6 +318,18 @@ public struct RoundedRectangle: Shape, Hashable, Sendable {
       [.strokeSquircle(rect, cornerRadius: cornerRadius, lineWidth: lineWidth, color)]
     case .circular:
       [.strokeRoundedRect(rect, cornerRadius: cornerRadius, lineWidth: lineWidth, color)]
+    }
+  }
+
+  /// The inset rectangle keeps its corners' radius on the outside: the inset one's are smaller by the inset.
+  public func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
+    let inset = rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+    let radius = max(0, cornerRadius - lineWidth / 2)
+    switch style {
+    case .continuous:
+      return [.strokeSquircle(inset, cornerRadius: radius, lineWidth: lineWidth, color)]
+    case .circular:
+      return [.strokeRoundedRect(inset, cornerRadius: radius, lineWidth: lineWidth, color)]
     }
   }
 
@@ -435,7 +469,8 @@ extension Text: GraphReconcilable {
     let style = environment.font.resolvedTextStyle(
       defaultFamilies: environment.defaultFontFamilies,
       color: environment.foregroundStyle,
-      tracking: environment.tracking)
+      tracking: environment.tracking,
+      layout: environment.textLayoutOptions)
     let measurer = graph.textMeasurer
     node.layoutSpec = .leaf { proposal in
       measurer.measure(text, style: style, proposedWidth: proposal.width)
@@ -902,6 +937,60 @@ extension HoverView: GraphReconcilable {
   }
 }
 
+/// A view that says whether what it stands aside for, and all that is inside it, takes pointer presses and hover, as
+/// `allowsHitTesting(_:)` does. It lays its `content` out and draws it as the content is, and is nothing to assistive
+/// technology.
+@MainActor
+public struct HitTestingView<Content: View>: View {
+  public var content: Content
+  public var isEnabled: Bool
+
+  public init(content: Content, isEnabled: Bool) {
+    self.content = content
+    self.isEnabled = isEnabled
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: HitTestingView is a primitive view and has no body.")
+  }
+}
+
+extension HitTestingView: ContentWrappingView {}
+
+extension HitTestingView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.allowsHitTesting = isEnabled
+    graph.reconcileOnlyChild(content, of: node, environment: environment)
+  }
+}
+
+/// A view that says `shape` is where what it stands aside for is pressed and hovered, as `contentShape(_:)` does. The
+/// region a view is pressed and hovered in is its frame, whatever is drawn in it, so the shape changes nothing: it is
+/// taken so that SwiftUI code reads alike, and a shape other than its frame's rectangle, as a circle's corners, is not
+/// told apart. It lays its `content` out and draws it as the content is.
+@MainActor
+public struct ContentShapeView<Content: View, S: Shape>: View {
+  public var content: Content
+  public var shape: S
+
+  public init(content: Content, shape: S) {
+    self.content = content
+    self.shape = shape
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: ContentShapeView is a primitive view and has no body.")
+  }
+}
+
+extension ContentShapeView: ContentWrappingView {}
+
+extension ContentShapeView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    graph.reconcileOnlyChild(content, of: node, environment: environment)
+  }
+}
+
 // MARK: - Button Role & Submission
 
 /// What a `Button` is for, beyond its label: a destructive one is one the user may regret pressing, and a cancel one
@@ -1104,6 +1193,24 @@ extension View {
       layout: FixedSizeLayout(horizontal: horizontal, vertical: vertical))
   }
 
+  /// Scales this view to `aspectRatio`, its width over its height, within the size it is proposed: `.fit` makes the view
+  /// as large as the proposal holds, leaving the rest to the views around it; `.fill` makes the view the proposal's size
+  /// and the content cover it, overflowing evenly on both sides where it must, as `clipped()` cuts off. Where
+  /// `aspectRatio` is `nil`, the content's own ideal width over height is taken.
+  public func aspectRatio(
+    _ aspectRatio: Double? = nil, contentMode: ContentMode
+  ) -> LayoutModifierView<Self, AspectRatioLayout> {
+    LayoutModifierView(
+      content: self,
+      layout: AspectRatioLayout(aspectRatio: aspectRatio, contentMode: contentMode))
+  }
+
+  /// Places this view's center at `(x, y)` of the space it is proposed, which the view takes all of: the view fills what
+  /// it is proposed and its content is centered at the point, whatever size the content takes.
+  public func position(x: Double, y: Double) -> LayoutModifierView<Self, PositionLayout> {
+    LayoutModifierView(content: self, layout: PositionLayout(x: x, y: y))
+  }
+
   public func layoutPriority(_ value: Double) -> LayoutPriorityView<Self> {
     LayoutPriorityView(content: self, value: value)
   }
@@ -1126,6 +1233,16 @@ extension View {
 
   public func background(_ color: Color) -> BackgroundView<Self, Color> {
     BackgroundView(content: self, background: color, alignment: .center)
+  }
+
+  /// Paints `shape` behind this view, filled with `style`, covering the view's frame as `background(_:)` does: the shape
+  /// is proposed the view's size, and the color is the one `style` resolves to in the environment here, so that `.tint`
+  /// is the tint set around the view.
+  public func background<S: ShapeStyle, Sh: Shape>(
+    _ style: S, in shape: Sh
+  ) -> some View {
+    BackgroundView(
+      content: self, background: ShapeStyleFill(shape: shape, style: style), alignment: .center)
   }
 
   public func overlay<Overlay: View>(
@@ -1191,6 +1308,20 @@ extension View {
   /// and last as it leaves. A disabled view, and the part of a view a clip takes off, are not hovered.
   public func onHover(perform action: @escaping @MainActor (Bool) -> Void) -> HoverView<Self> {
     HoverView(content: self, action: action)
+  }
+
+  /// Says whether this view and all that is inside it take pointer presses and hover: a tap gesture, a secondary click
+  /// and a hover in a view that takes none are told nothing, and the press or the hover goes to what is behind it. It
+  /// lays the view out, draws it and reads it to assistive technology as without it.
+  public func allowsHitTesting(_ enabled: Bool) -> HitTestingView<Self> {
+    HitTestingView(content: self, isEnabled: enabled)
+  }
+
+  /// Says `shape` is where this view is pressed and hovered, for `onTapGesture`, `onSecondaryClick` and `onHover`. The
+  /// region is the view's frame, as it is without it, so a transparent container is pressed and hovered across its
+  /// whole frame; the shape's own outline, a circle's corners apart from its frame, is not told apart.
+  public func contentShape<S: Shape>(_ shape: S) -> ContentShapeView<Self, S> {
+    ContentShapeView(content: self, shape: shape)
   }
 
   /// Runs `action` when a control inside this view submits with one of `triggers`: a text field, a secure field or a

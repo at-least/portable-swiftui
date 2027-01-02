@@ -704,8 +704,11 @@ extension ViewGraph {
     }
   }
 
+  /// The tap view at or under `node` takes the click, where one is enabled and takes hit testing; a view that takes
+  /// none, as `allowsHitTesting(false)` says, is disabled in the tree with all that is inside it.
   private func buildTapOnlyHitTarget(
     for node: Node,
+    allowsHitTesting ancestorAllowsHitTesting: Bool = true,
     actions: inout [InteractionID: @MainActor () -> Void]
   ) -> HitTarget {
     let interactionID = InteractionID("tap-\(node.id.rawValue)")
@@ -713,19 +716,24 @@ extension ViewGraph {
     if let tap = node.tapAction {
       actions[interactionID] = tap
     }
+    let allowsHitTesting = ancestorAllowsHitTesting && node.allowsHitTesting
     let orderedChildren = paintOrderedChildren(of: node)
-    let childTargets = orderedChildren.map { buildTapOnlyHitTarget(for: $0, actions: &actions) }
+    let childTargets = orderedChildren.map {
+      buildTapOnlyHitTarget(for: $0, allowsHitTesting: allowsHitTesting, actions: &actions)
+    }
     return HitTarget(
       id: interactionID,
       bounds: node.drawnBounds,
-      isEnabled: node.lastEnvironment.isEnabled,
+      isEnabled: node.lastEnvironment.isEnabled && allowsHitTesting,
       acceptsHit: hasTap,
       clipRect: node.surfaceClip,
       children: childTargets)
   }
 
+  /// The scroll view at or under `node` takes the scroll, where it is enabled and takes hit testing.
   private func buildScrollHitTarget(
     for node: Node,
+    allowsHitTesting ancestorAllowsHitTesting: Bool = true,
     scrollNodes: inout [InteractionID: Node]
   ) -> HitTarget {
     let interactionID = InteractionID("scroll-\(node.id.rawValue)")
@@ -733,14 +741,15 @@ extension ViewGraph {
     if isScroll {
       scrollNodes[interactionID] = node
     }
+    let allowsHitTesting = ancestorAllowsHitTesting && node.allowsHitTesting
     let orderedChildren = paintOrderedChildren(of: node)
     let childTargets = orderedChildren.map {
-      buildScrollHitTarget(for: $0, scrollNodes: &scrollNodes)
+      buildScrollHitTarget(for: $0, allowsHitTesting: allowsHitTesting, scrollNodes: &scrollNodes)
     }
     return HitTarget(
       id: interactionID,
       bounds: node.drawnBounds,
-      isEnabled: node.lastEnvironment.isEnabled,
+      isEnabled: node.lastEnvironment.isEnabled && allowsHitTesting,
       acceptsHit: isScroll,
       clipRect: node.surfaceClip,
       children: childTargets)

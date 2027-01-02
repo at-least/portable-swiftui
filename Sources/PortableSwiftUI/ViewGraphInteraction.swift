@@ -261,6 +261,47 @@ extension ViewGraph {
     return values
   }
 
+  /// The `HitTarget` of `node` and what is under it: a view that takes no hit testing, as `allowsHitTesting(false)` says
+  /// of it and of all that is inside it, is disabled in the tree, which passes over it and its subtree.
+  internal func buildHitTarget(
+    for node: Node,
+    allowsHitTesting ancestorAllowsHitTesting: Bool = true,
+    tapActions: inout [InteractionID: @MainActor () -> Void],
+    primitiveNodes: inout [InteractionID: Node]
+  ) -> HitTarget {
+    let interactionID: InteractionID
+    let acceptsHit: Bool
+    if node.primitiveSpec != nil {
+      interactionID = primitiveInteractionID(for: node)
+      primitiveNodes[interactionID] = node
+      acceptsHit = true
+    } else if let tap = node.tapAction {
+      interactionID = InteractionID("tap-\(node.id.rawValue)")
+      tapActions[interactionID] = tap
+      acceptsHit = true
+    } else {
+      interactionID = InteractionID("node-\(node.id.rawValue)")
+      acceptsHit = false
+    }
+
+    let allowsHitTesting = ancestorAllowsHitTesting && node.allowsHitTesting
+    let orderedChildren = paintOrderedChildren(of: node)
+    let childTargets = orderedChildren.map {
+      buildHitTarget(
+        for: $0,
+        allowsHitTesting: allowsHitTesting,
+        tapActions: &tapActions,
+        primitiveNodes: &primitiveNodes)
+    }
+    return HitTarget(
+      id: interactionID,
+      bounds: node.drawnBounds,
+      isEnabled: node.lastEnvironment.isEnabled && allowsHitTesting,
+      acceptsHit: acceptsHit,
+      clipRect: node.surfaceClip,
+      children: childTargets)
+  }
+
   /// Brings the surface's pointer dispatcher and focus ring in step with the tree as laid out. While a presentation
   /// shows content, both cover the content of the topmost one alone: what is behind it is neither hovered nor focused,
   /// and the text input that was focused is told by `handleTextInputEnded()` that it no longer is.
@@ -289,39 +330,6 @@ extension ViewGraph {
       notifyTextInputFocusEnded(for: change.previous, in: entry)
     }
     exitNoLongerHovered(in: entry, root: root)
-  }
-
-  internal func buildHitTarget(
-    for node: Node,
-    tapActions: inout [InteractionID: @MainActor () -> Void],
-    primitiveNodes: inout [InteractionID: Node]
-  ) -> HitTarget {
-    let interactionID: InteractionID
-    let acceptsHit: Bool
-    if node.primitiveSpec != nil {
-      interactionID = primitiveInteractionID(for: node)
-      primitiveNodes[interactionID] = node
-      acceptsHit = true
-    } else if let tap = node.tapAction {
-      interactionID = InteractionID("tap-\(node.id.rawValue)")
-      tapActions[interactionID] = tap
-      acceptsHit = true
-    } else {
-      interactionID = InteractionID("node-\(node.id.rawValue)")
-      acceptsHit = false
-    }
-
-    let orderedChildren = paintOrderedChildren(of: node)
-    let childTargets = orderedChildren.map {
-      buildHitTarget(for: $0, tapActions: &tapActions, primitiveNodes: &primitiveNodes)
-    }
-    return HitTarget(
-      id: interactionID,
-      bounds: node.drawnBounds,
-      isEnabled: node.lastEnvironment.isEnabled,
-      acceptsHit: acceptsHit,
-      clipRect: node.surfaceClip,
-      children: childTargets)
   }
 
   private func deliverPointerActions(
@@ -386,12 +394,15 @@ extension ViewGraph {
     return nil
   }
 
+  /// Whether a disabled control or tap view at or under `node` is at `position`, which a press there leaves focused. A
+  /// view that takes no hit testing is not under the pointer, nor is what is inside it.
   private func hitsDisabledControl(
     at position: Point,
     in node: Node,
     ancestorClip: Rect?,
     ancestorDisabled: Bool
   ) -> Bool {
+    guard node.allowsHitTesting else { return false }
     let effectiveClip: Rect?
     if let clip = node.surfaceClip {
       if let ancestorClip {
@@ -426,8 +437,8 @@ extension ViewGraph {
 
   /// The node at or under `node` whose `onSecondaryClick` takes a press of the secondary button at `position`: the
   /// frontmost of those with a `secondaryClickAction` whose `drawnBounds` hold the point. Its content is visited before
-  /// the node itself, and a child painted later before one painted before it; a disabled subtree is not visited, and
-  /// the point is taken inside the clips of the views around it.
+  /// the node itself, and a child painted later before one painted before it; a disabled subtree, and one that takes no
+  /// hit testing, is not visited, and the point is taken inside the clips of the views around it.
   private func secondaryClickTarget(at position: Point, in node: Node) -> Node? {
     secondaryClickTarget(
       at: position, in: node, ancestorClip: nil, ancestorDisabled: false)
@@ -453,6 +464,7 @@ extension ViewGraph {
     if let effectiveClip, !effectiveClip.contains(position) {
       return nil
     }
+    guard node.allowsHitTesting else { return nil }
     let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
     guard !isDisabled else { return nil }
     for child in paintOrderedChildren(of: node).reversed() {
@@ -513,8 +525,8 @@ extension ViewGraph {
 
   /// The `.onHover` nodes at or under `node` whose content draws the point `position`, the outermost first: each node
   /// with a `hoverAction` whose `drawnBounds` hold the point. The frontmost view taking presses, as a control or a view
-  /// with `.onTapGesture`, hides nothing from it. A disabled subtree is not visited, and the point is taken inside the
-  /// clips of the views around it.
+  /// with `.onTapGesture`, hides nothing from it. A disabled subtree, and one that takes no hit testing, is not visited,
+  /// and the point is taken inside the clips of the views around it.
   private func hoveredNodes(at position: Point, in node: Node) -> [Node] {
     var hovered: [Node] = []
     appendHoveredNodes(
@@ -543,6 +555,7 @@ extension ViewGraph {
     if let effectiveClip, !effectiveClip.contains(position) {
       return
     }
+    guard node.allowsHitTesting else { return }
     let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
     guard !isDisabled else { return }
     if node.hoverAction != nil, node.drawnBounds.contains(position) {

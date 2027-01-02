@@ -105,6 +105,12 @@ internal final class Node {
   var paintSpec: NodePaintSpec = .passthrough
   var primitiveSpec: PrimitiveNodeSpec?
   var tapAction: (@MainActor () -> Void)?
+  /// Whether the view and all that is inside it take pointer presses and hover, as `allowsHitTesting(_:)` says; a
+  /// view that takes none is passed over by every pass that finds what is under the pointer.
+  var allowsHitTesting = true
+  /// The actions `accessibilityAction(named:_:)` gave the view, which the accessibility tree names by `customActions`
+  /// and `performAccessibilityAction(surface:named:at:)` runs.
+  var customAccessibilityActions: [CustomAccessibilityAction] = []
   /// What a `SecondaryClickView` runs with the places of a press of the secondary pointer button on what it stands
   /// aside for, in the coordinate spaces of `SecondaryClickPlaces`; `nil` where the view is none.
   var secondaryClickAction: (@MainActor (SecondaryClickPlaces) -> Void)?
@@ -175,6 +181,8 @@ internal final class Node {
     paintSpec = .passthrough
     primitiveSpec = nil
     tapAction = nil
+    allowsHitTesting = true
+    customAccessibilityActions = []
     secondaryClickAction = nil
     hoverAction = nil
     scrollAxes = nil
@@ -473,22 +481,55 @@ public final class ViewGraph {
   /// While a sheet is presented, the window's one child is the modal container of the topmost sheet, holding the
   /// sheet's controls in place of the ones behind it. A popover's controls are grouped under a container of their own
   /// after those of the view it is attached to, as the ones behind a popover stay reachable.
+  ///
+  /// A view hidden by `accessibilityHidden(true)` and all that is inside it are left out. What
+  /// `accessibilityElement(children:)` made of a view is one element: alone by `.ignore`, named by what is inside by
+  /// `.combine`, or a group holding what is inside by `.contain`.
   public func accessibilityTree(for surfaceID: SurfaceID) -> AccessibilityNode? {
-    guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return nil }
+    guard let entry = surfaces[surfaceID] else { return nil }
+    return accessibilityRoot(in: entry)?.node
+  }
+
+  /// Runs the custom action `name` that `accessibilityAction(named:_:)` gave the element at `path` in the tree of
+  /// `accessibilityTree(for:)`: the root is `[]`, and each index of `path` a child of the node before it. Returns whether
+  /// an element is at `path` and has an action of that name, which ran.
+  @discardableResult
+  public func performAccessibilityAction(
+    surface id: SurfaceID, named name: String, at path: [Int]
+  ) -> Bool {
+    guard let entry = surfaces[id], var element = accessibilityRoot(in: entry) else { return false }
+    for index in path {
+      guard element.children.indices.contains(index) else { return false }
+      element = element.children[index]
+    }
+    guard let handler = element.actions.first(where: { $0.name == name })?.handler else {
+      return false
+    }
+    handler()
+    return true
+  }
+
+  /// The root of what `accessibilityTree(for:)` gives for `entry`, as `collectAccessibilityElements(from:in:)` collects
+  /// it, with the custom actions of each element beside it.
+  private func accessibilityRoot(in entry: SurfaceEntry) -> CollectedAccessibility? {
+    guard let root = entry.rootNode else { return nil }
     let rootInfo = AccessibilityInfo(
       role: .window,
       label: "",
       value: nil,
       bounds: root.frame,
       actions: [])
+    let children: [CollectedAccessibility]
     if let sheet = activePresentations(in: root).last(where: { $0.spec.kind == .sheet }) {
-      let container = AccessibilityNode(
-        info: sheet.spec.containerAccessibilityInfo(bounds: sheet.content.frame),
-        children: collectAccessibilityNodes(from: sheet.content, in: entry))
-      return AccessibilityNode(info: rootInfo, children: [container])
+      children = [
+        CollectedAccessibility(
+          info: sheet.spec.containerAccessibilityInfo(bounds: sheet.content.frame),
+          children: collectAccessibilityElements(from: sheet.content, in: entry))
+      ]
+    } else {
+      children = collectAccessibilityElements(from: root, in: entry)
     }
-    return AccessibilityNode(
-      info: rootInfo, children: collectAccessibilityNodes(from: root, in: entry))
+    return CollectedAccessibility(info: rootInfo, children: children)
   }
 
   /// Every presentation showing content at or under `node`, in traversal order, the last one on top: first what the
@@ -932,27 +973,36 @@ public final class ViewGraph {
     }
   }
 
-  /// The accessibility nodes of `node` and what is under it, each presentation's content grouped under its container
-  /// after the nodes of the view it is attached to.
-  private func collectAccessibilityNodes(
+  /// The elements of `node` and what is under it, each presentation's content grouped under its container after the
+  /// elements of the view it is attached to.
+  private func collectAccessibilityElements(
     from node: Node,
     in entry: SurfaceEntry
-  ) -> [AccessibilityNode] {
-    var nodes = collectOwnAccessibilityNodes(from: node, in: entry)
+  ) -> [CollectedAccessibility] {
+    var elements = collectOwnAccessibilityElements(from: node, in: entry)
     if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
-      nodes.append(
-        AccessibilityNode(
+      elements.append(
+        CollectedAccessibility(
           info: spec.containerAccessibilityInfo(bounds: presented.frame),
-          children: collectAccessibilityNodes(from: presented, in: entry)))
+          children: collectAccessibilityElements(from: presented, in: entry)))
     }
-    return nodes
+    return elements
   }
 
-  private func collectOwnAccessibilityNodes(
+  /// The elements `node` stands for: those of the view it is, as the `accessibility` modifiers around it change them,
+  /// and those of what is under it. The modifiers on the wrappers of one child each between `node` and the view are
+  /// read as one with those on `node`: where two set the same thing, the outermost wins.
+  ///
+  /// The view itself is an element where it is a control, a text, a symbol or a view with a tap gesture; the modifiers'
+  /// label, role, value, traits and actions change that element, and a label alone on what is no element changes the
+  /// one element under it where there is exactly one. `accessibilityElement(children:)` makes one element either way, as
+  /// its behavior says of what is inside.
+  private func collectOwnAccessibilityElements(
     from node: Node,
     in entry: SurfaceEntry
-  ) -> [AccessibilityNode] {
-    var combinedOverride = node.accessibilityOverride
+  ) -> [CollectedAccessibility] {
+    var override = node.accessibilityOverride
+    var actions = node.customAccessibilityActions
     var current = node
 
     while current.intrinsicAccessibility == nil,
@@ -961,11 +1011,33 @@ public final class ViewGraph {
       let onlyChild = current.childrenByKey[current.childOrder[0]],
       !onlyChild.accessibilityOverride.isEmpty
     {
-      combinedOverride = combinedOverride.merged(over: onlyChild.accessibilityOverride)
+      override = override.merged(over: onlyChild.accessibilityOverride)
+      actions = actions.merged(over: onlyChild.customAccessibilityActions)
       current = onlyChild
     }
+    if override.isHidden { return [] }
 
-    let childNodes = current.children.flatMap { collectAccessibilityNodes(from: $0, in: entry) }
+    let childElements = current.children.flatMap {
+      collectAccessibilityElements(from: $0, in: entry)
+    }
+    let press: Set<AccessibilityAction> = current.tapAction == nil ? [] : [.press]
+    /// The element the modifiers make for the view as a container, named as they name it.
+    func container() -> AccessibilityInfo {
+      var info = override.applied(
+        to: AccessibilityInfo(
+          role: override.role ?? .group, label: override.label ?? "", value: nil,
+          bounds: current.drawnBounds, actions: override.actions ?? []))
+      info.actions.formUnion(press)
+      return info
+    }
+    /// The view's own element `info` as the modifiers on its own node change it, with what is under it. The modifiers
+    /// a view carries sit on wrappers around it, so they are read by `container()` and the single element below, never
+    /// here.
+    func element(_ info: AccessibilityInfo) -> CollectedAccessibility {
+      var base = override.applied(to: info)
+      base.actions.formUnion(press)
+      return CollectedAccessibility(info: base, children: childElements, actions: actions)
+    }
 
     if let primitive = current.primitiveSpec {
       let interaction = interactionState(for: current, in: entry)
@@ -974,53 +1046,68 @@ public final class ViewGraph {
       var intrinsic = primitive.accessibility(
         current.frame, effectiveEnvironment, interaction, textMeasurer)
       intrinsic.bounds = current.surfaceTransform.applied(to: intrinsic.bounds)
-      var info = combinedOverride.applied(to: intrinsic)
-      if current.tapAction != nil {
-        info.actions.insert(.press)
-      }
-      return [AccessibilityNode(info: info, children: childNodes)]
+      return [element(intrinsic)]
     }
 
     if var intrinsic = current.intrinsicAccessibility {
       intrinsic.bounds = current.surfaceTransform.applied(to: intrinsic.bounds)
-      var info = combinedOverride.applied(to: intrinsic)
-      if current.tapAction != nil {
-        info.actions.insert(.press)
-      }
-      return [AccessibilityNode(info: info, children: childNodes)]
+      return [element(intrinsic)]
     }
 
     if current.tapAction != nil {
-      let base = AccessibilityInfo(
-        role: combinedOverride.role ?? .button,
-        label: combinedOverride.label ?? "",
-        value: nil,
-        bounds: current.drawnBounds,
-        actions: (combinedOverride.actions ?? []).union([.press]))
-      var info = combinedOverride.applied(to: base)
-      info.actions.insert(.press)
-      return [AccessibilityNode(info: info, children: childNodes)]
+      return [
+        element(
+          AccessibilityInfo(role: .button, label: "", value: nil, bounds: current.drawnBounds))
+      ]
     }
 
-    if !combinedOverride.isEmpty {
-      if childNodes.count == 1,
-        combinedOverride.role == nil || combinedOverride.role == childNodes[0].info.role
-      {
-        var mergedChild = childNodes[0]
-        mergedChild.info = combinedOverride.applied(to: mergedChild.info)
-        return [mergedChild]
+    guard !override.isEmpty else { return childElements }
+    if override.childBehavior == .contain {
+      return [CollectedAccessibility(info: container(), children: childElements, actions: actions)]
+    }
+
+    var single: CollectedAccessibility
+    if childElements.count == 1,
+      override.role == nil || override.role == childElements[0].info.role
+    {
+      single = childElements[0]
+      single.info = override.applied(to: single.info)
+      single.actions = actions.merged(over: single.actions)
+    } else {
+      single = CollectedAccessibility(
+        info: container(), children: childElements, actions: actions)
+    }
+    switch override.childBehavior {
+    case .ignore:
+      single.children = []
+    case .combine:
+      if override.label == nil {
+        let labels = CollectedAccessibility.labels(in: single.children)
+        if !labels.isEmpty { single.info.label = labels.joined(separator: ", ") }
       }
-      let base = AccessibilityInfo(
-        role: combinedOverride.role ?? .group,
-        label: combinedOverride.label ?? "",
-        value: nil,
-        bounds: current.drawnBounds,
-        actions: combinedOverride.actions ?? [])
-      let info = combinedOverride.applied(to: base)
-      return [AccessibilityNode(info: info, children: childNodes)]
+      single.children = []
+    case .contain, nil:
+      break
     }
+    return [single]
+  }
+}
 
-    return childNodes
+/// One element of a surface's accessibility tree as `ViewGraph` collects it: what a reader is told of it, what is under
+/// it, and the actions `accessibilityAction(named:_:)` gave its view, by name.
+@MainActor
+struct CollectedAccessibility {
+  var info: AccessibilityInfo
+  var children: [CollectedAccessibility] = []
+  var actions: [CustomAccessibilityAction] = []
+
+  var node: AccessibilityNode {
+    AccessibilityNode(info: info, children: children.map(\.node))
+  }
+
+  /// The labels of `elements` and of what is under each, in order, the empty ones left out.
+  static func labels(in elements: [CollectedAccessibility]) -> [String] {
+    elements.flatMap { $0.info.label.isEmpty ? [] : [$0.info.label] + labels(in: $0.children) }
   }
 }
 
@@ -1323,5 +1410,13 @@ extension AccessibilityModifierView: GraphReconcilable {
       environment: environment,
       activeKeys: &activeKeys)
     graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+extension AccessibilityActionView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.customAccessibilityActions = [CustomAccessibilityAction(name: name, handler: handler)]
+    node.accessibilityOverride = AccessibilityOverride(customActions: [name])
+    graph.reconcileOnlyChild(content, of: node, environment: environment)
   }
 }

@@ -91,14 +91,31 @@ public struct EnvironmentValues {
 
 /// A typography description propagated down a `ViewGraph` via `EnvironmentValues.font`.
 public struct Font: Hashable, Sendable {
+  /// The face the system font is drawn in: the plain one, or one of its designs, as `monospaced()` asks for.
+  public enum Design: Hashable, Sendable {
+    case `default`
+    case serif
+    case rounded
+    case monospaced
+  }
+
   public var size: Double
   public var weight: FontWeight
   public var families: [String]?
+  public var design: Design
+  /// Whether the digits are drawn each as wide as the others, as `monospacedDigit()` asks for.
+  public var hasMonospacedDigits: Bool
 
-  public init(size: Double, weight: FontWeight = .regular, families: [String]? = nil) {
+  public init(
+    size: Double, weight: FontWeight = .regular, families: [String]? = nil,
+    design: Design = .default,
+    monospacedDigit: Bool = false
+  ) {
     self.size = size
     self.weight = weight
     self.families = families
+    self.design = design
+    self.hasMonospacedDigits = monospacedDigit
   }
 
   public static let largeTitle = Font(size: 26, weight: .regular)
@@ -114,8 +131,10 @@ public struct Font: Hashable, Sendable {
   /// 10 pt medium, as macOS 15.7.7 draws it (`SequoiaTypography.spec(for: .caption2)`).
   public static let caption2 = Font(size: 10, weight: .medium)
 
-  public static func system(size: Double, weight: FontWeight = .regular) -> Font {
-    Font(size: size, weight: weight)
+  public static func system(
+    size: Double, weight: FontWeight = .regular, design: Design = .default
+  ) -> Font {
+    Font(size: size, weight: weight, design: design)
   }
 
   public static func custom(_ name: String, size: Double, weight: FontWeight = .regular) -> Font {
@@ -123,15 +142,37 @@ public struct Font: Hashable, Sendable {
   }
 
   public func weight(_ weight: FontWeight) -> Font {
-    Font(size: size, weight: weight, families: families)
+    Font(
+      size: size, weight: weight, families: families, design: design,
+      monospacedDigit: hasMonospacedDigits)
   }
 
-  internal func resolvedTextStyle(
-    defaultFamilies: [String], color: Color, tracking: Double = 0
+  /// This font in the system's monospaced design, of the same size and weight. `TextStyle.design` carries it to the
+  /// renderer, which draws the design when it reads it; `View.monospaced(_:)` sets the design of the views inside it
+  /// apart from its font.
+  public func monospaced() -> Font {
+    Font(size: size, weight: weight, design: .monospaced, monospacedDigit: hasMonospacedDigits)
+  }
+
+  /// This font with its digits each as wide as the others.
+  public func monospacedDigit() -> Font {
+    Font(size: size, weight: weight, families: families, design: design, monospacedDigit: true)
+  }
+
+  /// The `TextStyle` a `Text` is drawn in under this font and the text modifiers of `environment`: `layout` carries
+  /// what `lineLimit(_:)`, `lineSpacing(_:)`, `truncationMode(_:)` and `multilineTextAlignment(_:)` set around it, and
+  /// the design and the digits are those of this font, for the renderer to draw.
+  func resolvedTextStyle(
+    defaultFamilies: [String], color: Color, tracking: Double, layout: TextLayoutOptions
   ) -> TextStyle {
     TextStyle(
-      families: families ?? defaultFamilies, size: size, weight: weight, color: color,
-      letterSpacing: tracking)
+      families: families ?? defaultFamilies,
+      size: size, weight: weight, color: color, letterSpacing: tracking,
+      lineLimit: layout.lineLimit, reservesLineLimitSpace: layout.reservesLineLimitSpace,
+      lineSpacing: layout.lineSpacing, truncationMode: layout.truncationMode,
+      alignment: layout.alignment,
+      design: layout.design == .default ? design : layout.design,
+      monospacedDigit: hasMonospacedDigits || layout.monospacedDigit)
   }
 }
 
@@ -309,9 +350,12 @@ extension View {
     environment(\.font, font)
   }
 
-  /// Sets the default foreground color for `Text` and `Shape` views in this subtree.
-  public func foregroundStyle(_ color: Color) -> EnvironmentModifierView<Self> {
-    environment(\.foregroundStyle, color)
+  /// Sets the default foreground color for `Text` and `Shape` views in this subtree: the color `style` resolves to
+  /// here, so that `.secondary` is the ink around this view at its secondary level and `.tint` the tint.
+  public func foregroundStyle<S: ShapeStyle>(_ style: S) -> EnvironmentModifierView<Self> {
+    EnvironmentModifierView(content: self) { values in
+      values.foregroundStyle = style.resolveColor(in: values)
+    }
   }
 
   /// Sets the inter-character tracking (letter spacing, in points) for `Text` views in this subtree.
