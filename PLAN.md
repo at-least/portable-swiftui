@@ -153,7 +153,7 @@ No `v1.0.0` tag is cut until the public surface stabilizes across real cross-pla
 3. **Declarative animations**:
    - Phase 1: `Transaction`, `withTransaction`/`withAnimation`, `.animation(_:value:)`, `.transaction(_:)`, `.offset`/`.scaleEffect` and the interpolation of opacity, offset and scale in `ViewGraph` (done: `DeclarativeAnimationTests`); then the `Toggle` switch slide and the indeterminate `ProgressView` sweep driven by `AnimationTicker` (done: `ControlAnimationTests`).
    - Phase 2: the `Animatable` protocol, and `.transition(.opacity/.scale/.move/.combined)` with exiting nodes kept in `ViewGraph` until their transition ends.
-4. **Generic Wayland desktop shell surface roles (`PortableSwiftUIPlatform`)**: `zwlr_layer_shell_v1`, `ext_session_lock_manager_v1`, and transparent alpha swapchain support for standalone Linux desktop shell apps (panel, launcher, notifications, lock screen) running on `labwc`.
+4. **Generic Wayland desktop shell surface roles (`PortableSwiftUIPlatform`)**: `zwlr_layer_shell_v1`, `ext_session_lock_manager_v1`, and transparent alpha swapchain support (done: `Application.makeWindow(title:size:isTransparent:)`, `CompositeAlphaTests`) for standalone Linux desktop shell apps (panel, launcher, notifications, lock screen) running on `labwc`.
 5. **Gate and surface stability**: zero remaining breaking renames, and full `one-gate test --all` passing on both Linux and Windows.
 
 ### Post-1.0 (`v1.x`, additive only — no breaking changes)

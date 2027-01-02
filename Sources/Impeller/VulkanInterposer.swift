@@ -2,12 +2,13 @@ import CImpeller
 import CVulkan
 import Foundation
 
-/// Stands between Impeller and the Vulkan loader for three functions, via the proc address callback that Impeller takes
-/// them through:
+/// Stands between Impeller and the Vulkan loader for three functions (and on Windows a fourth, its surface formats),
+/// via the proc address callback that Impeller takes them through:
 /// - `vkCreateInstance`: appends caller-requested instance extensions to Impeller's own list.
 /// - `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`: supplies the window's size where the driver reports an undefined
 ///   `currentExtent` (`UINT32_MAX`, as on Wayland and headless surfaces).
-/// - `vkCreateSwapchainKHR`: records the swapchain's chosen `imageSize`.
+/// - `vkCreateSwapchainKHR`: gives a transparent window's swapchain a `compositeAlpha` that blends, and records the
+///   swapchain's chosen `imageSize` and `compositeAlpha`.
 ///
 /// Swapchain resizing itself is driven directly through `ImpellerVulkanSwapchainUpdateSurfaceSize` in
 /// `at-least/impeller-natives`.
@@ -41,11 +42,31 @@ enum VulkanInterposer {
     return formats.filter { $0.format != rgba8Unorm }
   }
 
+  /// The `compositeAlpha` of a swapchain, as the bits of `VkCompositeAlphaFlagBitsKHR`. A window that is not
+  /// transparent keeps the one Impeller `requested`. A transparent one takes premultiplied, as Impeller draws, then
+  /// inherit, as far as the surface `supported` them, and else opaque. Never postmultiplied, which would multiply
+  /// Impeller's pixels by their alpha a second time.
+  package nonisolated static func compositeAlpha(
+    isTransparent: Bool, supported: UInt32, requested: UInt32
+  ) -> UInt32 {
+    guard isTransparent else { return requested }
+    let preferred = [
+      VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+      VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+    ].map { UInt32($0.rawValue) }
+    return preferred.first { supported & $0 != 0 }
+      ?? UInt32(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR.rawValue)
+  }
+
   @unsafe
   struct Window {
     /// What the window measures now, set by `VulkanSwapchain`.
     var size: PixelSize
+    var isTransparent: Bool
+    /// `VkSurfaceCapabilitiesKHR.supportedCompositeAlpha`, as Impeller last asked it before making a swapchain.
+    var supportedCompositeAlpha: UInt32 = 0
     var swapchainExtent: PixelSize?
+    var swapchainCompositeAlpha: UInt32?
   }
 
   static var wantedInstanceExtensions: [String] = []
@@ -135,7 +156,9 @@ private func getSurfaceCapabilities(
   if result == VK_SUCCESS, let named = unsafe surface, let limits = unsafe capabilities?.pointee {
     nonisolated(unsafe) let surface: OpaquePointer = unsafe named
     let extent = MainActor.assumeIsolated {
-      unsafe VulkanInterposer.currentExtent(of: surface, limits: limits)
+      unsafe VulkanInterposer.windows[surface]?.supportedCompositeAlpha =
+        limits.supportedCompositeAlpha
+      return unsafe VulkanInterposer.currentExtent(of: surface, limits: limits)
     }
     unsafe capabilities?.pointee.currentExtent = extent
   }
@@ -147,13 +170,25 @@ private func createSwapchain(
   allocator: UnsafePointer<VkAllocationCallbacks>?,
   swapchain: UnsafeMutablePointer<VkSwapchainKHR?>?
 ) -> VkResult {
-  let result = unsafe vkCreateSwapchainKHR(device, info, allocator, swapchain)
-  if result == VK_SUCCESS, let info = unsafe info?.pointee, let named = unsafe info.surface {
+  guard var info = unsafe info?.pointee, let named = unsafe info.surface else {
+    return VK_ERROR_INITIALIZATION_FAILED
+  }
+  nonisolated(unsafe) let surface: OpaquePointer = unsafe named
+  let requested = UInt32(unsafe info.compositeAlpha.rawValue)
+  let alpha = MainActor.assumeIsolated {
+    guard let window = unsafe VulkanInterposer.windows[surface] else { return requested }
+    return unsafe VulkanInterposer.compositeAlpha(
+      isTransparent: window.isTransparent, supported: window.supportedCompositeAlpha,
+      requested: requested)
+  }
+  unsafe info.compositeAlpha = VkCompositeAlphaFlagBitsKHR(rawValue: .init(alpha))
+  let result = unsafe vkCreateSwapchainKHR(device, &info, allocator, swapchain)
+  if result == VK_SUCCESS {
     let extent = unsafe PixelSize(
       width: Int(info.imageExtent.width), height: Int(info.imageExtent.height))
-    nonisolated(unsafe) let surface: OpaquePointer = unsafe named
     MainActor.assumeIsolated {
       unsafe VulkanInterposer.windows[surface]?.swapchainExtent = extent
+      unsafe VulkanInterposer.windows[surface]?.swapchainCompositeAlpha = alpha
     }
   }
   return result

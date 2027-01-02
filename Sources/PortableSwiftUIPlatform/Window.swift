@@ -43,7 +43,6 @@ public final class Window {
     var lastPointerPosition = PortableSwiftUI.Point(x: 0, y: 0)
     var isDraggingContent = false
     var isTrackingMouseLeave = false
-    var currentCursorShape: CursorShape = .default
     private var textInputActive = false
     var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
     /// What the window keeps of itself while it is fullscreen: its style and placement to put back.
@@ -55,6 +54,16 @@ public final class Window {
     var showCommandOnceShown = UInt32(SW_SHOW)
     unowned let application: Application
   #endif
+
+  /// The shape the window last asked for, kept while the chrome or a hidden cursor shows something else.
+  package private(set) var currentCursorShape: CursorShape = .default
+  /// What the chrome shows where the pointer last moved; nil over the content.
+  private var chromeCursorShape: CursorShape?
+  var shownCursorShape: CursorShape { chromeCursorShape ?? currentCursorShape }
+  /// Whether the pointer shows no cursor while it is over this window.
+  public private(set) var isCursorHidden = false
+  /// Whether `Application.makeWindow` was asked for a window that blends; it says what a surface without alpha shows.
+  public let isTransparent: Bool
 
   private var context: Context?
   private var encoder: SceneEncoder?
@@ -90,11 +99,13 @@ public final class Window {
       application: Application,
       title: String,
       size: PortableSwiftUI.Size,
+      isTransparent: Bool,
       context: Context,
       encoder: SceneEncoder,
       wake: @escaping () -> Void
     ) throws {
       self.application = application
+      self.isTransparent = isTransparent
       self.context = context
       self.encoder = encoder
       self.wake = wake
@@ -183,11 +194,13 @@ public final class Window {
       application: Application,
       title: String,
       size: PortableSwiftUI.Size,
+      isTransparent: Bool,
       context: Context,
       encoder: SceneEncoder,
       wake: @escaping () -> Void
     ) throws {
       self.application = application
+      self.isTransparent = isTransparent
       self.context = context
       self.encoder = encoder
       self.wake = wake
@@ -262,7 +275,8 @@ public final class Window {
         let vkSurface = unsafe try win32CreateVulkanSurface(
           context: context, hinstance: module, hwnd: created)
         swapchain = unsafe try VulkanSwapchain(
-          context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels))
+          context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels),
+          isTransparent: isTransparent)
         _ = unsafe ShowWindow(created, SW_SHOW)
       } catch {
         close()
@@ -389,15 +403,41 @@ public final class Window {
     wake()
   }
 
+  /// Shows `shape` while the pointer is over this window's content; the titlebar and the resize edges show their own.
   public func setCursor(_ shape: CursorShape) {
+    currentCursorShape = shape
+    showCursor()
+  }
+
+  func pointerCursorMoved(to point: PortableSwiftUI.Point) {
+    chromeCursorShape = chromeLayout.chromeCursor(at: point)
+    showCursor()
+  }
+
+  private func showCursor() {
     #if os(Linux)
-      application.setPointerCursor(shape)
+      application.updatePointerCursor(for: self)
     #elseif os(Windows)
-      guard shape != currentCursorShape else { return }
-      currentCursorShape = shape
-      _ = unsafe SetCursor(win32LoadCursor(for: shape))
+      if let hwnd = unsafe hwnd {
+        unsafe refreshWin32Cursor(hwnd: hwnd)
+      }
     #endif
   }
+
+  /// Hides the cursor while the pointer is over this window (`true`), or shows it again in the shape the window last
+  /// asked for (`false`). Windows hides it over the client area alone: the titlebar and the resize edges keep theirs.
+  ///
+  /// On a Wayland compositor with no `wp_cursor_shape_v1`, this hides nothing: the cursor stays shown, though
+  /// `isCursorHidden` still reads what was set. The window has no cursor image of its own to put back there, so a
+  /// cursor it hid could stay invisible.
+  public func setCursorHidden(_ hidden: Bool) {
+    guard hidden != isCursorHidden else { return }
+    isCursorHidden = hidden
+    showCursor()
+  }
+
+  /// `VkSwapchainCreateInfoKHR.compositeAlpha` of the swapchain the window is shown from; nil before the first.
+  package var swapchainCompositeAlpha: UInt32? { swapchain?.compositeAlpha }
 
   /// Enables text input for this window and positions the IME candidate window at `caret` (in content coordinates).
   /// The session is one of a single input of normal purpose that gives no surrounding text; a `ViewWindowHost` sends
@@ -671,7 +711,8 @@ public final class Window {
       let vkSurface = unsafe try createVulkanWaylandSurface(
         context: context, display: display, surface: surface)
       swapchain = unsafe try VulkanSwapchain(
-        context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels))
+        context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels),
+        isTransparent: isTransparent)
     }
 
     @unsafe
@@ -803,7 +844,7 @@ public final class Window {
     func handlePointerEnter(at point: PortableSwiftUI.Point) {
       lastPointerPosition = point
       updateChromeHover(at: point)
-      setCursor(chromeLayout.cursor(at: point))
+      pointerCursorMoved(to: point)
     }
 
     func handlePointerLeave() {
@@ -826,7 +867,7 @@ public final class Window {
     func handlePointerMotion(at point: PortableSwiftUI.Point, seat: OpaquePointer?) {
       lastPointerPosition = point
       updateChromeHover(at: point)
-      setCursor(chromeLayout.cursor(at: point))
+      pointerCursorMoved(to: point)
 
       if let moveSerial = pendingTitlebarMoveSerial, let origin = pendingTitlebarPressPoint,
         let toplevel = unsafe xdgToplevel, let seat = unsafe seat

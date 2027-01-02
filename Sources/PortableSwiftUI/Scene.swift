@@ -6,8 +6,9 @@ public import Observation
 ///
 /// A scene is read once, when the app is launched, by `resolveScenes(from:)`: what a condition in a `body` was then
 /// decides which scenes the app has, and a later change of it adds and removes none. Each `WindowGroup` and `Window`
-/// opens one window at the launch, a `Settings` none; `EnvironmentValues.openWindow` opens windows later. The views
-/// inside a window follow their state as any view does.
+/// opens one window at the launch, a `Settings` none, and a `MenuBarExtra` is an item of the menu bar, shown nowhere
+/// yet; `EnvironmentValues.openWindow` opens windows later. The views inside a window follow their state as any view
+/// does.
 @MainActor
 public protocol Scene {
   associatedtype Body: Scene
@@ -229,6 +230,114 @@ public struct Settings<Content: View>: Scene {
   }
 }
 
+// MARK: - Menu bar extras
+
+/// A scene that puts one item in the menu bar of the system: it shows `label` there and `content` where the item is
+/// chosen, as the items of a menu under the `.menu` style or in a window of its own under the `.window` style
+/// (`Scene.menuBarExtraStyle(_:)`, `.menu` where none is named). It opens no window at the launch and `openWindow`
+/// opens none for it.
+///
+/// `MenuBarExtra("Sync", systemImage: "arrow.clockwise") { ... }` shows the symbol `systemImage` names as its label,
+/// the type of `Label` being `Image` as it is in SwiftUI, and `title` names the item to assistive technology and titles
+/// the window of the `.window` style. `MenuBarExtra { ... } label: { ... }` shows the views of `label` and names nothing.
+/// Where `isInserted` is given, the item is in the menu bar while it reads `true` and taken out while it reads `false`;
+/// without it the item is always there. The `@State` of the `App` and of a `Scene` of one's own is bound inside the
+/// label and the content as it is inside a window.
+///
+/// No menu bar shows one yet: what an app declares is resolved by `resolveMenuBarExtras(from:)`.
+@MainActor
+public struct MenuBarExtra<Label: View, Content: View>: Scene {
+  internal let title: String?
+  internal let systemImage: String?
+  internal let isInserted: Binding<Bool>?
+  internal let label: @MainActor () -> Label
+  internal let content: @MainActor () -> Content
+
+  /// Creates an extra whose label is the symbol `systemImage` and whose item is always in the menu bar.
+  public init(
+    _ title: String, systemImage: String,
+    @ViewBuilder content: @escaping @MainActor () -> Content
+  ) where Label == Image {
+    self.init(
+      title: title, systemImage: systemImage, isInserted: nil,
+      label: { Image(systemName: systemImage) },
+      content: content)
+  }
+
+  /// Creates an extra whose label is the symbol `systemImage`, in the menu bar while `isInserted` reads `true`.
+  public init(
+    _ title: String, systemImage: String, isInserted: Binding<Bool>,
+    @ViewBuilder content: @escaping @MainActor () -> Content
+  ) where Label == Image {
+    self.init(
+      title: title, systemImage: systemImage, isInserted: isInserted,
+      label: { Image(systemName: systemImage) }, content: content)
+  }
+
+  /// Creates an extra whose label is the views `label` builds and whose item is always in the menu bar.
+  public init(
+    @ViewBuilder content: @escaping @MainActor () -> Content,
+    @ViewBuilder label: @escaping @MainActor () -> Label
+  ) {
+    self.init(title: nil, systemImage: nil, isInserted: nil, label: label, content: content)
+  }
+
+  /// Creates an extra whose label is the views `label` builds, in the menu bar while `isInserted` reads `true`.
+  public init(
+    isInserted: Binding<Bool>,
+    @ViewBuilder content: @escaping @MainActor () -> Content,
+    @ViewBuilder label: @escaping @MainActor () -> Label
+  ) {
+    self.init(title: nil, systemImage: nil, isInserted: isInserted, label: label, content: content)
+  }
+
+  private init(
+    title: String?, systemImage: String?, isInserted: Binding<Bool>?,
+    label: @escaping @MainActor () -> Label, content: @escaping @MainActor () -> Content
+  ) {
+    self.title = title
+    self.systemImage = systemImage
+    self.isInserted = isInserted
+    self.label = label
+    self.content = content
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: MenuBarExtra is a primitive scene and has no body.")
+  }
+}
+
+/// A style for the `MenuBarExtra` scenes of an app, set by `Scene.menuBarExtraStyle(_:)`. The two built-in styles are
+/// `.menu` and `.window`; a style of your own is not supported.
+public protocol MenuBarExtraStyle: Sendable {}
+
+/// The style of a `MenuBarExtra` whose content is the items of a menu, shown where the item is chosen.
+public struct MenuMenuBarExtraStyle: MenuBarExtraStyle, Sendable {
+  public init() {}
+}
+
+/// The style of a `MenuBarExtra` whose content is shown in a window of its own, titled by the extra's title, where the
+/// item is chosen.
+public struct WindowMenuBarExtraStyle: MenuBarExtraStyle, Sendable {
+  public init() {}
+}
+
+extension MenuBarExtraStyle where Self == MenuMenuBarExtraStyle {
+  /// The style that shows the content as the items of a menu.
+  public static var menu: MenuMenuBarExtraStyle { MenuMenuBarExtraStyle() }
+}
+
+extension MenuBarExtraStyle where Self == WindowMenuBarExtraStyle {
+  /// The style that shows the content in a window of its own.
+  public static var window: WindowMenuBarExtraStyle { WindowMenuBarExtraStyle() }
+}
+
+/// The one of the two built-in styles a `MenuBarExtra` is of, as `resolveMenuBarExtras(from:)` reports it.
+public enum ResolvedMenuBarExtraStyle: Hashable, Sendable {
+  case menu
+  case window
+}
+
 /// How the size of a window may be changed. It is carried on the scene's descriptor; no window reads it yet.
 public enum WindowResizability: Hashable, Sendable {
   case automatic
@@ -347,10 +456,26 @@ private struct CommandsScene<Content: Scene>: Scene {
   }
 }
 
+@MainActor
+private struct MenuBarExtraStyleScene<Content: Scene, Style: MenuBarExtraStyle>: Scene {
+  let content: Content
+  let style: Style
+
+  var body: Never {
+    fatalError("PortableSwiftUI: MenuBarExtraStyleScene is a primitive scene and has no body.")
+  }
+}
+
 extension Scene {
   /// Gives the windows of this scene `resizability`, except those a `.windowResizability` inside it gives another.
   public func windowResizability(_ resizability: WindowResizability) -> some Scene {
     ResizabilityScene(content: self, resizability: resizability)
+  }
+
+  /// Gives the `MenuBarExtra` scenes inside this one `style`, except those a `.menuBarExtraStyle` inside them gives
+  /// another. A `MenuBarExtra` that none gives any is of the `.menu` style.
+  public func menuBarExtraStyle<S: MenuBarExtraStyle>(_ style: S) -> some Scene {
+    MenuBarExtraStyleScene(content: self, style: style)
   }
 
   /// Adds the menu commands of `content` to the app, after those declared inside this scene.
@@ -410,10 +535,31 @@ package struct WindowSceneDescriptor {
   }
 }
 
+/// One item an app puts in the menu bar.
+@MainActor
+package struct MenuBarExtraDescriptor {
+  /// The title `MenuBarExtra(_:systemImage:)` named, which titles the window of the `.window` style and names the item
+  /// to assistive technology; `nil` where `label:` built the label.
+  package var title: String?
+  /// The name of the symbol the label shows, where `MenuBarExtra(_:systemImage:)` built it; `nil` where `label:` did.
+  package var systemImage: String?
+  /// How the content is shown where the item is chosen, by the style named around the extra, `.menu` where none is.
+  package var style: ResolvedMenuBarExtraStyle
+  /// `nil` where the item is always in the menu bar; else whether it is there now.
+  package var isInserted: Binding<Bool>?
+  /// Makes the view shown in the menu bar. It evaluates the label in a `body` of its own, so a change of what the label
+  /// reads rebuilds it, as a window's root view is rebuilt.
+  package var makeLabel: @MainActor () -> any View
+  /// Makes the root view of the content, shown by the style. It evaluates the content in a `body` of its own, so a
+  /// change of what the content reads rebuilds it, as a window's root view is rebuilt.
+  package var makeContent: @MainActor () -> any View
+}
+
 /// What the scenes of an app declare, in the order its `body` names them.
 @MainActor
 package struct SceneResolution {
   package var windows: [WindowSceneDescriptor] = []
+  package var menuBarExtras: [MenuBarExtraDescriptor] = []
   package var commands: [CommandMenuDescriptor] = []
 }
 
@@ -455,11 +601,24 @@ package func resolveCommands<S: Scene>(from scene: S) -> [CommandMenuDescriptor]
   resolveScenes(from: scene).commands
 }
 
+/// The items `app` puts in the menu bar, in the order its `body` names them. None of them is a window of `app`.
+@MainActor
+package func resolveMenuBarExtras<A: App>(from app: A) -> [MenuBarExtraDescriptor] {
+  resolveScenes(from: app).menuBarExtras
+}
+
+/// The items `scene` puts in the menu bar, in the order it names them.
+@MainActor
+package func resolveMenuBarExtras<S: Scene>(from scene: S) -> [MenuBarExtraDescriptor] {
+  resolveScenes(from: scene).menuBarExtras
+}
+
 /// What the scenes around one, and the app, give it.
 private struct SceneContext {
   var defaultSize = defaultWindowSize
   var resizability = WindowResizability.automatic
-  /// The `@State` they own, any of which a view of the window may read, by a `Binding` as well.
+  var menuBarExtraStyle = ResolvedMenuBarExtraStyle.menu
+  /// The `@State` they own, any of which a view inside a window or a menu bar extra may read, by a `Binding` as well.
   var state: [any SceneState]
 }
 
@@ -498,6 +657,7 @@ extension TupleScene: PrimitiveScene {
     for scene in repeat each value {
       let next = PortableSwiftUI.resolution(of: scene, in: context)
       result.windows += next.windows
+      result.menuBarExtras += next.menuBarExtras
       result.commands += next.commands
     }
     return result
@@ -537,6 +697,29 @@ extension CommandsScene: PrimitiveScene {
   }
 }
 
+extension MenuBarExtraStyleScene: PrimitiveScene {
+  fileprivate func resolution(in context: SceneContext) -> SceneResolution {
+    var inner = context
+    inner.menuBarExtraStyle = style.resolvedMenuBarExtraStyle
+    return PortableSwiftUI.resolution(of: content, in: inner)
+  }
+}
+
+extension MenuBarExtraStyle {
+  /// The built-in style `self` is, or a stop where it is a style of the app's own, which nothing can show.
+  fileprivate var resolvedMenuBarExtraStyle: ResolvedMenuBarExtraStyle {
+    switch self {
+    case is WindowMenuBarExtraStyle: .window
+    case is MenuMenuBarExtraStyle: .menu
+    default:
+      fatalError(
+        "PortableSwiftUI: menuBarExtraStyle(_:) was given \(self), which is neither .menu nor .window. A "
+          + "MenuBarExtraStyle of your own is not supported: name .menu or .window."
+      )
+    }
+  }
+}
+
 extension SceneContext {
   /// The one window scene of `kind` that shows `content` in this context.
   @MainActor
@@ -551,7 +734,7 @@ extension SceneContext {
         kind: kind, title: title, id: id, valueType: valueType, defaultSize: defaultSize,
         resizability: resizability
       ) { presented in
-        WindowContent(content: { content(presented) }, state: state)
+        SceneStateContent(content: { content(presented) }, state: state)
       }
     ])
   }
@@ -578,8 +761,26 @@ extension Settings: PrimitiveScene {
   }
 }
 
+extension MenuBarExtra: PrimitiveScene {
+  fileprivate func resolution(in context: SceneContext) -> SceneResolution {
+    let state = context.state
+    let label = self.label
+    let content = self.content
+    return SceneResolution(menuBarExtras: [
+      MenuBarExtraDescriptor(
+        title: title, systemImage: systemImage, style: context.menuBarExtraStyle,
+        isInserted: isInserted,
+        makeLabel: { SceneStateContent(content: label, state: state) },
+        makeContent: { SceneStateContent(content: content, state: state) })
+    ])
+  }
+}
+
+/// The root view of what a scene shows, a window, the label of a menu bar extra or its content: the views `content`
+/// builds, rebuilt at each change of the `@State` of the `App` or `Scene` that owns `state`, as a node is rebuilt at
+/// each change of its own state.
 @MainActor
-private struct WindowContent<Content: View>: View {
+private struct SceneStateContent<Content: View>: View {
   let content: @MainActor () -> Content
   let state: [any SceneState]
 

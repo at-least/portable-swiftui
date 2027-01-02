@@ -86,7 +86,7 @@ private struct Stage2SequoiaShowcase: View {
 @Suite(.serialized)
 struct Stage2SequoiaEndToEndTests {
   private func renderAndVerify(theme: SequoiaTheme, snapshotName: String) throws {
-    let fonts = try TestFonts.registry()
+    let fonts = try SharedOffscreenRenderer.fonts(.noto)
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     let graph = ViewGraph(textMeasurer: measurer)
     var environment = EnvironmentValues()
@@ -97,7 +97,7 @@ struct Stage2SequoiaEndToEndTests {
     let ops = graph.render(surface: surface, in: size)
     try measurer.takeError()
 
-    let renderer = try OffscreenRenderer(fonts: fonts)
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let image = try renderer.image(of: ops, size: size, scale: 1)
     try #require(image.width == 440)
     try #require(image.height == 380)

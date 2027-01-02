@@ -53,7 +53,8 @@ public final class Application {
     private var pendingScrollX: Double = 0
     private var pendingScrollY: Double = 0
     private var hasPendingScroll = false
-    private var currentCursorShape: CursorShape = .default
+    /// What the pointer was last told to show since it entered a window; `nil` where it was told nothing yet.
+    private var sentPointerCursor: PointerCursor?
     private var beforeNextDispatchHook: (@MainActor () -> Void)?
   #elseif os(Windows)
     private let win32MainQueue: Win32MainQueue
@@ -139,14 +140,18 @@ public final class Application {
     #endif
   }
 
-  /// Creates a new top-level window sized in logical points.
-  public func makeWindow(title: String, size: Size) throws -> Window {
+  /// Creates a new top-level window sized in logical points. Where `isTransparent`, the swapchain asks the window
+  /// system to blend what is behind the window into each pixel by the alpha drawn there; the titlebar is drawn as on any
+  /// window. A window system that offers a surface no alpha shows the window opaque. Without it the swapchain keeps the
+  /// composite alpha Impeller asks for, which on Wayland is premultiplied, so what is left undrawn shows through too.
+  public func makeWindow(title: String, size: Size, isTransparent: Bool = false) throws -> Window {
     #if os(Linux)
       let ctx = try context()
       let window = try Window(
         application: self,
         title: title,
         size: size,
+        isTransparent: isTransparent,
         context: ctx,
         encoder: SceneEncoder(fonts: fonts, context: ctx)
       ) { [mainQueue] in
@@ -160,6 +165,7 @@ public final class Application {
         application: self,
         title: title,
         size: size,
+        isTransparent: isTransparent,
         context: ctx,
         encoder: SceneEncoder(fonts: fonts, context: ctx)
       ) { [win32MainQueue] in
@@ -585,6 +591,8 @@ public final class Application {
         }
         unsafe wl_pointer_destroy(ptr)
         unsafe wlPointer = nil
+        sentPointerCursor = nil
+        lastPointerEnterSerial = 0
       }
 
       let hasKeyboard = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD.rawValue) != 0
@@ -602,19 +610,32 @@ public final class Application {
 
     // MARK: - Pointer
 
-    func setPointerCursor(_ shape: CursorShape) {
-      guard shape != currentCursorShape else { return }
-      currentCursorShape = shape
-      guard let device = unsafe cursorShapeDevice, lastPointerEnterSerial != 0 else { return }
-      unsafe wp_cursor_shape_device_v1_set_shape(
-        device, lastPointerEnterSerial, shape.waylandCursorShape)
+    /// Has the pointer show what `window` wants of it, where the pointer is in that window: nothing where its cursor is
+    /// hidden, else its shape. A compositor with no `wp_cursor_shape_v1` is sent nothing at all: this client has no
+    /// cursor image of its own, so a cursor it hid there could not be shown again.
+    func updatePointerCursor(for window: Window) {
+      guard pointerWindow === window, lastPointerEnterSerial != 0, let pointer = unsafe wlPointer,
+        let device = unsafe cursorShapeDevice
+      else { return }
+      let wanted: PointerCursor =
+        window.isCursorHidden ? .hidden : .shape(window.shownCursorShape)
+      guard wanted != sentPointerCursor else { return }
+      sentPointerCursor = wanted
+      switch wanted {
+      case .hidden:
+        unsafe wl_pointer_set_cursor(pointer, lastPointerEnterSerial, nil, 0, 0)
+      case .shape(let shape):
+        unsafe wp_cursor_shape_device_v1_set_shape(
+          device, lastPointerEnterSerial, shape.waylandShapeValue)
+      }
     }
 
     @unsafe
     func onPointerEnter(surface: OpaquePointer, serial: UInt32, x: Double, y: Double) {
       lastPointerEnterSerial = serial
       lastInputSerial = serial
-      currentCursorShape = .default
+      // The compositor keeps nothing of what an earlier entry set.
+      sentPointerCursor = nil
       guard let target = unsafe window(forSurface: surface) else { return }
       pointerWindow = target
       target.handlePointerEnter(at: target.geometry.point(surfaceX: x, surfaceY: y))
@@ -904,24 +925,8 @@ public final class Application {
 }
 
 #if os(Linux)
-  extension CursorShape {
-    fileprivate var waylandCursorShape: UInt32 {
-      switch self {
-      case .default: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT.rawValue
-      case .text: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT.rawValue
-      case .pointer: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER.rawValue
-      case .grab: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB.rawValue
-      case .grabbing: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING.rawValue
-      case .resizeN: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE.rawValue
-      case .resizeS: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE.rawValue
-      case .resizeE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE.rawValue
-      case .resizeW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE.rawValue
-      case .resizeNE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE.rawValue
-      case .resizeNW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE.rawValue
-      case .resizeSE: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE.rawValue
-      case .resizeSW: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE.rawValue
-      case .notAllowed: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED.rawValue
-      }
-    }
+  private enum PointerCursor: Equatable {
+    case hidden
+    case shape(CursorShape)
   }
 #endif

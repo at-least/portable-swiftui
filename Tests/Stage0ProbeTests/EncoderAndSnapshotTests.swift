@@ -9,15 +9,11 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct EncoderAndSnapshotTests {
-  private func makeRenderer() throws -> OffscreenRenderer {
-    try OffscreenRenderer(fonts: try TestFonts.registry())
-  }
-
   @Test
   func `squircle fills and strokes cleanly and differs from circular rounded rect at shoulder`()
     throws
   {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 120, height: 120)
     let rect = PortableSwiftUI.Rect(x: 12, y: 12, width: 96, height: 96)
     let fill = PortableSwiftUI.Color(red: 0.12, green: 0.48, blue: 0.96)
@@ -52,7 +48,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `linear gradient blends smoothly across squircle`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 160, height: 96)
     let rect = PortableSwiftUI.Rect(x: 12, y: 12, width: 136, height: 72)
 
@@ -85,7 +81,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `multi-layer Sequoia blur shadow creates smooth falloff outside card`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 200, height: 150)
     let card = PortableSwiftUI.Rect(x: 40, y: 24, width: 120, height: 80)
 
@@ -121,7 +117,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `in-window backdrop blur mixes underlying colors across boundary`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 160, height: 120)
     let panel = PortableSwiftUI.Rect(x: 24, y: 20, width: 112, height: 80)
 
@@ -159,7 +155,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `saveLayer applies group opacity without interior bleed-through`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 120, height: 96)
     let layerBounds = PortableSwiftUI.Rect(x: 0, y: 0, width: 120, height: 96)
 
@@ -192,7 +188,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `transforms and continuous rounded clip apply in order`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 96, height: 96)
 
     let image = try renderer.image(
@@ -219,7 +215,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `texture draw uploads RGBA8888 ImageBuffer with non-null release callback`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let size = PortableSwiftUI.Size(width: 96, height: 96)
 
     // 2x2 RGBA8888 quadrants: red, green, blue, yellow.
@@ -271,7 +267,7 @@ struct EncoderAndSnapshotTests {
   }
 
   @Test func `composite macOS Sequoia card matches Tier 3 golden baseline`() throws {
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let (frame, size) = sequoiaCompositeCardScene()
     let image = try renderer.image(of: frame, size: size, scale: 2)
     #expect(image.width == 640)
@@ -402,7 +398,7 @@ struct EncoderAndSnapshotTests {
   /// backdrop blur, linear gradient, and repo-bundled typography).
   @Test func `P2 Sequoia composite card stays within frame-time budget`() throws {
     let medianBudgetMs = 200.0
-    let renderer = try makeRenderer()
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let (frame, size) = sequoiaCompositeCardScene()
     let clock = ContinuousClock()
 

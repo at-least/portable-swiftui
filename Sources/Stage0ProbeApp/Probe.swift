@@ -30,6 +30,7 @@ enum Probe: String, CaseIterable {
   case stage3Fields = "stage3-fields"
   case swiftUIApp = "swiftui-app"
   case win32Ime = "win32-ime"
+  case cursorAndAlpha = "cursor-and-alpha"
 
   @MainActor
   func run() throws {
@@ -54,6 +55,7 @@ enum Probe: String, CaseIterable {
     case .stage3Fields: try runStage3FieldsProbe()
     case .swiftUIApp: try runSwiftUIAppProbe()
     case .win32Ime: try runWin32ImeProbe()
+    case .cursorAndAlpha: try driveCursorAndAlpha()
     }
   }
 }
@@ -66,7 +68,7 @@ private func milliseconds(_ duration: Duration) -> Double { duration / .millisec
 
 /// Runs `body` beside the loop, ends the loop with it, and throws what either threw.
 @MainActor
-private func run(_ application: Application, _ body: @escaping @MainActor () async throws -> Void)
+func run(_ application: Application, _ body: @escaping @MainActor () async throws -> Void)
   throws
 {
   var result: Result<Void, any Error>?
@@ -95,7 +97,7 @@ private func plainWindow(_ application: Application) throws -> PortableSwiftUIPl
 }
 
 @MainActor
-private func waitForFirstFrame(_ window: PortableSwiftUIPlatform.Window) async throws {
+func waitForFirstFrame(_ window: PortableSwiftUIPlatform.Window) async throws {
   // Bounded: a window that is never drawn fails here and not at the test's bound.
   for _ in 0..<200 where window.frameCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
   guard window.frameCount > 0 else {
