@@ -22,7 +22,7 @@ public final class ViewWindowHost {
   private let clockOrigin = ContinuousClock.now
   private var animationTask: Task<Void, Never>?
   private var isClosed = false
-  private var keptPress = KeptKeyPress()
+  private let keptPress = KeptKeyPress()
   /// Where the pointer last was over the content; `nil` before it arrives and once it has left.
   private var pointerLocation: Point?
   /// The session last sent to the window, or `nil` when none is started.
@@ -103,11 +103,6 @@ public final class ViewWindowHost {
       onModifiersChanged?(modifiers)
     }
     pointerLocation = Self.pointerLocation(after: event, held: pointerLocation)
-    // A copy, as a call an action makes into a window can hand this host another event before this returns, as Win32
-    // delivers sent messages: two `inout` accesses of the property would trap. That event finds no press kept, and
-    // what it keeps is dropped.
-    var press = keptPress
-    keptPress = KeptKeyPress()
     let needsDisplay = Self.dispatchEvent(
       event,
       to: graph,
@@ -116,8 +111,7 @@ public final class ViewWindowHost {
       readClipboard: { [weak self] in self?.application.clipboard ?? "" },
       writeClipboard: { [weak self] text in self?.application.clipboard = text },
       setCursor: { [weak self] shape in self?.window.setCursor(shape) },
-      keptPress: &press)
-    keptPress = press
+      keptPress: keptPress)
     if needsDisplay {
       window.setNeedsDisplay()
     }
@@ -194,7 +188,11 @@ public final class ViewWindowHost {
   }
 
   /// What `dispatchEvent` keeps from one event of a surface to the next.
-  struct KeptKeyPress {
+  ///
+  /// A class, as `handleEvent` is re-entered while an action of it runs (Win32 delivers sent messages during a window
+  /// call): each entry reads and sets the one live state, where an `inout` property would trap on overlapping access
+  /// and a copy would lose or leak the suppression.
+  final class KeptKeyPress {
     /// Whether the last key going down was one whose text both keyboards report after it (it types a character, and
     /// neither Control nor Command is held) and was taken, so that this text is to reach no control.
     var dropsText = false
@@ -216,7 +214,7 @@ public final class ViewWindowHost {
     readClipboard: () -> String = { "" },
     writeClipboard: (String) -> Void = { _ in },
     setCursor: (CursorShape) -> Void = { _ in },
-    keptPress: inout KeptKeyPress
+    keptPress: KeptKeyPress = KeptKeyPress()
   ) -> Bool {
     let dropsText = keptPress.dropsText
     switch event {
@@ -315,23 +313,6 @@ public final class ViewWindowHost {
     case .modifiersChanged, .chromeChanged, .closeRequested:
       return false
     }
-  }
-
-  /// `dispatchEvent` for an event on its own, with no key press kept from an earlier one.
-  @discardableResult
-  static func dispatchEvent(
-    _ event: WindowEvent,
-    to graph: ViewGraph,
-    surfaceID: SurfaceID,
-    timestamp: Double,
-    readClipboard: () -> String = { "" },
-    writeClipboard: (String) -> Void = { _ in },
-    setCursor: (CursorShape) -> Void = { _ in }
-  ) -> Bool {
-    var keptPress = KeptKeyPress()
-    return dispatchEvent(
-      event, to: graph, surfaceID: surfaceID, timestamp: timestamp, readClipboard: readClipboard,
-      writeClipboard: writeClipboard, setCursor: setCursor, keptPress: &keptPress)
   }
 
   /// The shape of the system's pointer that shows `style`; the arrow for `nil`.
