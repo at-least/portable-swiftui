@@ -10,6 +10,30 @@ private final class Log {
   var events: [String] = []
   var name = ""
   var clipboard = ""
+  /// Runs inside the next `onKeyPress` of `ReentrantField`, as an event that reaches the host during one does.
+  var duringPress: (() -> Void)?
+}
+
+private struct ReentrantField: View {
+  var log: Log
+
+  var body: some View {
+    TextField("Name", text: Binding(get: { log.name }, set: { log.name = $0 }))
+      .onKeyPress("a") {
+        runDuringPress()
+        return .handled
+      }
+      .onKeyPress("b") {
+        runDuringPress()
+        return .ignored
+      }
+  }
+
+  private func runDuringPress() {
+    let action = log.duringPress
+    log.duringPress = nil
+    action?()
+  }
 }
 
 private struct Commands: View {
@@ -339,6 +363,82 @@ private struct Host {
     host.send(move, setCursor: { _ in host.down(.a) })
     host.send(.textCommitted("a"))
     #expect(log.name == "b")
+  }
+
+  /// A handler that runs a modal loop: the focus leaves and comes back before it returns, so the text of its own press
+  /// has been delivered by then.
+  @Test func aFocusThatLeavesAndReturnsDuringAPressLeavesTheNextTextAlone() {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = {
+      host.send(.focusChanged(false))
+      host.send(.focusChanged(true))
+    }
+    #expect(host.down(.a))
+    #expect(host.send(.textCommitted("x")))
+    #expect(log.name == "x")
+  }
+
+  /// A handler that shows another window: the focus leaves, and the text of its own press is still queued.
+  @Test func aFocusThatOnlyLeavesDuringAPressStillDropsItsText() {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.send(.focusChanged(false)) }
+    #expect(host.down(.a))
+    #expect(!host.send(.textCommitted("a")))
+    #expect(log.name == "")
+  }
+
+  @Test func aKeptPressInsideAnIgnoredOneKeepsItsTextDropped() {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.down(.a) }
+    #expect(!host.down(.b))
+    #expect(!host.send(.textCommitted("a")))
+    #expect(log.name == "")
+  }
+
+  @Test func anIgnoredPressInsideAKeptOneKeepsItsTextTyped() {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.down(.b) }
+    #expect(host.down(.a))
+    #expect(host.send(.textCommitted("b")))
+    #expect(log.name == "b")
+  }
+
+  @Test func aTextCommittedDuringAKeptPressLeavesTheNextTextAlone() {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.send(.textCommitted("1")) }
+    #expect(host.down(.a))
+    #expect(host.send(.textCommitted("2")))
+    #expect(log.name == "12")
+  }
+
+  @Test(arguments: [
+    WindowEvent.keyUp(.a, []), .textComposing("", selection: nil),
+    .pointerDown(Point(x: 239, y: 199), button: .secondary, clickCount: 1),
+  ])
+  func aLaterInputDuringAKeptPressLeavesTheNextTextAlone(event: WindowEvent) {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.send(event) }
+    #expect(host.down(.a))
+    #expect(host.send(.textCommitted("x")))
+    #expect(log.name == "x")
   }
 
   @Test func textTypedBeforeASelectAllChordIsReleasedReachesTheField() {

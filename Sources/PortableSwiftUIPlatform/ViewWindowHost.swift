@@ -196,6 +196,10 @@ public final class ViewWindowHost {
     /// Whether the last key going down was one whose text both keyboards report after it (it types a character, and
     /// neither Control nor Command is held) and was taken, so that this text is to reach no control.
     var dropsText = false
+    /// Advances with each event that leaves a press still being handled no say in `dropsText`: a key, text or pointer
+    /// press, and the focus coming back, which follows a loop that ran inside the handler and delivered that press's
+    /// text. The focus leaving alone does not: the text of the press is then still to come.
+    var generation = 0
   }
 
   /// Dispatches a non-closing `WindowEvent` to `graph` on `surfaceID` using monotonic `timestamp`
@@ -218,8 +222,13 @@ public final class ViewWindowHost {
   ) -> Bool {
     let dropsText = keptPress.dropsText
     switch event {
-    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerDown, .focusChanged(false):
+    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerDown:
       keptPress.dropsText = false
+      keptPress.generation += 1
+    case .focusChanged(false):
+      keptPress.dropsText = false
+    case .focusChanged(true):
+      keptPress.generation += 1
     default:
       break
     }
@@ -283,6 +292,7 @@ public final class ViewWindowHost {
           break
         }
       }
+      let generation = keptPress.generation
       let taken = sendKeyPress(key, modifiers, phase: .down, to: graph, surfaceID: surfaceID)
       // A key that types nothing, and any key with Control or Command, is followed by no text of its own: the next text
       // is another key's.
@@ -290,7 +300,9 @@ public final class ViewWindowHost {
         !modifiers.contains(.control) && !modifiers.contains(.command)
         && keyPressCharacters(for: key, modifiers: modifiers).0.character.unicodeScalars
           .allSatisfy { $0.value >= 0x20 && !(0xF700...0xF8FF).contains($0.value) }
-      keptPress.dropsText = taken && types
+      if keptPress.generation == generation {
+        keptPress.dropsText = taken && types
+      }
       return taken
 
     case .keyUp(let key, let modifiers):
