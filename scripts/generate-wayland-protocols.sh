@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Generates Sources/CWaylandProtocols/ deterministically from /usr/share/wayland-protocols using wayland-scanner.
+# Generates Sources/CWaylandProtocols/ deterministically from /usr/share/wayland-protocols, and from scripts/protocols/
+# for what that package does not ship, using wayland-scanner.
 # Usage:
 #   scripts/generate-wayland-protocols.sh           # regenerate into Sources/CWaylandProtocols/
 #   scripts/generate-wayland-protocols.sh --check   # verify committed files match the installed protocol XMLs
@@ -26,7 +27,9 @@ if [[ ! -d "${protocol_dir}" ]]; then
   exit 1
 fi
 
-# Order matters: tablet-v2 must precede cursor-shape-v1 because cursor-shape-v1 references zwp_tablet_tool_v2.
+# Order matters: tablet-v2 must precede cursor-shape-v1 because cursor-shape-v1 references zwp_tablet_tool_v2, and
+# xdg-shell must precede wlr-layer-shell-unstable-v1, which references xdg_popup. A path that starts with scripts/ is
+# in this repository; every other one is under ${protocol_dir}.
 protocols=(
   "stable/xdg-shell/xdg-shell.xml:xdg-shell"
   "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml:xdg-decoration-unstable-v1"
@@ -36,6 +39,7 @@ protocols=(
   "staging/cursor-shape/cursor-shape-v1.xml:cursor-shape-v1"
   "unstable/text-input/text-input-unstable-v3.xml:text-input-unstable-v3"
   "staging/ext-session-lock/ext-session-lock-v1.xml:ext-session-lock-v1"
+  "scripts/protocols/wlr-layer-shell-unstable-v1.xml:wlr-layer-shell-unstable-v1"
 )
 
 generate_into() {
@@ -56,6 +60,9 @@ generate_into() {
     local rel="${entry%%:*}"
     local name="${entry##*:}"
     local xml="${protocol_dir}/${rel}"
+    if [[ "${rel}" == scripts/* ]]; then
+      xml="${root}/${rel}"
+    fi
     if [[ ! -f "${xml}" ]]; then
       echo "generate-wayland-protocols: missing protocol XML ${xml}" >&2
       exit 1
@@ -95,6 +102,7 @@ generate_into() {
     echo "static inline const struct wl_interface *swift_wp_cursor_shape_manager_v1_interface(void) { return &wp_cursor_shape_manager_v1_interface; }"
     echo "static inline const struct wl_interface *swift_zwp_text_input_manager_v3_interface(void) { return &zwp_text_input_manager_v3_interface; }"
     echo "static inline const struct wl_interface *swift_ext_session_lock_manager_v1_interface(void) { return &ext_session_lock_manager_v1_interface; }"
+    echo "static inline const struct wl_interface *swift_zwlr_layer_shell_v1_interface(void) { return &zwlr_layer_shell_v1_interface; }"
     echo "#endif"
     echo ""
     echo "#endif"
@@ -112,5 +120,5 @@ else
     echo "generate-wayland-protocols: Sources/CWaylandProtocols is out of date; run scripts/generate-wayland-protocols.sh" >&2
     exit 1
   fi
-  echo "generate-wayland-protocols: Sources/CWaylandProtocols matches ${protocol_dir} (${#protocols[@]} protocols)"
+  echo "generate-wayland-protocols: Sources/CWaylandProtocols matches its protocol XMLs (${#protocols[@]} protocols)"
 fi

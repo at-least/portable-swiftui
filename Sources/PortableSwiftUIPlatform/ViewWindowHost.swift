@@ -105,7 +105,8 @@ public final class ViewWindowHost {
       surfaceID: surfaceID,
       timestamp: monotonicSeconds(),
       readClipboard: { [weak self] in self?.application.clipboard ?? "" },
-      writeClipboard: { [weak self] text in self?.application.clipboard = text })
+      writeClipboard: { [weak self] text in self?.application.clipboard = text },
+      setCursor: { [weak self] shape in self?.window.setCursor(shape) })
     {
       window.setNeedsDisplay()
     }
@@ -152,7 +153,8 @@ public final class ViewWindowHost {
   /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) that the focused control
   /// takes interact with `readClipboard` / `writeClipboard`; every other key going down, and every release,
   /// is routed by `ViewGraph.sendKeyPress`. Returns `true` when actions were produced or graph state
-  /// changed and a redraw is needed.
+  /// changed and a redraw is needed. A move, a drag and a leave of the pointer give `setCursor` the shape of the
+  /// pointer style of the view under it, the arrow where there is none or the pointer has left.
   @discardableResult
   static func dispatchEvent(
     _ event: WindowEvent,
@@ -160,7 +162,8 @@ public final class ViewWindowHost {
     surfaceID: SurfaceID,
     timestamp: Double,
     readClipboard: () -> String = { "" },
-    writeClipboard: (String) -> Void = { _ in }
+    writeClipboard: (String) -> Void = { _ in },
+    setCursor: (CursorShape) -> Void = { _ in }
   ) -> Bool {
     switch event {
     case .focusChanged(let focused):
@@ -174,6 +177,8 @@ public final class ViewWindowHost {
       let actions = graph.sendPointerEvent(
         surface: surfaceID,
         .move(position: point, timestamp: timestamp))
+      // After the event, so that the style is that of the view as the event left it.
+      setCursor(cursorShape(for: graph.activePointerStyle(surface: surfaceID, at: point)))
       return !actions.isEmpty
 
     case .pointerDown(let point, let button, clickCount: _):
@@ -190,6 +195,7 @@ public final class ViewWindowHost {
 
     case .pointerExited:
       let actions = graph.sendPointerEvent(surface: surfaceID, .leave)
+      setCursor(cursorShape(for: nil))
       return !actions.isEmpty
 
     case .keyDown(let key, let modifiers):
@@ -238,6 +244,21 @@ public final class ViewWindowHost {
 
     case .modifiersChanged, .chromeChanged, .closeRequested:
       return false
+    }
+  }
+
+  /// The shape of the system's pointer that shows `style`; the arrow for `nil`.
+  static func cursorShape(for style: PointerStyle?) -> CursorShape {
+    switch style?.kind {
+    case nil, .default?: .default
+    case .link?: .pointer
+    case .horizontalText?: .text
+    case .grabIdle?: .grab
+    case .grabActive?: .grabbing
+    case .columnResize?: .columnResize
+    case .rowResize?: .rowResize
+    case .crosshair?: .crosshair
+    case .notAllowed?: .notAllowed
     }
   }
 

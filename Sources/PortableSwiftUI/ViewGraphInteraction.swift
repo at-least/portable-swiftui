@@ -468,46 +468,50 @@ extension ViewGraph {
   }
 
   /// The node at or under `node` whose `onSecondaryClick` takes a press of the secondary button at `position`: the
-  /// frontmost of those with a `secondaryClickAction` whose `drawnBounds` hold the point. Its content is visited before
-  /// the node itself, and a child painted later before one painted before it; a disabled subtree, and one that takes no
-  /// hit testing, is not visited, and the point is taken inside the clips of the views around it.
+  /// frontmost of those with a `secondaryClickAction`.
   private func secondaryClickTarget(at position: Point, in node: Node) -> Node? {
-    secondaryClickTarget(
-      at: position, in: node, ancestorClip: nil, ancestorDisabled: false)
+    frontmostNode(at: position, in: node) { $0.secondaryClickAction != nil }
   }
 
-  private func secondaryClickTarget(
+  /// The style the pointer at `position` on the surface `id` has: that of the frontmost, innermost view under it that
+  /// `pointerStyle(_:)` gave one, and `nil` where none did. While a presentation shows content, only the content of the
+  /// topmost one is looked at.
+  public func activePointerStyle(surface id: SurfaceID, at position: Point) -> PointerStyle? {
+    guard let root = surfaces[id]?.rootNode else { return nil }
+    let hitRoot = activePresentations(in: root).last?.content ?? root
+    return frontmostNode(at: position, in: hitRoot) { $0.pointerStyle != nil }?.pointerStyle
+  }
+
+  /// The frontmost node at or under `node` that `isWanted` says of and whose `drawnBounds` hold the point. Its content
+  /// is visited before the node itself, and a child painted later before one painted before it; a disabled subtree, and
+  /// one that takes no hit testing, is not visited, and the point is taken inside the clips of the views around it.
+  private func frontmostNode(
+    at position: Point, in node: Node, where isWanted: (Node) -> Bool
+  ) -> Node? {
+    frontmostNode(
+      at: position, in: node, ancestorClip: nil, ancestorDisabled: false, where: isWanted)
+  }
+
+  private func frontmostNode(
     at position: Point,
     in node: Node,
     ancestorClip: Rect?,
-    ancestorDisabled: Bool
+    ancestorDisabled: Bool,
+    where isWanted: (Node) -> Bool
   ) -> Node? {
-    guard node.isMounted else { return nil }
-    let effectiveClip: Rect?
-    if let clip = node.surfaceClip {
-      if let ancestorClip {
-        guard let merged = ancestorClip.intersection(clip) else { return nil }
-        effectiveClip = merged
-      } else {
-        effectiveClip = clip
-      }
-    } else {
-      effectiveClip = ancestorClip
-    }
-    if let effectiveClip, !effectiveClip.contains(position) {
-      return nil
-    }
-    guard node.allowsHitTesting else { return nil }
-    let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
-    guard !isDisabled else { return nil }
+    guard
+      let reached = reaches(
+        position, in: node, ancestorClip: ancestorClip, ancestorDisabled: ancestorDisabled)
+    else { return nil }
     for child in paintOrderedChildren(of: node).reversed() {
-      if let found = secondaryClickTarget(
-        at: position, in: child, ancestorClip: effectiveClip, ancestorDisabled: isDisabled)
+      if let found = frontmostNode(
+        at: position, in: child, ancestorClip: reached.clip, ancestorDisabled: reached.isDisabled,
+        where: isWanted)
       {
         return found
       }
     }
-    if node.secondaryClickAction != nil, node.drawnBounds.contains(position) {
+    if isWanted(node), node.drawnBounds.contains(position) {
       return node
     }
     return nil

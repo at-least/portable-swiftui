@@ -364,6 +364,50 @@
       }
     )
 
+    static var layerSurface = unsafe zwlr_layer_surface_v1_listener(
+      configure: { data, _, serial, width, height in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<LayerSurface>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onConfigure(serial: serial, width: width, height: height)
+        }
+      },
+      closed: { data, _ in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<LayerSurface>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onClosedEvent()
+        }
+      }
+    )
+
+    static var layerSurfaceFractionalScale = unsafe wp_fractional_scale_v1_listener(
+      preferred_scale: { data, _, scale in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<LayerSurface>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onFractionalScale(numerator: scale)
+        }
+      }
+    )
+
+    static var layerSurfaceFrameCallback = unsafe wl_callback_listener(
+      done: { data, callback, _ in
+        if let callback = unsafe callback {
+          unsafe wl_callback_destroy(callback)
+        }
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<LayerSurface>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onFrameCallbackDone()
+        }
+      }
+    )
+
     static var dataDevice = unsafe wl_data_device_listener(
       data_offer: { data, _, offer in
         guard let data = unsafe data, let offer = unsafe offer else { return }
