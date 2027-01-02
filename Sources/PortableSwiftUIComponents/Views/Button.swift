@@ -7,8 +7,9 @@ public import PortableSwiftUI
 /// button whose action the user may regret (`.destructive`), which `SequoiaButtonStyle` says the look of.
 ///
 /// A label that is one `Text` is drawn by `SequoiaButtonRenderer` as the button's title, and the button is as wide as
-/// that title and a button's padding. A label of any other view is laid out with a button's horizontal padding
-/// on either side and at least a button's height, with the button's chrome drawn behind it by `ButtonChrome`.
+/// that title and a button's padding. A label of any other view, or of several, is laid out in a row centered on the
+/// button's middle, its views `buttonLabelSpacing` apart, with a button's horizontal padding on either side and at
+/// least a button's height, with the button's chrome drawn behind it by `ButtonChrome`.
 @MainActor
 public struct Button<Label: View>: View {
   public var role: ButtonRole?
@@ -32,13 +33,17 @@ public struct Button<Label: View>: View {
       TitleButton(title: text.content, role: role, action: action)
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
-      label
+      HStack(alignment: .center, spacing: buttonLabelSpacing) { label }
         .padding(.horizontal, metrics.buttonHorizontalPadding)
         .frame(minHeight: metrics.buttonHeight)
         .background { ButtonChrome(role: role, action: action) }
     }
   }
 }
+
+/// Between two views of a `Button`'s label of any other view than one `Text`, as a symbol and its title are: the value
+/// chosen for it, not one measured in the macOS 15 Tart VM.
+private let buttonLabelSpacing: Double = 4
 
 extension Button where Label == Text {
   /// Creates a button titled `title`.

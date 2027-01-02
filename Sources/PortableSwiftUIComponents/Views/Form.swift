@@ -34,11 +34,10 @@ private struct FormStyleKey: EnvironmentKey {
   static let defaultValue = FormStyle.grouped
 }
 
-/// Whether the view is in the content of a `Form`, which sets it there: a `Section` draws its card only there, where
-/// a `Section` outside any `Form` reads the same `formStyle` as one inside.
 @MainActor
-private struct IsInsideFormKey: EnvironmentKey {
-  static let defaultValue = false
+private struct FormPresentationDepthKey: EnvironmentKey {
+  /// No `Form` holds the view. No presentation is that deep, so this equals no view's `presentationDepth`.
+  static let defaultValue = -1
 }
 
 extension EnvironmentValues {
@@ -49,10 +48,13 @@ extension EnvironmentValues {
     set { self[FormStyleKey.self] = newValue }
   }
 
-  /// Whether the view is in the content of a `Form`.
-  var isInsideForm: Bool {
-    get { self[IsInsideFormKey.self] }
-    set { self[IsInsideFormKey.self] = newValue }
+  /// How many presentations deep the `Form` is whose content holds the view, which the `Form` sets there: 0 in a
+  /// form over the surface's own content, 1 in one a `.sheet` presents, and -1 in no form. A `Section` draws its card
+  /// only where this equals the view's own `presentationDepth`: a presentation made from inside a `Form` inherits the
+  /// value, and a `Section` in what it shows stands in no form, whatever it inherits.
+  var formPresentationDepth: Int {
+    get { self[FormPresentationDepthKey.self] }
+    set { self[FormPresentationDepthKey.self] = newValue }
   }
 }
 
@@ -67,10 +69,12 @@ extension View {
 /// A macOS 15 Sequoia form: its content in a vertical line from its top-leading corner over the window background,
 /// inset and spaced as its `FormStyle` says, which comes from `formStyle(_:)` in its environment and is `.grouped`
 /// where none is set. It fills the size it is proposed, as a window's content, and comes to its content's size where
-/// that is left unspecified.
+/// that is left unspecified. Content taller than the form scrolls vertically, from its top edge, and never starts
+/// above it.
 ///
 /// Each `Section` in it draws its rounded card where the style is `.grouped`, and is laid out plainly where it is
-/// `.columns`. A view of any other kind is laid out as it is.
+/// `.columns`. A view of any other kind is laid out as it is. The text in it is drawn in `SequoiaColors.labelPrimary`
+/// of the theme, which is the Dark theme's light color in Dark Mode, where `Text` alone draws in the Light one.
 @MainActor
 public struct Form<Content: View>: View {
   public var content: Content
@@ -83,12 +87,16 @@ public struct Form<Content: View>: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: FormMetrics.spacing(for: formStyle)) {
-      content
+    let theme = resolvedSequoiaTheme(in: environment)
+    ScrollView(.vertical) {
+      VStack(alignment: .leading, spacing: FormMetrics.spacing(for: formStyle)) {
+        content
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(FormMetrics.padding(for: formStyle))
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .padding(FormMetrics.padding(for: formStyle))
-    .background(resolvedSequoiaTheme(in: environment).colors.windowBackground)
-    .environment(\.isInsideForm, true)
+    .background(theme.colors.windowBackground)
+    .foregroundStyle(theme.colors.labelPrimary)
+    .environment(\.formPresentationDepth, environment.presentationDepth)
   }
 }

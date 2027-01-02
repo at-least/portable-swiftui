@@ -67,10 +67,11 @@ private func cardBorderRects(in ops: [DrawOp], radius: Double = 8, width: Double
   }
 }
 
-private func rotations(in ops: [DrawOp]) -> [Double] {
-  ops.compactMap { op in
-    guard case .rotate(let degrees) = op else { return nil }
-    return degrees
+/// Whether `ops` holds `fragment` as it is, one op after another.
+private func holds(_ fragment: [DrawOp], in ops: [DrawOp]) -> Bool {
+  guard !fragment.isEmpty, ops.count >= fragment.count else { return false }
+  return (0...(ops.count - fragment.count)).contains { start in
+    Array(ops[start..<(start + fragment.count)]) == fragment
   }
 }
 
@@ -103,18 +104,44 @@ private func nearlyEqual(_ lhs: Double, _ rhs: Double) -> Bool {
   abs(lhs - rhs) < 1e-9
 }
 
-/// A form whose `DisclosureGroup` is controlled by the `@State` of this view, as an app controls one.
+/// A form whose `DisclosureGroup` is controlled by the `@State` of this view, as an app controls one: made by
+/// `init(_:isExpanded:content:)`, or by `init(isExpanded:content:label:)` where `customLabel` is set.
 @MainActor
 private struct ControlledDisclosureForm: View {
   @State private var isAdvanced = false
+  var customLabel = false
 
   var body: some View {
     Form {
       Section("General") {
-        DisclosureGroup("Advanced", isExpanded: $isAdvanced) {
-          Text("Controlled child")
+        if customLabel {
+          DisclosureGroup(isExpanded: $isAdvanced) {
+            Text("Controlled child")
+          } label: {
+            Text("Advanced")
+          }
+        } else {
+          DisclosureGroup("Advanced", isExpanded: $isAdvanced) {
+            Text("Controlled child")
+          }
         }
       }
+    }
+  }
+}
+
+/// A form with a button that shows a sheet holding a `Section`, as a form presents an editor of one of its rows.
+@MainActor
+private struct SheetFromFormHost: View {
+  @State private var showsSheet = false
+
+  var body: some View {
+    Form {
+      Section("General") { Text("Form row") }
+      Button("Show") { showsSheet = true }
+        .sheet(isPresented: $showsSheet) {
+          Section("In sheet") { Text("Sheet row") }
+        }
     }
   }
 }
@@ -395,7 +422,7 @@ struct FormControlsTests {
     #expect(textStyles(of: "Name", in: ops).first?.color == theme.colors.labelPrimary)
     #expect(textStyles(of: "Ada Lovelace", in: ops).first?.color == theme.colors.labelSecondary)
 
-    // `(_:content:)`: the content keeps the color it draws itself in.
+    // `(_:content:)`: the content is drawn in the primary label color too, unless it names one of its own.
     let host = try #require(findAccessibilityNode(label: "Host", in: tree))
     let address = try #require(findAccessibilityNode(label: "example.com", in: tree))
     #expect(nearlyEqual(host.info.bounds.x, 0))
@@ -404,7 +431,7 @@ struct FormControlsTests {
     #expect(nearlyEqual(host.info.bounds.y, name.info.bounds.maxY + 8))
     #expect(nearlyEqual(midY(of: host.info.bounds), midY(of: address.info.bounds)))
     #expect(textStyles(of: "Host", in: ops).first?.color == theme.colors.labelPrimary)
-    #expect(textStyles(of: "example.com", in: ops).first?.color == Color.primary)
+    #expect(textStyles(of: "example.com", in: ops).first?.color == theme.colors.labelPrimary)
 
     // `content:label:`: a label of any view leading, the content trailing.
     let custom = try #require(findAccessibilityNode(label: "Custom", in: tree))
@@ -414,7 +441,7 @@ struct FormControlsTests {
     #expect(trailing.info.bounds.x - custom.info.bounds.maxX >= 12)
     #expect(nearlyEqual(custom.info.bounds.y, host.info.bounds.maxY + 8))
     #expect(textStyles(of: "Custom", in: ops).first?.color == theme.colors.labelPrimary)
-    #expect(textStyles(of: "Trailing", in: ops).first?.color == Color.primary)
+    #expect(textStyles(of: "Trailing", in: ops).first?.color == theme.colors.labelPrimary)
 
     // Narrower than both and the gap, the row keeps at least the 12 pt between the label and the content, which
     // then runs past the row's edge.
@@ -450,6 +477,34 @@ struct FormControlsTests {
 
   @Test
   func
+    `a labeled content 80 pt wide keeps its label on one line, 12 pt from the value in the room left`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      LabeledContent("Name", value: "Ada Lovelace")
+        .frame(width: 80, height: 40, alignment: .topLeading))
+    _ = graph.render(surface: surface, in: Size(width: 80, height: 40))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let name = try #require(findAccessibilityNode(label: "Name", in: tree))
+    let ada = try #require(findAccessibilityNode(label: "Ada Lovelace", in: tree))
+    // "Name" keeps its one line and its whole width at the leading edge, its middle on the value's; "Ada Lovelace"
+    // wraps in what the label and the gap leave, ending at the trailing edge. The gap is the space's alone: at least
+    // the minimum, and never the 36 pt of a stack's spacing on either side of a space of the minimum.
+    #expect(nearlyEqual(name.info.bounds.x, 0))
+    #expect(nearlyEqual(name.info.bounds.width, 31.2))
+    #expect(nearlyEqual(name.info.bounds.height, 17))
+    #expect(nearlyEqual(ada.info.bounds.maxX, 80))
+    #expect(ada.info.bounds.x - name.info.bounds.maxX >= 12)
+    #expect(
+      ada.info.bounds.x - name.info.bounds.maxX < 36,
+      "the gap was \(ada.info.bounds.x - name.info.bounds.maxX)")
+    #expect(ada.info.bounds.height > 17, "the value wraps in the room left")
+    #expect(nearlyEqual(midY(of: name.info.bounds), midY(of: ada.info.bounds)))
+  }
+
+  @Test
+  func
     `a disclosure group mounts its content only while expanded, which a click or Space or Return toggles`()
     throws
   {
@@ -466,7 +521,8 @@ struct FormControlsTests {
     let collapsedNodes = graph.mountedNodeCount(for: surface)
 
     // Collapsed: a button naming the label, valued collapsed, pressing and focusing; no content mounted; a chevron
-    // pointing right, two legs at 45 degrees from a vertex at the trailing edge.
+    // pointing right, the one every Sequoia control shares, in an 8 pt square at the leading edge of the row, 2 pt
+    // thick and in the secondary label color.
     let collapsedHeader = try #require(
       findNode(role: .button, value: "collapsed", in: collapsedTree))
     #expect(collapsedHeader.info.label == "Advanced")
@@ -475,7 +531,12 @@ struct FormControlsTests {
     #expect(collapsedHeader.children.isEmpty)
     #expect(findAccessibilityNode(label: "Child", in: collapsedTree) == nil)
     #expect(textStyles(of: "Child", in: collapsedOps).isEmpty)
-    #expect(rotations(in: collapsedOps) == [-135, 135])
+    let chevronBox = Rect(x: 0, y: (controlHeight - 8) / 2, width: 8, height: 8)
+    #expect(
+      holds(
+        SequoiaGlyphs.chevron(
+          in: chevronBox, direction: .right, color: theme.colors.labelSecondary, thickness: 2),
+        in: collapsedOps))
     #expect(textStyles(of: "Advanced", in: collapsedOps).first?.color == theme.colors.labelPrimary)
 
     // A click expands: the content is mounted 6 pt under the header and indented 16 pt, the chevron points down,
@@ -490,7 +551,11 @@ struct FormControlsTests {
     #expect(child.info.bounds.x == collapsedHeader.info.bounds.x + 16)
     #expect(child.info.bounds.y == collapsedHeader.info.bounds.maxY + 6)
     #expect(textStyles(of: "Child", in: expandedOps).count == 1)
-    #expect(rotations(in: expandedOps) == [-135, -45])
+    #expect(
+      holds(
+        SequoiaGlyphs.chevron(
+          in: chevronBox, direction: .down, color: theme.colors.labelSecondary, thickness: 2),
+        in: expandedOps))
     #expect(graph.mountedNodeCount(for: surface) > collapsedNodes)
 
     // A click collapses again, unmounting the content.
@@ -520,13 +585,17 @@ struct FormControlsTests {
     #expect(findAccessibilityNode(label: "Child", in: byReturn) == nil)
   }
 
-  @Test
+  @Test(arguments: [false, true])
   func
-    `a disclosure group of a controlled binding shows and writes it, from either labeled initializer`()
+    `a disclosure group of a controlled binding shows and writes it, from either labeled initializer`(
+      customLabel: Bool
+    )
     throws
   {
+    // `DisclosureGroup("Advanced", isExpanded:)` and `DisclosureGroup(isExpanded:content:label:)` with one `Text` as
+    // its label draw the same header and write the same binding.
     let graph = ViewGraph()
-    let surface = graph.addSurface(ControlledDisclosureForm())
+    let surface = graph.addSurface(ControlledDisclosureForm(customLabel: customLabel))
     _ = graph.render(surface: surface, in: Size(width: 320, height: 300))
     let tree = try #require(graph.accessibilityTree(for: surface))
     let header = try #require(findNode(role: .button, value: "collapsed", in: tree))
@@ -551,6 +620,233 @@ struct FormControlsTests {
     let collapsedAgain = try #require(graph.accessibilityTree(for: surface))
     #expect(findNode(role: .button, value: "collapsed", in: collapsedAgain) != nil)
     #expect(findAccessibilityNode(label: "Controlled child", in: collapsedAgain) == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func `a disclosure group's content of several views stacks them 6 pt apart under its header`(
+    customLabel: Bool
+  ) throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Group {
+        if customLabel {
+          DisclosureGroup(isExpanded: .constant(true)) {
+            Text("Child one")
+            Text("Child two")
+            Text("Child three")
+          } label: {
+            Text("Advanced")
+          }
+        } else {
+          DisclosureGroup("Advanced", isExpanded: .constant(true)) {
+            Text("Child one")
+            Text("Child two")
+            Text("Child three")
+          }
+        }
+      }
+      .frame(width: 300, height: 200, alignment: .topLeading))
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface), "customLabel \(customLabel)")
+    let header = try #require(findNode(role: .button, value: "expanded", in: tree))
+    let one = try #require(findAccessibilityNode(label: "Child one", in: tree))
+    let two = try #require(findAccessibilityNode(label: "Child two", in: tree))
+    let three = try #require(findAccessibilityNode(label: "Child three", in: tree))
+    // Each view of the content has its own height and width, from the leading edge 16 pt in, the first 6 pt under the
+    // header and each next one 6 pt under the one before.
+    #expect(one.info.bounds.x == header.info.bounds.x + 16)
+    #expect(one.info.bounds.y == header.info.bounds.maxY + 6)
+    #expect(one.info.bounds.width > 0)
+    #expect(one.info.bounds.height > 0)
+    #expect(two.info.bounds.x == one.info.bounds.x)
+    #expect(two.info.bounds.y == one.info.bounds.maxY + 6)
+    #expect(two.info.bounds.width > 0)
+    #expect(two.info.bounds.height > 0)
+    #expect(three.info.bounds.x == one.info.bounds.x)
+    #expect(three.info.bounds.y == two.info.bounds.maxY + 6)
+    #expect(three.info.bounds.width > 0)
+    #expect(three.info.bounds.height > 0)
+  }
+
+  @Test
+  func
+    `a section's content, header and footer of several views stack each from the leading edge, in its card`()
+    throws
+  {
+    let theme = SequoiaTheme.light
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Form {
+        Section {
+          Text("Row one")
+          Text("Row two")
+          Toggle("Auto Sync", isOn: .constant(true))
+        } header: {
+          Text("Head one")
+          Text("Head two")
+        } footer: {
+          Text("Foot one")
+          Text("Foot two")
+        }
+      })
+    let ops = graph.render(surface: surface, in: Size(width: 320, height: 400))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let card = try #require(cardRects(in: ops).first)
+    let headOne = try #require(findAccessibilityNode(label: "Head one", in: tree))
+    let headTwo = try #require(findAccessibilityNode(label: "Head two", in: tree))
+    let rowOne = try #require(findAccessibilityNode(label: "Row one", in: tree))
+    let rowTwo = try #require(findAccessibilityNode(label: "Row two", in: tree))
+    let toggle = try #require(findAccessibilityNode(label: "Auto Sync", in: tree))
+    let footOne = try #require(findAccessibilityNode(label: "Foot one", in: tree))
+    let footTwo = try #require(findAccessibilityNode(label: "Foot two", in: tree))
+
+    // The header's two views lie one under the other, inset 6 pt from the form's padding, as one header 4 pt over the
+    // card; each keeps the header's font and color.
+    #expect(headOne.info.bounds.x == 16 + 6)
+    #expect(headOne.info.bounds.y == 16)
+    #expect(headTwo.info.bounds.x == 16 + 6)
+    #expect(headTwo.info.bounds.y == headOne.info.bounds.maxY)
+    #expect(headTwo.info.bounds.height > 0)
+    #expect(card.y == headTwo.info.bounds.maxY + 4)
+    #expect(textStyles(of: "Head two", in: ops).first?.size == 12)
+    #expect(textStyles(of: "Head two", in: ops).first?.color == theme.colors.labelSecondary)
+
+    // The content's three views lie one under the other from 12 pt inside the card, each with its own size, the
+    // first 10 pt below the card's top edge and the last 10 pt over its bottom edge; the card is as tall as all three.
+    #expect(rowOne.info.bounds.x == card.x + 12)
+    #expect(rowOne.info.bounds.y == card.y + 10)
+    #expect(rowTwo.info.bounds.x == card.x + 12)
+    #expect(rowTwo.info.bounds.y == rowOne.info.bounds.maxY)
+    #expect(rowTwo.info.bounds.width > 0)
+    #expect(rowTwo.info.bounds.height > 0)
+    #expect(toggle.info.bounds.x == card.x + 12)
+    #expect(toggle.info.bounds.y == rowTwo.info.bounds.maxY)
+    #expect(toggle.info.bounds.width > 0)
+    #expect(toggle.info.bounds.height > 0)
+    #expect(card.maxY == toggle.info.bounds.maxY + 10)
+    #expect(
+      card.height == 10 + rowOne.info.bounds.height + rowTwo.info.bounds.height
+        + toggle.info.bounds.height + 10)
+    #expect(textStyles(of: "Row two", in: ops).first?.color == theme.colors.labelPrimary)
+
+    // The footer's two views lie one under the other, inset 6 pt from the form's padding, as one footer 4 pt under the
+    // card.
+    #expect(footOne.info.bounds.x == 16 + 6)
+    #expect(footOne.info.bounds.y == card.maxY + 4)
+    #expect(footTwo.info.bounds.x == 16 + 6)
+    #expect(footTwo.info.bounds.y == footOne.info.bounds.maxY)
+    #expect(footTwo.info.bounds.height > 0)
+    #expect(textStyles(of: "Foot two", in: ops).first?.size == 11)
+    #expect(textStyles(of: "Foot two", in: ops).first?.color == theme.colors.labelSecondary)
+  }
+
+  @Test
+  func `a button whose label is of several views lays them out in a row 4 pt apart in its chrome`()
+    throws
+  {
+    let theme = SequoiaTheme.light
+    let metrics = theme.metrics(for: .regular)
+    var runs = 0
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Button {
+        runs += 1
+      } label: {
+        Text("Left")
+        Text("Right")
+      }
+      .frame(width: 300, height: 200, alignment: .topLeading))
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let left = try #require(findAccessibilityNode(label: "Left", in: tree))
+    let right = try #require(findAccessibilityNode(label: "Right", in: tree))
+    let chrome = try #require(findNode(role: .button, value: nil, in: tree))
+    // The second view has a frame of its own, 4 pt after the first, their middles on the button's middle line; the
+    // chrome is a button's padding around both, a button's height tall, and takes a click on either.
+    #expect(nearlyEqual(left.info.bounds.x, metrics.buttonHorizontalPadding))
+    #expect(nearlyEqual(right.info.bounds.x, left.info.bounds.maxX + 4))
+    #expect(nearlyEqual(midY(of: left.info.bounds), midY(of: right.info.bounds)))
+    #expect(nearlyEqual(midY(of: left.info.bounds), metrics.buttonHeight / 2))
+    #expect(right.info.bounds.width > 0)
+    #expect(right.info.bounds.height > 0)
+    #expect(chrome.info.label == "")
+    #expect(
+      nearlyEqual(
+        chrome.info.bounds.width, right.info.bounds.maxX + metrics.buttonHorizontalPadding))
+    #expect(nearlyEqual(chrome.info.bounds.height, metrics.buttonHeight))
+    click(graph, surface: surface, at: center(of: right.info.bounds))
+    #expect(runs == 1)
+  }
+
+  @Test
+  func
+    `a form taller than it is tall scrolls from its top edge, and no row of it starts above that edge`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Form {
+        ForEach(0..<20, id: \.self) { index in
+          Section("Section \(index)") { Text("Row \(index)") }
+        }
+      })
+    _ = graph.render(surface: surface, in: Size(width: 320, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    func frames(_ node: AccessibilityNode) -> [Rect] {
+      [node.info.bounds] + node.children.flatMap(frames)
+    }
+    // The content starts 16 pt below the form's top edge, as a form's does, and runs past its bottom edge, where the
+    // form clips it: nothing lies above the top edge.
+    #expect(frames(tree).allSatisfy { $0.y >= 0 })
+    let first = try #require(findAccessibilityNode(label: "Section 0", in: tree))
+    let last = try #require(findAccessibilityNode(label: "Section 19", in: tree))
+    #expect(first.info.bounds.y == 16)
+    #expect(last.info.bounds.maxY > 200)
+
+    // A scroll takes the content up by what is scrolled, the first header over the top edge now, and still no
+    // further than the form's bottom edge lets it.
+    #expect(
+      graph.sendScroll(
+        surface: surface, deltaX: 0, deltaY: 50, at: Point(x: 160, y: 100)))
+    _ = graph.render(surface: surface, in: Size(width: 320, height: 200))
+    let scrolled = try #require(graph.accessibilityTree(for: surface))
+    #expect(findAccessibilityNode(label: "Section 0", in: scrolled)?.info.bounds.y == -34)
+    #expect(
+      graph.sendScroll(
+        surface: surface, deltaX: 0, deltaY: 10_000, at: Point(x: 160, y: 100)))
+    _ = graph.render(surface: surface, in: Size(width: 320, height: 200))
+    let toEnd = try #require(graph.accessibilityTree(for: surface))
+    #expect(
+      findAccessibilityNode(label: "Row 19", in: toEnd)?.info.bounds.maxY == 200.0 - 16 - 10,
+      "the last card ends 16 pt over the form's bottom edge, as the content starts 16 pt under its top edge"
+    )
+  }
+
+  @Test
+  func
+    `a section a sheet shows from inside a form draws no card, though it inherits the form's style`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(SheetFromFormHost())
+    _ = graph.render(surface: surface, in: Size(width: 320, height: 400))
+    let formTree = try #require(graph.accessibilityTree(for: surface))
+    let shows = try #require(findAccessibilityNode(label: "Show", in: formTree))
+    click(graph, surface: surface, at: center(of: shows.info.bounds))
+    let ops = graph.render(surface: surface, in: Size(width: 320, height: 400))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let sheet = try #require(tree.children.first)
+    #expect(sheet.info.label == "Sheet")
+    let inSheet = try #require(findAccessibilityNode(label: "In sheet", in: tree))
+    let sheetRow = try #require(findAccessibilityNode(label: "Sheet row", in: tree))
+    // The one card in the frame is the form's own, behind the sheet. The sheet's section is laid out as one outside
+    // any form: its header inset 6 pt from the sheet's leading edge, its row 6 pt under it at that edge, and no card
+    // and no "Section card" group of its own.
+    #expect(cardRects(in: ops).count == 1)
+    #expect(nodes(labeled: "Section card", in: tree).isEmpty)
+    #expect(inSheet.info.bounds.x == sheet.info.bounds.x + 6)
+    #expect(sheetRow.info.bounds.x == sheet.info.bounds.x)
+    #expect(sheetRow.info.bounds.y == inSheet.info.bounds.maxY + 6)
   }
 
   @Test
@@ -651,6 +947,7 @@ struct FormControlsTests {
         Section {
           LabeledContent("Name", value: "Ada")
           LabeledContent("Host") { Text("example.com") }
+          Text("Plain row")
           Toggle("Auto Sync", isOn: .constant(true))
         } header: {
           Text("General")
@@ -661,12 +958,15 @@ struct FormControlsTests {
           DisclosureGroup("Privacy") { Text("Privacy child") }
           DisclosureGroup("Security") { Text("Security child") }
         }
+        Text("Form note")
       }
       .sequoiaTheme(theme)
     }
 
     // Both themes draw the same layout: the two cards as wide as the form, each with its hairline, over the window
-    // background; the headers and footers in the theme's secondary label color; both disclosure groups collapsed.
+    // background; the headers and footers in the theme's secondary label color; the rows of the first card one under
+    // the other, each with its own size; the text in the theme's primary label color, the light one in Dark; both
+    // disclosure groups collapsed.
     var collapsed: [ColorScheme: (ops: [DrawOp], tree: AccessibilityNode, cards: [Rect])] = [:]
     for theme in [SequoiaTheme.light, SequoiaTheme.dark] {
       let surface = graph.addSurface(build(theme))
@@ -692,9 +992,46 @@ struct FormControlsTests {
         textStyles(of: "Shown to others", in: ops).first?.color == theme.colors.labelSecondary)
       #expect(textStyles(of: "Name", in: ops).first?.color == theme.colors.labelPrimary)
       #expect(textStyles(of: "Ada", in: ops).first?.color == theme.colors.labelSecondary)
+      // The rows of the first card, one under the other from 12 pt inside it, each as tall as it is: the two labeled
+      // contents, the text and the toggle, which ends 10 pt over the card's bottom edge.
+      let name = try #require(findAccessibilityNode(label: "Name", in: tree))
+      let host = try #require(findAccessibilityNode(label: "Host", in: tree))
+      let plainRow = try #require(findAccessibilityNode(label: "Plain row", in: tree))
+      let toggle = try #require(findAccessibilityNode(label: "Auto Sync", in: tree))
+      #expect(name.info.bounds.x == cards[0].x + 12)
+      #expect(name.info.bounds.y == cards[0].y + 10)
+      #expect(name.info.bounds.width > 0)
+      #expect(name.info.bounds.height > 0)
+      #expect(host.info.bounds.x == cards[0].x + 12)
+      #expect(host.info.bounds.y == name.info.bounds.maxY)
+      #expect(host.info.bounds.width > 0)
+      #expect(host.info.bounds.height > 0)
+      #expect(plainRow.info.bounds.x == cards[0].x + 12)
+      #expect(plainRow.info.bounds.y == host.info.bounds.maxY)
+      #expect(plainRow.info.bounds.width > 0)
+      #expect(plainRow.info.bounds.height > 0)
+      #expect(toggle.info.bounds.x == cards[0].x + 12)
+      #expect(toggle.info.bounds.y == plainRow.info.bounds.maxY)
+      #expect(toggle.info.bounds.width > 0)
+      #expect(toggle.info.bounds.height > 0)
+      #expect(cards[0].maxY == toggle.info.bounds.maxY + 10)
+      // The text of the form outside any section, of a section's row, of a labeled content's content and of a
+      // toggle's title takes the theme's primary label color, which in Dark is the light one, not `Color.primary`.
+      #expect(textStyles(of: "Form note", in: ops).first?.color == theme.colors.labelPrimary)
+      #expect(textStyles(of: "Host", in: ops).first?.color == theme.colors.labelPrimary)
+      #expect(textStyles(of: "example.com", in: ops).first?.color == theme.colors.labelPrimary)
+      #expect(textStyles(of: "Plain row", in: ops).first?.color == theme.colors.labelPrimary)
+      #expect(textStyles(of: "Auto Sync", in: ops).first?.color == theme.colors.labelPrimary)
+      if theme.colorScheme == .dark {
+        #expect(theme.colors.labelPrimary != Color.primary)
+      }
       let privacy = try #require(findNode(role: .button, value: "collapsed", in: tree))
       #expect(privacy.info.label == "Privacy")
       #expect(privacy.info.bounds.x == cards[1].x + 12)
+      #expect(privacy.info.bounds.y == cards[1].y + 10)
+      let security = try #require(findAccessibilityNode(label: "Security", in: tree))
+      #expect(security.info.bounds.x == cards[1].x + 12)
+      #expect(security.info.bounds.y == privacy.info.bounds.maxY)
       #expect(findAccessibilityNode(label: "Privacy child", in: tree) == nil)
       #expect(findAccessibilityNode(label: "Security child", in: tree) == nil)
       collapsed[theme.colorScheme] = (ops, tree, cards)

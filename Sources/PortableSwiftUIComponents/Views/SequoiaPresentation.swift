@@ -16,27 +16,26 @@ public struct SequoiaPresentationShadowLayer: Hashable, Sendable {
   }
 }
 
-/// The corner radius of the Sequoia sheet and popover surfaces, 12 pt: the value the design gives them, not one
+/// The corner radius of the Sequoia presentation surfaces, 12 pt: the value the design gives them, not one
 /// measured in the macOS 15 Tart VM.
 public let sequoiaPresentationCornerRadius: Double = 12
 
 /// The shadow layers the Sequoia presentation surfaces throw, from the one lying closest to the surface to the widest.
 public enum SequoiaPresentationShadow: Sendable {
-  /// A sheet's: a close shadow under its edge and a wide one under the whole card.
+  /// What a `.sheet` presents: a close shadow under the surface's edge and a wide one under the whole card.
   public static let sheet: [SequoiaPresentationShadowLayer] = [
     SequoiaPresentationShadowLayer(offsetY: 2, blurSigma: 6, opacity: 0.6),
     SequoiaPresentationShadowLayer(offsetY: 14, blurSigma: 30, opacity: 1),
   ]
-  /// A popover's: lighter, as it floats over the surface rather than sitting on it.
+  /// What a `.popover` presents: lighter, as it floats over the surface rather than sitting on it.
   public static let popover: [SequoiaPresentationShadowLayer] = [
     SequoiaPresentationShadowLayer(offsetY: 1, blurSigma: 4, opacity: 0.5),
     SequoiaPresentationShadowLayer(offsetY: 6, blurSigma: 16, opacity: 0.8),
   ]
 }
 
-/// The chrome of a sheet's content on macOS 15 Sequoia: the `.popover` material as a squircle of
-/// `sequoiaPresentationCornerRadius` with a hairline border, over the shadow layers of `SequoiaPresentationShadow.sheet`,
-/// in the Light or Dark theme of the environment, and the content in `SequoiaColors.labelPrimary`.
+/// The chrome of a sheet's content on macOS 15 Sequoia: `SequoiaPresentationChrome` over the shadow layers of
+/// `SequoiaPresentationShadow.sheet`, in the Light or Dark theme of the environment.
 ///
 /// A `.sheet` presenting it draws its scrim and no card of its own, as it is a `PresentationChromeView`.
 @MainActor
@@ -52,10 +51,8 @@ public struct SequoiaSheetSurface<Content: View>: View {
   }
 }
 
-/// The chrome of a popover's content on macOS 15 Sequoia: the `.popover` material as a squircle of
-/// `sequoiaPresentationCornerRadius` with a hairline border, over the shadow layers of
-/// `SequoiaPresentationShadow.popover`, in the Light or Dark theme of the environment, and the content in
-/// `SequoiaColors.labelPrimary`.
+/// The chrome of a popover's content on macOS 15 Sequoia: `SequoiaPresentationChrome` over the shadow layers of
+/// `SequoiaPresentationShadow.popover`, in the Light or Dark theme of the environment.
 ///
 /// A `.popover` presenting it draws no card of its own, as it is a `PresentationChromeView`.
 @MainActor
@@ -74,17 +71,22 @@ public struct SequoiaPopoverSurface<Content: View>: View {
 extension SequoiaSheetSurface: PresentationChromeView {}
 extension SequoiaPopoverSurface: PresentationChromeView {}
 
-/// What the two presentation surfaces are made of: `MaterialPanel(.popover)` with the presentation's corner radius
-/// and no shadow of its own, the shadow layers behind it, and the content in `SequoiaColors.labelPrimary`.
+/// What everything a presentation shows a card of is made of, on macOS 15 Sequoia: the sheet surfaces, the popover
+/// surface and the card of an alert or of a confirmation dialog (`DialogCard`). `MaterialPanel(.popover)` with the
+/// presentation's corner radius and no shadow of its own, the shadow layers behind it, and the content in
+/// `SequoiaColors.labelPrimary`; content of several views stacks them from the leading edge, a stack's spacing apart.
 @MainActor
-private struct SequoiaPresentationChrome<Content: View>: View {
+struct SequoiaPresentationChrome<Content: View>: View {
   var shadowLayers: [SequoiaPresentationShadowLayer]
   @ViewBuilder var content: () -> Content
   @Environment(\.sequoiaTheme) private var theme
 
   var body: some View {
     MaterialPanel(.popover, cornerRadius: sequoiaPresentationCornerRadius, hasShadow: false) {
-      content().foregroundStyle(theme.colors.labelPrimary)
+      VStack(alignment: .leading, spacing: defaultStackSpacing) {
+        content()
+      }
+      .foregroundStyle(theme.colors.labelPrimary)
     }
     .background {
       SequoiaPresentationShadows(

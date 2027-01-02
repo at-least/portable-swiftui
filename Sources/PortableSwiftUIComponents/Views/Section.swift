@@ -13,6 +13,9 @@ enum SectionMetrics: Sendable {
   static let groupedGap: Double = 4
   /// Between each two of the header, the content and the footer where no card is drawn.
   static let plainSpacing: Double = 6
+  /// Between two views of the header, of the content or of the footer, which lie one under the other from the leading
+  /// edge: none, as the rows of a grouped form on macOS 15 touch, each with its own height.
+  static let stackedSpacing: Double = 0
   /// The corner radius of the card of a `Section` in a `.grouped` `Form`.
   static let cardCornerRadius: Double = 8
   /// Between each horizontal edge of the card and the content in it.
@@ -36,8 +39,12 @@ enum SectionMetrics: Sendable {
 /// The header is 12 pt semibold in the secondary label color and the footer 11 pt in it, each inset 6 pt from the
 /// leading edge. In a `Form` whose `formStyle` is `.grouped` the content sits in a card of `SectionMetrics.cardFill`
 /// with a hairline of the separator color, 12 pt from its horizontal edges and 10 pt from its top and bottom, 4 pt
-/// under the header and over the footer, and as wide as the form. Elsewhere, outside any `Form` or in one of the
-/// `.columns` style, header, content and footer are 6 pt apart and no card is drawn.
+/// under the header and over the footer, and as wide as the form. Elsewhere, outside any `Form`, in one of the
+/// `.columns` style, or in what a `.sheet` or a `.popover` presents from inside a `Form`, header, content and footer
+/// are 6 pt apart and no card is drawn.
+///
+/// A header, a content or a footer of several views stacks them from the leading edge; each is laid out with the
+/// section's font, color and inset as one. The text in it is drawn in `SequoiaColors.labelPrimary` of the theme.
 @MainActor
 public struct Section<Parent: View, Content: View, Footer: View>: View {
   public var header: Parent
@@ -45,7 +52,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
   public var footer: Footer
 
   @Environment(\.formStyle) private var formStyle
-  @Environment(\.isInsideForm) private var isInsideForm
+  @Environment(\.formPresentationDepth) private var formPresentationDepth
   @Environment(\.self) private var environment
 
   public init(
@@ -60,38 +67,48 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
 
   public var body: some View {
     let theme = resolvedSequoiaTheme(in: environment)
-    let drawsCard = isInsideForm && formStyle == .grouped
+    // The card is the form's own: a `Section` a presentation shows from inside a form is in no form of its own.
+    let drawsCard = formStyle == .grouped && formPresentationDepth == environment.presentationDepth
     VStack(
       alignment: .leading,
       spacing: drawsCard ? SectionMetrics.groupedGap : SectionMetrics.plainSpacing
     ) {
       if hasHeader {
-        header
-          .font(
-            Font(
-              size: SectionMetrics.headerFontSize,
-              weight: SectionMetrics.headerFontWeight,
-              families: theme.typography.families)
-          )
-          .foregroundStyle(theme.colors.labelSecondary)
-          .padding(.leading, SectionMetrics.headerFooterInset)
+        VStack(alignment: .leading, spacing: SectionMetrics.stackedSpacing) {
+          header
+        }
+        .font(
+          Font(
+            size: SectionMetrics.headerFontSize,
+            weight: SectionMetrics.headerFontWeight,
+            families: theme.typography.families)
+        )
+        .foregroundStyle(theme.colors.labelSecondary)
+        .padding(.leading, SectionMetrics.headerFooterInset)
       }
       if drawsCard {
-        content
-          .padding(.horizontal, SectionMetrics.cardHorizontalPadding)
-          .padding(.vertical, SectionMetrics.cardVerticalPadding)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background { SectionCardChrome() }
+        VStack(alignment: .leading, spacing: SectionMetrics.stackedSpacing) {
+          content
+        }
+        .padding(.horizontal, SectionMetrics.cardHorizontalPadding)
+        .padding(.vertical, SectionMetrics.cardVerticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { SectionCardChrome() }
       } else {
-        content
+        VStack(alignment: .leading, spacing: SectionMetrics.stackedSpacing) {
+          content
+        }
       }
       if hasFooter {
-        footer
-          .font(Font(size: SectionMetrics.footerFontSize, families: theme.typography.families))
-          .foregroundStyle(theme.colors.labelSecondary)
-          .padding(.leading, SectionMetrics.headerFooterInset)
+        VStack(alignment: .leading, spacing: SectionMetrics.stackedSpacing) {
+          footer
+        }
+        .font(Font(size: SectionMetrics.footerFontSize, families: theme.typography.families))
+        .foregroundStyle(theme.colors.labelSecondary)
+        .padding(.leading, SectionMetrics.headerFooterInset)
       }
     }
+    .foregroundStyle(theme.colors.labelPrimary)
   }
 
   /// Whether a header was given: one of `EmptyView` is none, and is laid out as nothing, so it takes no gap.
