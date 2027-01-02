@@ -995,6 +995,64 @@ struct TableTests {
     #expect(edits == [3, 3])
   }
 
+  @Test func `a row keeps its cells' state when a sort, an insert or a delete moves it`() throws {
+    let graph = ViewGraph()
+    var rows = (0..<4).map { Person(id: $0, name: "Row\($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    func table() -> some View {
+      Table(rows) { TableColumn("Name") { person in NamedCountingCell(name: person.name) } }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+    let cell = try requireNode("Row1-Count-0", tree: graph.accessibilityTree(for: surface))
+    click(graph, surface: surface, at: center(of: cell.info.bounds))
+
+    func expectCounts(at position: Int) throws {
+      graph.updateSurface(surface, with: table())
+      _ = graph.render(surface: surface, in: size)
+      let tree = graph.accessibilityTree(for: surface)
+      let moved = try requireNode("Row1-Count-1", tree: tree)
+      #expect(center(of: moved.info.bounds).y == rowCenterY(position))
+      for name in rows.map(\.name) where name != "Row1" {
+        _ = try requireNode("\(name)-Count-0", tree: tree)
+      }
+    }
+
+    // Sorted the other way round.
+    rows.reverse()
+    try expectCounts(at: 2)
+    // A row inserted above it.
+    rows.insert(Person(id: 9, name: "New", age: 0, city: nil), at: 0)
+    try expectCounts(at: 3)
+    // Two rows above it deleted.
+    rows.removeFirst(2)
+    try expectCounts(at: 1)
+  }
+
+  @Test func `rows of one id keep their own state as the table scrolls`() throws {
+    let graph = ViewGraph()
+    // Every row has one id, so nothing but its place tells a row from another.
+    let rows = (0..<100).map { Person(id: 0, name: "Row\($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    let surface = graph.addSurface(
+      Table(rows) { TableColumn("Name") { person in NamedCountingCell(name: person.name) } })
+    _ = graph.render(surface: surface, in: size)
+    let cell = try requireNode("Row8-Count-0", tree: graph.accessibilityTree(for: surface))
+    click(graph, surface: surface, at: center(of: cell.info.bounds))
+    _ = graph.render(surface: surface, in: size)
+
+    // Five rows down: the first rows leave, Row8 stays, and rows that were not mounted arrive.
+    #expect(
+      graph.sendScroll(surface: surface, deltaX: 0, deltaY: 24 * 7, at: Point(x: 200, y: 100)))
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    _ = try requireNode("Row8-Count-1", tree: tree)
+    let counted = nodes(labeled: "Row", in: tree).map(\.info.label)
+      .filter { $0.hasSuffix("-Count-1") }
+    #expect(counted == ["Row8-Count-1"])
+    #expect(findAccessibilityNode(label: "Row15-Count-0", in: tree) != nil)
+  }
+
   @Test
   func `a table of 10,000 rows of cells of several views mounts only the rows of the viewport`()
     throws
@@ -1030,6 +1088,16 @@ private struct CountingCell: View {
 
   var body: some View {
     Button("Count \(count)") { count += 1 }
+  }
+}
+
+/// A cell that counts its presses in `@State` and names itself by its row and the count.
+private struct NamedCountingCell: View {
+  var name: String
+  @State private var count = 0
+
+  var body: some View {
+    Button("\(name)-Count-\(count)") { count += 1 }
   }
 }
 
