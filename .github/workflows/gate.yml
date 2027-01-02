@@ -122,4 +122,4 @@ jobs:
       - name: Run Windows platform, DirectWrite, and Vulkan probe tests
         shell: pwsh
         run: |
-          swift test --build-system native --skip-build --filter Stage0ProbeTests
+          swift test --build-system native --skip-build --no-parallel --filter Stage0ProbeTests
