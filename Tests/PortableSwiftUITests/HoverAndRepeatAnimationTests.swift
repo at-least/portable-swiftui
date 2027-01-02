@@ -295,18 +295,20 @@ struct HoverTests {
     move(graph, disabled, to: center)
     #expect(log.hover == [])
 
-    // The blue view is laid out at 70...130 across, drawn 80 points to the right of that, and clipped to where it is
-    // laid out.
+    // The blue view is laid out at 70...130 across, drawn 30 points to the right of that, and clipped to where it is
+    // laid out, so that it is seen at 100...130.
     let clipped = graph.addSurface(
-      Color.blue.frame(width: 60, height: 100).offset(x: 80).clipShape(Rectangle())
-        .onHover { log.hover.append("clipped-\($0)") })
+      Color.blue.frame(width: 60, height: 100)
+        .onHover { log.hover.append("clipped-\($0)") }
+        .offset(x: 30)
+        .clipShape(Rectangle()))
     _ = graph.render(surface: clipped, in: canvas)
-    move(graph, clipped, to: center)
+    move(graph, clipped, to: Point(x: 145, y: 100))
+    #expect(log.hover == [])
+    move(graph, clipped, to: Point(x: 115, y: 100))
     #expect(log.hover == ["clipped-true"])
-    move(graph, clipped, to: Point(x: 160, y: 100))
+    move(graph, clipped, to: Point(x: 145, y: 100))
     #expect(log.hover == ["clipped-true", "clipped-false"])
-    move(graph, clipped, to: Point(x: 100, y: 160))
-    #expect(log.hover.count == 2)
   }
 
   @Test func `onHover adds no accessibility node`() throws {

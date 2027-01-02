@@ -8,13 +8,10 @@ private let red = Color(red: 1, green: 0, blue: 0)
 private let clear = Pixel(0, 0, 0, 0)
 
 /// P1-2.
-// Serialized: each test makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at
-// once exhaust the memory of `windows-2022`.
 @MainActor
-@Suite(.serialized)
 struct PixelTests {
   private func image(_ frame: [DrawOp], scale: Double = 1) throws -> PixelImage {
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     return try renderer.image(
       of: frame, size: PortableSwiftUI.Size(width: 64, height: 64), scale: scale)
   }
@@ -22,7 +19,7 @@ struct PixelTests {
   /// The pixels of these tests are lavapipe's on Linux: another driver may round otherwise.
   @Test(.enabled(if: Machine.isLinux, "lavapipe is Linux's software Vulkan driver"))
   func theDriverIsLavapipe() throws {
-    let name = try OffscreenRenderer(fonts: try TestFonts.registry()).deviceName()
+    let name = try SharedOffscreenRenderer.renderer(.noto).deviceName()
     #expect(
       name.hasPrefix("llvmpipe"), "set VK_LOADER_DRIVERS_SELECT='lvp_icd*' as one-gate.json does")
   }

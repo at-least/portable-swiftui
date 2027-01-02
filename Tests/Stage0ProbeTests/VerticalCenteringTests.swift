@@ -7,10 +7,7 @@ import Testing
 /// of the control, with the bundled Inter at every text size, control height and scale. That holds where the measurer's
 /// `firstBaseline` is where Impeller draws a line's baseline and its `capHeight` is the font's own, to the pixel that
 /// the rasterizer's hinting moves.
-// Serialized: each case makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at once
-// exhaust the memory of `windows-2022`.
 @MainActor
-@Suite(.serialized)
 struct VerticalCenteringTests {
   private let black = Color(red: 0, green: 0, blue: 0)
 
@@ -51,7 +48,7 @@ struct VerticalCenteringTests {
   @Test(arguments: Example.all)
   func aCapitalLetterIsCenteredInItsControl(example: Example) throws {
     let (size, height, scale) = (example.size, example.height, example.scale)
-    let fonts = try TestFonts.registryWithInter()
+    let fonts = try SharedOffscreenRenderer.fonts(.inter)
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     let style = TextStyle(families: [TestFonts.inter], size: size, weight: .regular, color: black)
     let metrics = measurer.measureMetrics("H", style: style, proposedWidth: nil)
@@ -62,7 +59,7 @@ struct VerticalCenteringTests {
     // What a control does with them: the title's capitals in the middle of the frame.
     let frame = Rect(x: 0, y: 4, width: 40, height: height)
     let textY = frame.y + (frame.height + metrics.capHeight) / 2 - metrics.firstBaseline
-    let image = try OffscreenRenderer(fonts: fonts).image(
+    let image = try SharedOffscreenRenderer.renderer(.inter).image(
       of: [.text("H", style, at: Point(x: 8, y: textY), width: 24)],
       size: Size(width: 40, height: frame.maxY + 4), scale: scale)
 
@@ -88,7 +85,7 @@ struct VerticalCenteringTests {
   /// `baseline` of its line metrics, which lies 0.65 and 0.9 pt off for Inter at 11 and 17 pt.
   @Test(arguments: [11.0, 13, 17])
   func theFirstBaselineIsTheRoundedAscentWhereTheGlyphsAreDrawn(size: Double) throws {
-    let measurer = ImpellerTextMeasurer(fonts: try TestFonts.registryWithInter())
+    let measurer = ImpellerTextMeasurer(fonts: try SharedOffscreenRenderer.fonts(.inter))
     let style = TextStyle(families: [TestFonts.inter], size: size, weight: .regular, color: black)
     // Inter's ascent is 0.96875 em.
     #expect(

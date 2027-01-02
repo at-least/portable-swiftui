@@ -31,7 +31,7 @@ public struct Win32KeyboardState: Hashable, Sendable {
 
   public init() {}
 
-  /// The modifiers last reported in a `.modifiersChanged`: `nil` until the first report and after `deactivated()`.
+  /// The modifiers last reported in a `.modifiersChanged`: `nil` until the first report and after `deactivate()`.
   public var reportedModifiers: KeyModifiers? { tracker.lastReported }
 
   /// The events of `WM_KEYDOWN` or `WM_SYSKEYDOWN` for `virtualKey`: `.modifiersChanged` where the modifiers down differ
@@ -47,9 +47,10 @@ public struct Win32KeyboardState: Hashable, Sendable {
   }
 
   /// The window was deactivated: the keys held are no longer its to see, so the last report is forgotten and the next
-  /// key message reports the modifiers anew.
-  public mutating func deactivated() {
-    tracker.forget()
+  /// key message reports the modifiers anew. Returns the `.modifiersChanged` with none down that the window is due where
+  /// the last report had some down.
+  public mutating func deactivate() -> WindowEvent? {
+    tracker.release().map { .modifiersChanged($0) }
   }
 
   private mutating func events(
@@ -106,10 +107,10 @@ public struct Win32KeyboardState: Hashable, Sendable {
     }
 
     /// The window was deactivated: a half-assembled surrogate pair is dropped, and the modifiers last reported are
-    /// forgotten, so that the next key message reports them anew.
-    func deactivated() {
+    /// forgotten, so that the next key message reports them anew. Returns what `Win32KeyboardState.deactivate()` does.
+    func deactivate() -> WindowEvent? {
       surrogateAssembler.reset()
-      state.deactivated()
+      return state.deactivate()
     }
 
     /// Extracts committed and preedit text events from `WM_IME_COMPOSITION`. A `lParam` of no `GCS_*` flag is the

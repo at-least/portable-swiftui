@@ -171,6 +171,60 @@ private func rectsAndNumbers(of ops: [DrawOp]) -> (rects: [Rect], numbers: [Doub
   return (rects, numbers)
 }
 
+/// Whether `point` is inside the rectangle `rect` with corners rounded to `radius`, grown by `outset`.
+private func isInside(_ point: Point, _ rect: Rect, radius: Double, outset: Double = 0) -> Bool {
+  let dx = max(rect.x + radius - point.x, point.x - (rect.maxX - radius), 0)
+  let dy = max(rect.y + radius - point.y, point.y - (rect.maxY - radius), 0)
+  if dx > 0 && dy > 0 { return (dx * dx + dy * dy).squareRoot() <= radius + outset }
+  return point.x >= rect.x - outset && point.x <= rect.maxX + outset && point.y >= rect.y - outset
+    && point.y <= rect.maxY + outset
+}
+
+/// Whether `ops` put ink on `point`, by the commands the symbols are drawn with: fills, rounded rectangles filled
+/// and stroked, and the clips, moves and turns around them.
+private func isInked(_ point: Point, by ops: [DrawOp]) -> Bool {
+  var saved: [(local: Point, clipped: Bool)] = []
+  var local = point
+  var clippedAway = false
+  for op in ops {
+    switch op {
+    case .save:
+      saved.append((local, clippedAway))
+    case .restore:
+      if let top = saved.popLast() { (local, clippedAway) = top }
+    case .translate(let x, let y):
+      local = Point(x: local.x - x, y: local.y - y)
+    case .rotate(let degrees):
+      let radians = -degrees * .pi / 180
+      local = Point(
+        x: cos(radians) * local.x - sin(radians) * local.y,
+        y: sin(radians) * local.x + cos(radians) * local.y)
+    case .clip(let rect):
+      if !isInside(local, rect, radius: 0) { clippedAway = true }
+    case .clipRoundedRect(let rect, let radius, _):
+      if !isInside(local, rect, radius: radius) { clippedAway = true }
+    case .fill:
+      if !clippedAway { return true }
+    case .fillRect(let rect, _):
+      if !clippedAway && isInside(local, rect, radius: 0) { return true }
+    case .fillRoundedRect(let rect, let radius, _):
+      if !clippedAway && isInside(local, rect, radius: radius) { return true }
+    case .strokeRoundedRect(let rect, let radius, let width, _):
+      let inner = Rect(
+        x: rect.x + width / 2, y: rect.y + width / 2, width: rect.width - width,
+        height: rect.height - width)
+      if !clippedAway && isInside(local, rect, radius: radius, outset: width / 2)
+        && !isInside(local, inner, radius: max(0, radius - width / 2))
+      {
+        return true
+      }
+    default:
+      Issue.record("isInked does not read \(op)")
+    }
+  }
+  return false
+}
+
 @MainActor
 struct SystemIconsTests {
   private let ink = Color(red: 0.1, green: 0.2, blue: 0.3, opacity: 0.85)
@@ -188,6 +242,10 @@ struct SystemIconsTests {
       let (rects, numbers) = rectsAndNumbers(of: ops)
       let allFinite = numbers.allSatisfy { $0.isFinite }
       #expect(allFinite, "\(name): every number is finite")
+      let allRectsFinite = rects.allSatisfy { rect in
+        [rect.x, rect.y, rect.width, rect.height].allSatisfy { $0.isFinite }
+      }
+      #expect(allRectsFinite, "\(name): every rectangle is finite")
       let corners = drawnCorners(ops)
       let fills = ops.contains { op in
         if case .fill = op { return true }
@@ -520,5 +578,52 @@ struct SystemIconsTests {
     }
     // Two pixels at two to a point are 1 x 0.5 pt; resizable, they fill the frame.
     #expect(imageRects.map(\.size) == [Size(width: 1, height: 0.5), Size(width: 8, height: 4)])
+  }
+
+  /// A frame of 100 points, so that a point of the symbol's unit square is that many hundredths.
+  private let hundred = Rect(x: 0, y: 0, width: 100, height: 100)
+
+  @Test func `the exclamation mark in the triangle has its bar above its dot`() {
+    let ops = SystemIcons.drawOps(for: "exclamationmark.triangle", in: hundred, color: ink)
+    // The dot is wider than the bar, so that 5.5 points off the middle are on the dot alone.
+    #expect(isInked(Point(x: 55.5, y: 72), by: ops))
+    #expect(!isInked(Point(x: 55.5, y: 44), by: ops))
+    #expect(isInked(Point(x: 50, y: 48), by: ops))
+    #expect(!isInked(Point(x: 50, y: 64), by: ops), "the gap between the bar and the dot")
+  }
+
+  @Test(arguments: ["arrow.clockwise", "arrow.counterclockwise"])
+  func `the arrow's head points into the opening of its ring`(name: String) {
+    let ops = SystemIcons.drawOps(for: name, in: hundred, color: ink)
+    /// The point of the ring's middle line at `degrees` clockwise from the right of the clockwise arrow.
+    func onRing(_ degrees: Double) -> Point {
+      let radians = degrees * .pi / 180
+      let x = 36.5 * cos(radians)
+      return Point(x: 50 + (name == "arrow.clockwise" ? x : -x), y: 50 + 36.5 * sin(radians))
+    }
+    // The head is at -70 degrees and points clockwise, over an opening that reaches to -10 degrees.
+    for degrees in [-25.0, -15] {
+      #expect(!isInked(onRing(degrees), by: ops), "open at \(degrees) degrees")
+    }
+    for degrees in [-130.0, -100, -80, 0, 90, 180] {
+      #expect(isInked(onRing(degrees), by: ops), "ring at \(degrees) degrees")
+    }
+  }
+
+  @Test func `the check mark knocked out of the disk has a square outer corner at its vertex`() {
+    let ops = SystemIcons.drawOps(for: "checkmark.circle.fill", in: hundred, color: ink)
+    // A frame at the vertex of the check mark, `x` running up the longer leg and `y` across it, away from the
+    // shorter one; the bands are 13 points wide.
+    let (dx, dy) = (31.0, -37.0)
+    let length = (dx * dx + dy * dy).squareRoot()
+    func local(_ x: Double, _ y: Double) -> Point {
+      Point(x: 43 + (dx * x - dy * y) / length, y: 68 + (dy * x + dx * y) / length)
+    }
+    for (x, y) in [(-1.0, 1.0), (-3.25, 3.25), (-5.5, 5.5)] {
+      #expect(!isInked(local(x, y), by: ops), "knocked out at (\(x), \(y))")
+    }
+    for (x, y) in [(-8.0, 3.0), (-3.0, 8.0), (-8.0, 8.0)] {
+      #expect(isInked(local(x, y), by: ops), "ink at (\(x), \(y))")
+    }
   }
 }

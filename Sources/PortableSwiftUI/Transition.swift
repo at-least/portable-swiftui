@@ -379,6 +379,7 @@ extension ViewGraph {
   private func thaw(_ node: Node) {
     node.isFrozen = false
     node.needsRebuild = true
+    node.hasOnlyMoved = false
     for child in node.children { thaw(child) }
   }
 
@@ -402,7 +403,9 @@ extension ViewGraph {
         // A spring that bounces goes past both ends, where there is no opacity.
         opacity = (opacity ?? 1) * min(1, max(0, 1 - amount))
       case .scale(let scale, let anchor):
-        let current = 1 + (scale - 1) * amount
+        // A spring that bounces goes past the end, where a scale that never mirrors the view would turn it over.
+        let spring = 1 + (scale - 1) * amount
+        let current = scale >= 0 ? max(0, spring) : spring
         transform = VisualTransform(
           scaleX: current, y: current, around: anchor.point(in: node.frame)
         ).containing(transform)

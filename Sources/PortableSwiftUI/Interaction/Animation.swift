@@ -98,7 +98,8 @@ public struct Animation: Hashable, Sendable {
       return duration
     case .delayed(let animation, let delay):
       guard delay.isFinite else { return delay }
-      return max(0, delay) + animation.duration
+      // A negative delay starts that far into the animation.
+      return max(0, max(0, animation.duration) + delay)
     case .sped(let animation, let speed):
       guard speed.isFinite, speed > 0 else { return 0 }
       return animation.duration / speed
@@ -111,6 +112,11 @@ public struct Animation: Hashable, Sendable {
   /// Evaluates normalized progress (`0` at start, `1` at target; springs may overshoot) and whether the animation has
   /// settled at `elapsed` seconds since start.
   public func evaluate(elapsed: Double) -> AnimationEvaluation {
+    // At a time that is not finite the animation is over, and before it starts at negative infinity.
+    guard elapsed.isFinite else {
+      let isOver = elapsed != -.infinity
+      return AnimationEvaluation(progress: isOver ? 1 : 0, isFinished: isOver)
+    }
     switch curve {
     case .linear(let duration):
       return evaluateTimed(elapsed: elapsed, duration: duration) { $0 }
@@ -158,10 +164,15 @@ public struct Animation: Hashable, Sendable {
     if let count, count <= 0 {
       return AnimationEvaluation(progress: 1, isFinished: true)
     }
+    // A leg that never ends is never repeated.
+    if leg == .infinity {
+      return animation.evaluate(elapsed: elapsed)
+    }
     guard leg.isFinite, leg > 0 else {
       return AnimationEvaluation(progress: 1, isFinished: true)
     }
-    if elapsed <= 0 {
+    // At 0 itself the first leg is asked, which a negative delay starts partway in.
+    if elapsed < 0 {
       return AnimationEvaluation(progress: 0, isFinished: false)
     }
     if let count {
@@ -229,7 +240,7 @@ public struct Animation: Hashable, Sendable {
       // Underdamped (bouncy).
       let omegaD = omega0 * (1.0 - zeta * zeta).squareRoot()
       let decay = pureExp(-zeta * omega0 * elapsed)
-      let (sinVal, cosVal) = pureSinCos(omegaD * elapsed)
+      let (sinVal, cosVal) = Trigonometry.sineCosine(radians: omegaD * elapsed)
       displacement = -decay * (cosVal + (zeta * omega0 / omegaD) * sinVal)
       velocity = decay * (omega0 * omega0 / omegaD) * sinVal
     } else {
@@ -473,36 +484,4 @@ private func pureExp(_ x: Double) -> Double {
     sum += term
   }
   return sum * Double(sign: .plus, exponent: k, significand: 1.0)
-}
-
-private func pureSinCos(_ x: Double) -> (sin: Double, cos: Double) {
-  let twoPi = Double.pi * 2.0
-  let reduced = x.truncatingRemainder(dividingBy: twoPi)
-  let halfPi = Double.pi * 0.5
-  let k = Int((reduced / halfPi).rounded())
-  let r = reduced - Double(k) * halfPi
-  let r2 = r * r
-
-  // sin(r) = r - r^3/3! + ... - r^15/15! on |r| <= pi/4.
-  var sinSum = r
-  var sinTerm = r
-  for n in 1...7 {
-    sinTerm *= -r2 / Double((2 * n) * (2 * n + 1))
-    sinSum += sinTerm
-  }
-
-  // cos(r) = 1 - r^2/2! + ... + r^14/14! on |r| <= pi/4.
-  var cosSum = 1.0
-  var cosTerm = 1.0
-  for n in 1...7 {
-    cosTerm *= -r2 / Double((2 * n - 1) * (2 * n))
-    cosSum += cosTerm
-  }
-
-  switch ((k % 4) + 4) % 4 {
-  case 0: return (sinSum, cosSum)
-  case 1: return (cosSum, -sinSum)
-  case 2: return (-sinSum, -cosSum)
-  default: return (-cosSum, sinSum)
-  }
 }

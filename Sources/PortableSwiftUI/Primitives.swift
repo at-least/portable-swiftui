@@ -560,7 +560,8 @@ extension Image: GraphReconcilable {
       node.paintSpec = .leaf { frame in [.image(buffer, in: frame)] }
     case .systemSymbol(let name):
       let side = environment.font == Font.body ? SystemIcons.defaultSize : environment.font.size
-      intrinsic = Size(width: side, height: side)
+      let bounded = side.isFinite ? max(0, side) : 0
+      intrinsic = Size(width: bounded, height: bounded)
       let color = environment.foregroundStyle
       node.paintSpec = .leaf { frame in
         SystemIcons.drawOps(for: name, in: frame, color: color)
@@ -865,8 +866,8 @@ extension TapGestureView: GraphReconcilable {
   }
 }
 
-/// Where a view with `onSecondaryClick` or `onSecondaryClickWithLocalPoint` is pressed with the secondary pointer button:
-/// the one place in the three coordinate spaces a view may want it in.
+/// Where a view with `onSecondaryClick` is pressed with the secondary pointer button: the one
+/// place in the three coordinate spaces a view may want it in.
 public struct SecondaryClickPlaces: Hashable, Sendable {
   /// In the coordinate space of the surface, as the pointer event gives it.
   public var surfacePoint: Point
@@ -1281,24 +1282,13 @@ extension View {
     TapGestureView(content: self, action: action)
   }
 
-  /// Runs `action` with the place, in the coordinate space this view is laid out in, at which the secondary pointer
-  /// button is pressed on this view: the press reaches it wherever a control or a view with `.onTapGesture` inside
+  /// Runs `action` with the places at which the secondary pointer button is pressed on this view, in the coordinate
+  /// spaces `SecondaryClickPlaces` names. The press reaches it wherever a control or a view with `.onTapGesture` inside
   /// takes the press as its own, and the frontmost of the views with one around a press takes it alone.
   public func onSecondaryClick(
-    _ action: @escaping @MainActor (Point) -> Void
+    _ action: @escaping @MainActor (SecondaryClickPlaces) -> Void
   ) -> SecondaryClickView<Self> {
-    SecondaryClickView(content: self) { action($0.layoutPoint) }
-  }
-
-  /// Runs `action` with two places at which the secondary pointer button is pressed on this view: the first in the
-  /// coordinate space of the surface, as the pointer event gives it; the second in this view's own space, from the
-  /// origin of its frame, whatever `.offset` and `.scaleEffect` inside draw it elsewhere. The press reaches it wherever a
-  /// control or a view with `.onTapGesture` inside takes the press as its own, and the frontmost of the views with one
-  /// around a press takes it alone.
-  public func onSecondaryClickWithLocalPoint(
-    _ action: @escaping @MainActor (_ surfacePoint: Point, _ viewLocalPoint: Point) -> Void
-  ) -> SecondaryClickView<Self> {
-    SecondaryClickView(content: self) { action($0.surfacePoint, $0.viewLocalPoint) }
+    SecondaryClickView(content: self, action: action)
   }
 
   /// Runs `action` with `true` as the pointer comes over this view and `false` as it leaves it: in a move, a press or a

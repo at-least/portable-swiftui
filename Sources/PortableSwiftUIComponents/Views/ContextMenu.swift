@@ -1,6 +1,6 @@
 public import PortableSwiftUI
 
-/// The modifier behind `.contextMenu`: the content with `onSecondaryClickWithLocalPoint` around it, which opens the
+/// The modifier behind `.contextMenu`: the content with `onSecondaryClick` around it, which opens the
 /// entries of `menuItems` where the secondary pointer button is pressed in the view's own space, as a popover of a
 /// rectangle of no size at that place. The surface, the list, the highlight, the keys and the ways the menu closes are
 /// `Menu`'s.
@@ -16,9 +16,9 @@ struct ContextMenuModifier<MenuItems: View>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onSecondaryClickWithLocalPoint { _, localPoint in
+      .onSecondaryClick { places in
         highlightedIndex = nil
-        pressedPoint = localPoint
+        pressedPoint = places.viewLocalPoint
         isPresented = true
       }
       .popover(

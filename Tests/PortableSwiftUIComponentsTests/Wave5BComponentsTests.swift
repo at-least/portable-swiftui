@@ -386,6 +386,45 @@ struct Wave5BSceneStorageTests {
     #expect(scene.bindings.ratio.wrappedValue == 0.5)
   }
 
+  @Test func `a store of a symbolic link writes its target and the link stays`() throws {
+    try withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let link = directory.appending(path: "link.json")
+      try files.createSymbolicLink(atPath: link.path, withDestinationPath: "made/real.json")
+      let real = directory.appending(path: "made/real.json")
+      for number in 1...2 {
+        // The link dangles at the first write and has its target at the second.
+        try SceneStorageStore(fileURL: link).set(number, forKey: "count", inScene: "a")
+        #expect(try files.destinationOfSymbolicLink(atPath: link.path) == "made/real.json")
+        #expect(try SceneStorageStore(fileURL: real).int(forKey: "count", inScene: "a") == number)
+      }
+    }
+  }
+
+  @Test func `the size limit of a file holds through a symbolic link`() throws {
+    try withTemporaryDirectory { directory in
+      let real = directory.appending(path: "real.json")
+      try Data(repeating: 0x20, count: 200).write(to: real)
+      let link = directory.appending(path: "link.json")
+      try FileManager.default.createSymbolicLink(
+        atPath: link.path, withDestinationPath: "real.json")
+      let error = try #require(throws: SceneStorageStoreError.self) {
+        try SceneStorageStore(fileURL: link, maxFileBytes: 100)
+      }
+      #expect(error.description.contains("200 bytes, over the limit of 100"))
+    }
+  }
+
+  @Test func `a whole Double set again after a reload writes nothing`() throws {
+    try withTemporaryDirectory { directory in
+      let url = directory.appending(path: "scenes.json")
+      let written = Data(#"{"a":{"n":2}}"#.utf8)
+      try written.write(to: url)
+      try SceneStorageStore(fileURL: url).set(2.0, forKey: "n", inScene: "a")
+      #expect(try Data(contentsOf: url) == written)
+    }
+  }
+
   @Test func `a file over a limit or of no store is refused`() throws {
     try withTemporaryDirectory { directory in
       @MainActor func refused(_ text: String, maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576)
@@ -423,6 +462,7 @@ private func docsURL() throws -> URL {
 private final class Opened {
   var urls: [URL] = []
   var system: [URL] = []
+  var environments: [[String: String]] = []
   var outcomes: [Bool] = []
 
   /// An action whose handler answers `result`, and whose system opens nothing but keeps the URL.
@@ -432,8 +472,9 @@ private final class Opened {
         self.urls.append(url)
         return result
       },
-      system: { url, completion in
+      system: { url, environment, completion in
         self.system.append(url)
+        self.environments.append(environment)
         completion(true)
       })
   }
@@ -513,13 +554,26 @@ struct Wave5BLinkTests {
     #expect(opened.system == [docs, docs])
   }
 
+  @Test func `an action of an app's own is given the system's environment of the window`() throws {
+    let docs = try docsURL()
+    let opened = Opened()
+    var values = EnvironmentValues()
+    values.openURL = opened.action(.systemAction)
+    values.openURL(docs)
+    values.openURLSystemEnvironment = ["SystemRoot": "C:\\Windows"]
+    values.openURL(docs)
+    #expect(opened.environments == [[:], ["SystemRoot": "C:\\Windows"]])
+  }
+
   @Test(arguments: [
     "https://example.com", "HTTP://example.com/a%20b?q=1&r=%7C", "mailto:someone@example.com",
   ])
   func `the system is given web and mail URLs`(text: String) throws {
     let url = try #require(URL(string: text))
     #expect(SystemURLOpener.refusal(of: url) == nil)
-    #expect(SystemURLOpener.command(for: url)?.arguments.last == url.absoluteString)
+    #expect(
+      SystemURLOpener.command(for: url, environment: ["SystemRoot": "C:\\Windows"])?.arguments.last
+        == url.absoluteString)
   }
 
   @Test(arguments: [
@@ -533,7 +587,7 @@ struct Wave5BLinkTests {
     try #require(SystemURLOpener.refusal(of: url) != nil)
     // The refusal comes before any program is started, and is told at once.
     var outcome: Bool?
-    SystemURLOpener().open(url) { outcome = $0 }
+    SystemURLOpener().open(url, environment: [:]) { outcome = $0 }
     #expect(outcome == false)
   }
 

@@ -121,5 +121,7 @@ jobs:
 
       - name: Run Windows platform, DirectWrite, and Vulkan probe tests
         shell: pwsh
+        # One test at a time here alone: suites run in parallel exhausted this runner's memory before their renderers
+        # were shared, and parallel has not been tried here since.
         run: |
           swift test --build-system native --skip-build --no-parallel --filter Stage0ProbeTests

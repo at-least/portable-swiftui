@@ -63,11 +63,9 @@ private struct EitherHolder: View {
   let log: Log
 
   var body: some View {
-    if showsCounter {
-      AnyView(Counter(name: "counter", log: log, tick: 0))
-    } else {
-      AnyView(Tally(name: "tally", log: log))
-    }
+    showsCounter
+      ? AnyView(Counter(name: "counter", log: log, tick: 0))
+      : AnyView(Tally(name: "tally", log: log))
   }
 }
 

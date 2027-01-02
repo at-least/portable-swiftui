@@ -54,6 +54,14 @@ public struct ModifierKeyTracker: Hashable, Sendable {
   public mutating func forget() {
     lastReported = nil
   }
+
+  /// Forgets the last report, and returns the modifiers the window is to be told of as it loses the keyboard: none down
+  /// where that report had some down, else `nil`.
+  public mutating func release() -> KeyModifiers? {
+    defer { forget() }
+    guard let lastReported, !lastReported.isEmpty else { return nil }
+    return []
+  }
 }
 
 public enum PointerButton: Hashable, Sendable {
@@ -132,4 +140,21 @@ public enum WindowEvent: Hashable, Sendable {
   /// Client-side decoration state changed (focus, maximized, fullscreen, resizing, suspended, hover).
   case chromeChanged(WindowChromeState)
   case closeRequested
+}
+
+/// The size a Wayland window takes back when a configure ends fullscreen without naming one: its size when a configure
+/// made it fullscreen, whether the window or the compositor asked for that. A request keeps nothing, so one refused or
+/// withdrawn before its configure leaves no size behind.
+struct FullscreenReturnSize {
+  private var kept: Size?
+
+  /// The size of the window after a configure that finds it at `current` and names `named`, if it names a size.
+  mutating func configure(
+    current: Size, named: Size?, wasFullscreen: Bool, isFullscreen: Bool
+  ) -> Size {
+    if isFullscreen, !wasFullscreen { kept = current }
+    let size = named ?? (wasFullscreen && !isFullscreen ? kept ?? current : current)
+    if !isFullscreen { kept = nil }
+    return size
+  }
 }

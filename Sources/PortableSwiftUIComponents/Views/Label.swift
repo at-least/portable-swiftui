@@ -170,7 +170,7 @@ extension View {
 /// How it lays out the two comes from `labelStyle(_:)` in its environment, `.automatic` where none is set, which is
 /// `.titleAndIcon`: the icon, `LabelMetrics.iconTitleSpacing` before the title, their middles on one line. `.titleOnly`
 /// shows the title alone and `.iconOnly` the icon alone, named by the title to assistive technology where the title
-/// says something. A style of your own, any other `LabelStyle`, is made by `Label` as its `makeBody(configuration:)`
+/// says something; a title whose `body` is read through a dynamic property, as `@Environment`, says nothing here. A style of your own, any other `LabelStyle`, is made by `Label` as its `makeBody(configuration:)`
 /// says, with the title and the icon it is given.
 @MainActor
 public struct Label<Title: View, Icon: View>: View {
@@ -199,11 +199,11 @@ public struct Label<Title: View, Icon: View>: View {
   /// The label as the built-in style of `resolved` lays it out.
   @ViewBuilder
   private func builtInLabel(resolved: ResolvedLabelStyle) -> some View {
-    let titleText = title.optionTitle()
     switch resolved {
     case .titleOnly:
       title
     case .iconOnly:
+      let titleText = title.optionTitle()
       if titleText.isEmpty {
         icon
       } else {
@@ -226,6 +226,10 @@ public struct Label<Title: View, Icon: View>: View {
       }
     }
   }
+}
+
+extension Label: TitledView {
+  package var titleView: any View { title }
 }
 
 extension Label where Title == Text, Icon == Image {
