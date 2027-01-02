@@ -88,8 +88,7 @@ public struct NavigationPath: Equatable, Sendable {
 /// another type whose site is registered in a page deeper than this one, the outermost site that is passed through
 /// shows that site's page whole in its own place, built by the builder the site registered: a destination declared
 /// inside a page replaces the page as one declared on the page's root does, and the page it was declared in is
-/// mounted anew when the entry is popped. In the root page the stack itself does so, in place of the whole root view,
-/// wherever inside it the deeper or nested site is. So a site applied to the root of a page replaces the whole page with each
+/// mounted anew when the entry is popped. So a site applied to the root of a page replaces the whole page with each
 /// page pushed from inside it, a chain of sites on the root each answers its own type, and where a type is declared
 /// at two levels the one closer to the root shows it, as the one deeper is mounted only inside the page the other
 /// shows. The destination of an entry is mounted anew for each entry, under the entry's identity. `NavigationStack`
@@ -126,25 +125,6 @@ struct NavigationStackContext: Equatable, Sendable {
     guard let top = path.last, path.count > level,
       let page = coordinator.deeperDestination(for: top, below: level)
     else { return nil }
-    return shownAsTopPage(page)
-  }
-
-  /// The page the stack shows in place of its whole root view: the one the site for the type of the entry on top of
-  /// the path builds, where such a site is registered at the root page or one below it; `nil` for an empty path or
-  /// where none is registered, and the root view is shown.
-  @MainActor
-  func pageOverRoot() -> AnyView? {
-    coordinator.observeSites()
-    guard let top = path.last, let page = coordinator.deeperDestination(for: top, below: -1) else {
-      return nil
-    }
-    return shownAsTopPage(page)
-  }
-
-  /// `page`, as the destination of the entry on top of the path: with the context of that entry's page, under its
-  /// identity.
-  @MainActor
-  private func shownAsTopPage(_ page: AnyView) -> AnyView {
     let index = path.count - 1
     return AnyView(
       page
@@ -284,13 +264,11 @@ private struct NavigationDestinationSites {
   /// below kept, unmounted.
   var shownLevel = 0
 
-  /// Registers the site `id` for `type` at `level` with `destination`, or marks it mounted again with that destination;
-  /// returns whether the site is new.
+  /// Registers the site `id` for `type` at `level` with `destination`, or marks it mounted again with that destination.
   mutating func register(
     _ id: UUID, for type: Any.Type, at level: Int,
     destination: @escaping @MainActor (any Hashable) -> AnyView
-  ) -> Bool {
-    let isNew = !(byLevel[level] ?? []).contains { $0.id == id }
+  ) {
     var sites = byLevel[level] ?? []
     if let index = sites.firstIndex(where: { $0.id == id }) {
       sites[index].isMounted = true
@@ -301,7 +279,6 @@ private struct NavigationDestinationSites {
           id: id, type: ObjectIdentifier(type), isMounted: true, destination: destination))
     }
     byLevel[level] = sites
-    return isNew
   }
 
   /// Takes the site `id` of `level` as its view unmounts: away while its page is the one on top, kept unmounted while
@@ -367,9 +344,6 @@ final class NavigationStackCoordinator: Observable {
   /// The stack's own path, where it manages it.
   private var ownPath = NavigationPath()
   private var sites = NavigationDestinationSites()
-  /// How many times a site new to the stack has registered while the path was not empty, which the root page reads
-  /// under observation through `observedSiteCount`.
-  private var siteCount = 0
   /// The page on top of the path as the stack last showed it; a change of it makes the sites of that page's level
   /// that no view holds go.
   private var shownTopKey: NavigationPageKey?
@@ -395,22 +369,6 @@ final class NavigationStackCoordinator: Observable {
         }
       }
     }
-  }
-
-  private var observedSiteCount: Int {
-    get {
-      observation.access(self, keyPath: \.observedSiteCount)
-      return siteCount
-    }
-    set {
-      observation.withMutation(of: self, keyPath: \.observedSiteCount) { siteCount = newValue }
-    }
-  }
-
-  /// Makes the view reading this re-evaluate when a site new to the stack registers while the path is not empty: on
-  /// the first render of a path filled beforehand, the sites register only as the root view is evaluated.
-  func observeSites() {
-    _ = observedSiteCount
   }
 
   /// Takes the access to the path the stack was given this time, `nil` where the stack manages its own, and returns
@@ -451,9 +409,7 @@ final class NavigationStackCoordinator: Observable {
     site id: UUID, for type: Any.Type, at level: Int,
     destination: @escaping @MainActor (any Hashable) -> AnyView
   ) {
-    if sites.register(id, for: type, at: level, destination: destination), !path.elements.isEmpty {
-      observedSiteCount = siteCount + 1
-    }
+    sites.register(id, for: type, at: level, destination: destination)
   }
 
   /// Forgets the site `id` of `level` as its view unmounts; a page below the one on top keeps its sites.
@@ -495,8 +451,7 @@ final class NavigationStackCoordinator: Observable {
 /// a builder of its destination, and the page it shows for an entry replaces the whole page too: the outermost
 /// destination passed through, the one on the page's root, shows that page in its own place, built by the builder, so
 /// that the views around the site do not stay beside the destination, as `NavigationStackContext` says which site
-/// shows where there are several; in the root page the stack itself replaces the whole root view, so that none
-/// of its views needs a site on it. A page is mounted anew for each entry of the path under the entry's identity: its
+/// shows where there are several. A page is mounted anew for each entry of the path under the entry's identity: its
 /// `@State` starts over, and `onDisappear` and `onAppear` fire as one page leaves and the next comes. A destination's
 /// own destinations answer for the entries pushed after the one it shows, and the title and subtitle of a page are
 /// those its own mounted modifiers set, as `NavigationPageInfo` says.
@@ -574,25 +529,9 @@ public struct NavigationStack<Data, Root: View>: View {
           coordinator.path.removeLast()
         },
         LayoutModifierView(
-          content: NavigationRootPage(context: context, root: root),
+          content: root.environment(\.navigationStackContext, context),
           layout: ZStackLayout(alignment: .topLeading))),
       layout: NavigationStackLayout())
-  }
-}
-
-/// The root page of a `NavigationStack`: the root view, or, where the entry on top of the path has a destination, the
-/// page of that entry in place of all of it, wherever inside it the `.navigationDestination(for:)` is applied, as
-/// `NavigationStackContext.pageOverRoot()` builds it. The root view is mounted anew once the path has no such entry.
-private struct NavigationRootPage<Root: View>: View {
-  let context: NavigationStackContext
-  let root: Root
-
-  var body: some View {
-    if let page = context.pageOverRoot() {
-      page
-    } else {
-      root.environment(\.navigationStackContext, context)
-    }
   }
 }
 
