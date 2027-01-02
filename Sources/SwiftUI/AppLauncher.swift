@@ -146,6 +146,62 @@ package final class SceneWindows<Handle: AnyObject> {
   }
 }
 
+/// What `AppLauncher` puts in the environment of every window of an app.
+@MainActor
+package struct AppServices {
+  /// Where `@AppStorage` keeps the app's values.
+  package var appStorageStore: AppStorageStore
+  /// Where `@SceneStorage` keeps the values of each scene.
+  package var sceneStorageStore: SceneStorageStore
+  /// What shows and withdraws desktop notifications.
+  package var desktopNotificationHandler: DesktopNotificationHandler
+  /// The platform's file dialogs for `.fileImporter` and `.fileExporter`.
+  package var fileDialogHandler: FileDialogHandler
+  /// The system's clipboard.
+  package var clipboard: Clipboard
+  /// The program's environment variables, for `openURL`.
+  package var systemEnvironment: [String: String]
+
+  package init(
+    appStorageStore: AppStorageStore,
+    sceneStorageStore: SceneStorageStore,
+    desktopNotificationHandler: DesktopNotificationHandler,
+    fileDialogHandler: FileDialogHandler,
+    clipboard: Clipboard,
+    systemEnvironment: [String: String]
+  ) {
+    self.appStorageStore = appStorageStore
+    self.sceneStorageStore = sceneStorageStore
+    self.desktopNotificationHandler = desktopNotificationHandler
+    self.fileDialogHandler = fileDialogHandler
+    self.clipboard = clipboard
+    self.systemEnvironment = systemEnvironment
+  }
+
+  /// The file of the app's `@SceneStorage` values, beside that of its `@AppStorage` values.
+  package static func sceneStorageURL(appName: String, environment: [String: String]) -> URL {
+    AppStorageStore.defaultConfigURL(appName: appName, environment: environment)
+      .deletingLastPathComponent()
+      .appending(path: "scene-state.json")
+  }
+
+  /// The root view of a window of `scene` showing `content`, with these services and `openWindow` in its environment.
+  /// Its `sceneID` is the scene's `id`, or its title where it has none.
+  package func rootView<Content: View>(
+    _ content: Content, of scene: WindowSceneDescriptor, openWindow: OpenWindowAction
+  ) -> some View {
+    content
+      .environment(\.appStorageStore, appStorageStore)
+      .environment(\.sceneStorageStore, sceneStorageStore)
+      .environment(\.sceneID, scene.id ?? scene.title)
+      .environment(\.desktopNotificationHandler, desktopNotificationHandler)
+      .environment(\.fileDialogHandler, fileDialogHandler)
+      .environment(\.clipboard, clipboard)
+      .environment(\.openWindow, openWindow)
+      .environment(\.openURLSystemEnvironment, systemEnvironment)
+  }
+}
+
 /// Opens the windows of an `App` on the system's display.
 @MainActor
 package final class AppLauncher {
@@ -153,12 +209,9 @@ package final class AppLauncher {
 
   private let application: Application
   private let fontFamilies: [String]
-  /// The program's environment variables, as they were at the launch.
-  private let environment = environmentOfProgram()
-  /// Where `@AppStorage` keeps the app's values: the app's file under the user's configuration, read at the launch.
-  private let appStorageStore: AppStorageStore
-  /// The system's clipboard, as the views of every window read and write it.
-  private let clipboard: Clipboard
+  /// What the views of every window are given. The stores' files are under the user's configuration, read at the
+  /// launch.
+  private let services: AppServices
   /// The windows opened at a launch, closed ones too, for a probe to name by their index.
   private var launchHosts: [ViewWindowHost] = []
   private var apps: [SceneWindows<ViewWindowHost>] = []
@@ -171,12 +224,22 @@ package final class AppLauncher {
     self.application = application
     application.stopsAfterLastWindowCloses = true
     fontFamilies = families
-    appStorageStore = try AppStorageStore(
-      fileURL: AppStorageStore.defaultConfigURL(
-        appName: Self.programName, environment: environment))
-    clipboard = Clipboard(
-      read: { [weak application] in application?.clipboard ?? "" },
-      write: { [weak application] in application?.clipboard = $0 })
+    // The environment variables as they are at the launch.
+    let environment = environmentOfProgram()
+    services = AppServices(
+      appStorageStore: try AppStorageStore(
+        fileURL: AppStorageStore.defaultConfigURL(
+          appName: Self.programName, environment: environment)),
+      sceneStorageStore: try SceneStorageStore(
+        fileURL: AppServices.sceneStorageURL(
+          appName: Self.programName, environment: environment)),
+      // There is no platform handler yet: `DesktopNotificationCommand` builds commands and nothing runs them.
+      desktopNotificationHandler: .noop,
+      fileDialogHandler: Self.platformFileDialogHandler,
+      clipboard: Clipboard(
+        read: { [weak application] in application?.clipboard ?? "" },
+        write: { [weak application] in application?.clipboard = $0 }),
+      systemEnvironment: environment)
   }
 
   package func openWindows<A: App>(of app: A) throws {
@@ -204,7 +267,9 @@ package final class AppLauncher {
     let host = try application.makeWindow(
       title: window.title, size: window.defaultSize, fontFamilies: fontFamilies,
       stopOnClose: false,
-      rootView: appRootView(window.makeViewPresenting(presented), openWindow: openWindow))
+      rootView: services.rootView(
+        window.makeViewPresenting(presented), of: window,
+        openWindow: openWindow))
     host.onModifiersChanged = { [weak host] modifiers in
       guard let host else { return }
       host.graph.updateSurfaceEnvironment(host.surfaceID) {
@@ -233,19 +298,6 @@ package final class AppLauncher {
 
   private func forget(_ host: ViewWindowHost) {
     for windows in apps { windows.closed(host) }
-  }
-
-  /// The root view of a window of the app: the window's view with the app's `@AppStorage` store, the platform's file
-  /// dialogs and clipboard, `openWindow` and the program's environment variables for `openURL` in its environment.
-  private func appRootView<Content: View>(
-    _ content: Content, openWindow: OpenWindowAction
-  ) -> some View {
-    content
-      .environment(\.appStorageStore, appStorageStore)
-      .environment(\.fileDialogHandler, Self.platformFileDialogHandler)
-      .environment(\.clipboard, clipboard)
-      .environment(\.openWindow, openWindow)
-      .environment(\.openURLSystemEnvironment, environment)
   }
 
   /// The scenes of `app`. An app that opens no window at its launch is refused.
