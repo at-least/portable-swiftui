@@ -235,7 +235,7 @@ extension EnvironmentValues {
     set { self[DefaultFontFamiliesKey.self] = newValue }
   }
 
-  /// Default minimum row height used by `List` when no explicit `rowHeight:` argument is given.
+  /// Default minimum row height used by `VirtualizedList` when no explicit `rowHeight:` argument is given.
   public var defaultMinListRowHeight: Double? {
     get { self[DefaultMinListRowHeightKey.self] }
     set { self[DefaultMinListRowHeightKey.self] = newValue }

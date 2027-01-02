@@ -1,7 +1,9 @@
+import Foundation
 import PortableSwiftUI
-import PortableSwiftUIPlatform
 import SwiftUI
 import Testing
+
+@testable import PortableSwiftUIPlatform
 
 private struct ScenesApp: App {
   var body: some Scene {
@@ -100,8 +102,110 @@ private func launched<A: App>(
   return windows
 }
 
+/// What a view of a window read from its environment.
+@MainActor
+private final class Read {
+  var sceneStores: [SceneStorageStore] = []
+  var sceneIDs: [String] = []
+  var notifications: [DesktopNotificationHandler] = []
+}
+
+private struct ReadsServices: View {
+  let read: Read
+  @Environment(\.sceneStorageStore) private var store
+  @Environment(\.sceneID) private var sceneID
+  @Environment(\.desktopNotificationHandler) private var notifications
+  @SceneStorage("opened") private var opened = false
+
+  var body: some View {
+    Text("reader").onAppear {
+      read.sceneStores.append(store)
+      read.sceneIDs.append(sceneID)
+      read.notifications.append(notifications)
+      opened = true
+    }
+  }
+}
+
+/// A view with `style` that fills a surface.
+private struct Styled: View {
+  var style: PointerStyle
+
+  var body: some View {
+    Color.red.frame(width: 100, height: 100).pointerStyle(style)
+  }
+}
+
+private let shapes: [(PointerStyle.Kind, CursorShape)] = [
+  (.default, .default), (.link, .pointer), (.horizontalText, .text), (.grabIdle, .grab),
+  (.grabActive, .grabbing), (.columnResize, .columnResize), (.rowResize, .rowResize),
+  (.crosshair, .crosshair), (.notAllowed, .notAllowed),
+]
+
 @MainActor
 struct SwiftUIAppTests {
+  @Test func eachPointerStyleHasItsCursorShape() {
+    #expect(shapes.map(\.0) == PointerStyle.Kind.allCases)
+    for (kind, shape) in shapes {
+      #expect(ViewWindowHost.cursorShape(for: PointerStyle(kind)) == shape)
+    }
+    #expect(ViewWindowHost.cursorShape(for: nil) == .default)
+  }
+
+  @Test func aPointerThatMovesDragsOrLeavesSetsTheCursorOfTheViewUnderIt() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(Styled(style: .link))
+    _ = graph.render(surface: surface, in: Size(width: 200, height: 200))
+    var cursors: [CursorShape] = []
+    let events: [WindowEvent] = [
+      .pointerMoved(Point(x: 100, y: 100)), .pointerMoved(Point(x: 10, y: 10)),
+      .pointerDragged(Point(x: 100, y: 100)), .pointerExited,
+    ]
+    for event in events {
+      ViewWindowHost.dispatchEvent(
+        event, to: graph, surfaceID: surface, timestamp: 0, setCursor: { cursors.append($0) })
+    }
+    #expect(cursors == [.pointer, .default, .pointer, .default])
+  }
+
+  @Test func eachWindowIsGivenTheAppsStoresAndNotificationsAndItsOwnSceneID() async throws {
+    let sceneStorageStore = SceneStorageStore()
+    let center = InMemoryNotificationCenter()
+    let services = AppServices(
+      appStorageStore: AppStorageStore(), sceneStorageStore: sceneStorageStore,
+      desktopNotificationHandler: center.handler,
+      fileDialogHandler: AppLauncher.platformFileDialogHandler, clipboard: Clipboard(),
+      systemEnvironment: [:])
+    let read = Read()
+    let scenes = resolveScenes(from: ScenesApp()).windows
+    var untitledID = try #require(scenes.first)
+    untitledID.id = nil
+    untitledID.title = "Untitled"
+    for scene in [scenes[0], scenes[1], untitledID] {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(
+        services.rootView(
+          ReadsServices(read: read), of: scene, openWindow: OpenWindowAction { _ in }
+        ))
+      _ = graph.render(surface: surface, in: Size(width: 200, height: 200))
+    }
+    #expect(read.sceneIDs == ["main", "about", "Untitled"])
+    #expect(read.sceneStores.count == 3)
+    #expect(read.sceneStores.allSatisfy { $0 === sceneStorageStore })
+    #expect(sceneStorageStore.sceneIDs == ["Untitled", "about", "main"])
+    let request = DesktopNotificationRequest(id: "done", title: "Done", body: "")
+    for handler in read.notifications { try await handler.deliver(request) }
+    #expect(center.delivered == [request, request, request])
+  }
+
+  @Test func sceneStorageIsKeptBesideAppStorage() {
+    let environment = ["XDG_CONFIG_HOME": "/config", "APPDATA": "C:\\config"]
+    let preferences = AppStorageStore.defaultConfigURL(appName: "app", environment: environment)
+    let scenes = AppServices.sceneStorageURL(appName: "app", environment: environment)
+    #expect(scenes.lastPathComponent == "scene-state.json")
+    #expect(scenes.deletingLastPathComponent() == preferences.deletingLastPathComponent())
+  }
+
   @Test func eachModifierKeyBecomesThePrimitiveOne() {
     let each: [(KeyModifiers, PrimitiveKeyModifiers)] = [
       ([], []), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command),

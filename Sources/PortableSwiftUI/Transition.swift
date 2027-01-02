@@ -439,7 +439,7 @@ extension Node {
     if case .transparent = layoutSpec { primitiveSpec == nil } else { false }
   }
 
-  /// Whether the children are the rows of a `List`, which the layout mounts and unmounts as they are scrolled.
+  /// Whether the children are the rows of a `VirtualizedList`, which the layout mounts and unmounts as they are scrolled.
   fileprivate var hasRows: Bool {
     if case .virtualList = layoutSpec { true } else { false }
   }

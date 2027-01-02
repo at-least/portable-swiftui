@@ -1,7 +1,7 @@
 /// Two-pass layout, `DrawOp` emission, and hit-testing integration on `ViewGraph`.
 extension ViewGraph {
   /// Runs two-pass layout for `surfaceID` within `size`, updating every mounted node's `frame`,
-  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, virtualized `List` rows,
+  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, `VirtualizedList` rows,
   /// `PointerDispatcher` reconciliation, `FocusManager` ring, and `lastLayoutMeasurementCount`. The content of
   /// every sheet and popover presented is laid out after the surface's own content, over it.
   public func layout(surface id: SurfaceID, in size: Size) {
@@ -911,7 +911,7 @@ extension ViewGraph {
   }
 }
 
-/// A row of a `List` that measures its rows, as measured and built in one layout pass: `content` is laid out at
+/// A row of a `VirtualizedList` that measures its rows, as measured and built in one layout pass: `content` is laid out at
 /// its index's turn, and `bindings`, `transparent` and `nestedLists` are what `buildLayoutNodes` collected for it.
 private struct MeasuredRow {
   let content: LayoutNode

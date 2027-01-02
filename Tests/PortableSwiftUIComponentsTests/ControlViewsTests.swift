@@ -752,7 +752,7 @@ struct ControlViewsTests {
         Slider(value: Binding(get: { level }, set: { level = $0 }), in: 0...1)
         ProgressView(value: 0.5)
           .progressViewStyle(.linear)
-        List(0..<20) { index in
+        VirtualizedList(0..<20) { index in
           Text("Row \(index)")
         }
         .frame(height: 84)

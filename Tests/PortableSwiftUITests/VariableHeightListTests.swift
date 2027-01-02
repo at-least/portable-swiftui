@@ -150,7 +150,7 @@ private func accessibilityValues(in tree: AccessibilityNode) -> [Int: String] {
 private func makeHeterogeneousList() throws -> (ViewGraph, SurfaceID, [Int: Rect]) {
   let graph = ViewGraph()
   let surface = graph.addSurface(
-    List(0..<30, spacing: 4, overscanRows: 2) { index in SizedRow(index: index) })
+    VirtualizedList(0..<30, spacing: 4, overscanRows: 2) { index in SizedRow(index: index) })
   _ = graph.render(surface: surface, in: Size(width: 300, height: 400))
   let tree = try #require(graph.accessibilityTree(for: surface))
   return (graph, surface, rowFrames(in: tree))
@@ -691,7 +691,7 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
   @Test func `a row that grows while mounted pushes the rows below it down`() throws {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      List(0..<30, spacing: 4, overscanRows: 1) { index in GrowingRow(index: index) })
+      VirtualizedList(0..<30, spacing: 4, overscanRows: 1) { index in GrowingRow(index: index) })
     _ = graph.render(surface: surface, in: Size(width: 300, height: 400))
     var frames = try currentRowFrames(graph, surface)
     // The estimate of 28 mounts rows 0..<14 first; measured, rows 0...5 fill the viewport, row 6 is overscan.
@@ -732,7 +732,7 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
   @Test func `offscreen rows are unmounted and their state discarded`() throws {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      List(0..<1_000_000, overscanRows: 2) { index in GrowingRow(index: index) })
+      VirtualizedList(0..<1_000_000, overscanRows: 2) { index in GrowingRow(index: index) })
     let viewport = Size(width: 300, height: 300)
     _ = graph.render(surface: surface, in: viewport)
     var frames = try currentRowFrames(graph, surface)
@@ -775,7 +775,7 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
   {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      List(0..<1_000_000, overscanRows: 2) { index in SizedRow(index: index) })
+      VirtualizedList(0..<1_000_000, overscanRows: 2) { index in SizedRow(index: index) })
     let viewport = Size(width: 300, height: 300)
     _ = graph.render(surface: surface, in: viewport)
     #expect(graph.mountedNodeCount(for: surface) <= 50)
@@ -829,23 +829,23 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
   {
     let graph = ViewGraph()
     let explicit = graph.addSurface(
-      List(0..<10, estimatedRowHeight: 40) { index in SizedRow(index: index) })
+      VirtualizedList(0..<10, estimatedRowHeight: 40) { index in SizedRow(index: index) })
     _ = graph.render(surface: explicit, in: Size(width: 300, height: 300))
     #expect(graph.variableHeightListLayouts(for: explicit).first?.estimatedRowHeight == 40)
 
     let fromEnvironment = graph.addSurface(
-      List(0..<10) { index in SizedRow(index: index) }
+      VirtualizedList(0..<10) { index in SizedRow(index: index) }
         .environment(\.defaultMinListRowHeight, 50))
     _ = graph.render(surface: fromEnvironment, in: Size(width: 300, height: 300))
     #expect(graph.variableHeightListLayouts(for: fromEnvironment).first?.estimatedRowHeight == 50)
 
     let fallback = graph.addSurface(
-      List(0..<10) { index in SizedRow(index: index) })
+      VirtualizedList(0..<10) { index in SizedRow(index: index) })
     _ = graph.render(surface: fallback, in: Size(width: 300, height: 300))
     #expect(graph.variableHeightListLayouts(for: fallback).first?.estimatedRowHeight == 28)
 
     let fixed = graph.addSurface(
-      List(0..<10, rowHeight: 22) { index in SizedRow(index: index) })
+      VirtualizedList(0..<10, rowHeight: 22) { index in SizedRow(index: index) })
     _ = graph.render(surface: fixed, in: Size(width: 300, height: 300))
     #expect(graph.variableHeightListLayouts(for: fixed).isEmpty)
   }
@@ -855,14 +855,15 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
   {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      List(0..<30, spacing: 4, overscanRows: 2) { index in SizedRow(index: index) })
+      VirtualizedList(0..<30, spacing: 4, overscanRows: 2) { index in SizedRow(index: index) })
     _ = graph.render(surface: surface, in: Size(width: 300, height: 400))
     let before = try #require(graph.variableHeightListLayouts(for: surface).first)
     #expect(before.measuredCount == 15)
 
     graph.updateSurface(
       surface,
-      with: List(0..<10, spacing: 8, overscanRows: 0) { index in SizedRow(index: index) })
+      with: VirtualizedList(0..<10, spacing: 8, overscanRows: 0) { index in SizedRow(index: index) }
+    )
     _ = graph.render(surface: surface, in: Size(width: 300, height: 400))
     let after = try #require(graph.variableHeightListLayouts(for: surface).first)
     #expect(after.rowCount == 10)
@@ -878,7 +879,7 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
     // A fixed rowHeight turns the list to VirtualListLayout; the storage of the measured heights stays with the node.
     graph.updateSurface(
       surface,
-      with: List(0..<10, rowHeight: 50) { index in SizedRow(index: index) })
+      with: VirtualizedList(0..<10, rowHeight: 50) { index in SizedRow(index: index) })
     _ = graph.render(surface: surface, in: Size(width: 300, height: 400))
     #expect(graph.variableHeightListLayouts(for: surface).isEmpty)
     // VirtualListLayout centers each row's content in its 50-point frame: row 0, 20 tall, at 15.

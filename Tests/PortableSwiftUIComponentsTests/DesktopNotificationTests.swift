@@ -403,10 +403,11 @@ private let request = DesktopNotificationRequest(
       }
     }
 
-    // Two deliveries are in flight, each waiting at the gate.
+    // Two deliveries are in flight, each waiting at the gate. The second starts once the first was asked, as two tasks
+    // started together reach the handler in either order.
     start(a)
-    start(b)
     #expect(await asked.next() == a)
+    start(b)
     #expect(await asked.next() == b)
 
     // The third is refused before the handler is asked.

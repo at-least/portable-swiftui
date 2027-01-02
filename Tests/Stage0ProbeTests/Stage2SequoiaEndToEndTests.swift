@@ -65,7 +65,7 @@ private struct Stage2SequoiaShowcase: View {
               .frame(width: 340)
           }
 
-          List(0..<500, rowHeight: 22, overscanRows: 1) { row in
+          VirtualizedList(0..<500, rowHeight: 22, overscanRows: 1) { row in
             Text("Item \(row)")
               .font(.system(size: 12, weight: .regular))
               .foregroundStyle(primaryInk)

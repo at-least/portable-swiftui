@@ -11,6 +11,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 static inline const struct wl_interface *swift_wl_compositor_interface(void) { return &wl_compositor_interface; }
 static inline const struct wl_interface *swift_wl_output_interface(void) { return &wl_output_interface; }
@@ -23,6 +24,7 @@ static inline const struct wl_interface *swift_wp_viewporter_interface(void) { r
 static inline const struct wl_interface *swift_wp_cursor_shape_manager_v1_interface(void) { return &wp_cursor_shape_manager_v1_interface; }
 static inline const struct wl_interface *swift_zwp_text_input_manager_v3_interface(void) { return &zwp_text_input_manager_v3_interface; }
 static inline const struct wl_interface *swift_ext_session_lock_manager_v1_interface(void) { return &ext_session_lock_manager_v1_interface; }
+static inline const struct wl_interface *swift_zwlr_layer_shell_v1_interface(void) { return &zwlr_layer_shell_v1_interface; }
 #endif
 
 #endif

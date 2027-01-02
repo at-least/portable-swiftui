@@ -617,7 +617,7 @@ private func drawnMiddle(
     #expect(!nested.isAnimating)
 
     let list = Stage(Model()) { _ in
-      List(0..<1000, id: \.self, rowHeight: 50) { _ in
+      VirtualizedList(0..<1000, id: \.self, rowHeight: 50) { _ in
         Middle().transition(.opacity.animation(oneSecond))
       }
     }

@@ -33,6 +33,7 @@ enum Probe: String, CaseIterable {
   case cursorAndAlpha = "cursor-and-alpha"
   case sessionLock = "session-lock"
   case sessionLockCallbacks = "session-lock-callbacks"
+  case layerShell = "layer-shell"
 
   @MainActor
   func run() throws {
@@ -60,6 +61,7 @@ enum Probe: String, CaseIterable {
     case .cursorAndAlpha: try driveCursorAndAlpha()
     case .sessionLock: try driveSessionLock()
     case .sessionLockCallbacks: try driveSessionLockReleasedByCallbacks()
+    case .layerShell: try driveLayerShell()
     }
   }
 }
@@ -779,7 +781,7 @@ private struct Stage2ControlsProbeView: View {
           selection: $radioChoice,
           axis: .horizontal)
       }
-      List(0..<1_000_000, rowHeight: 24, overscanRows: 2) { row in
+      VirtualizedList(0..<1_000_000, rowHeight: 24, overscanRows: 2) { row in
         Text("Row \(row)").font(.caption)
       }
       .frame(width: 440, height: 96)

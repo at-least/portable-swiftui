@@ -152,7 +152,7 @@ public struct GalleryRootView: View {
               SearchField("Search items", text: $query)
                 .frame(width: 260)
 
-              List(0..<10_000, rowHeight: 22, overscanRows: 2) { row in
+              VirtualizedList(0..<10_000, rowHeight: 22, overscanRows: 2) { row in
                 HStack(alignment: .center, spacing: 8) {
                   Text("Item \(row)")
                     .font(.system(size: 12, weight: .regular))

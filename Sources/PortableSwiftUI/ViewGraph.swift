@@ -118,6 +118,8 @@ internal final class Node {
   /// What a `SecondaryClickView` runs with the places of a press of the secondary pointer button on what it stands
   /// aside for, in the coordinate spaces of `SecondaryClickPlaces`; `nil` where the view is none.
   var secondaryClickAction: (@MainActor (SecondaryClickPlaces) -> Void)?
+  /// The style a `PointerStyleView` gives the pointer over what it stands aside for; `nil` where the view gives none.
+  var pointerStyle: PointerStyle?
   /// What a `HoverView` runs with whether the pointer is over what it stands aside for; `nil` where the view is none.
   var hoverAction: (@MainActor (Bool) -> Void)?
   /// What a `.gesture(_:)`, a `.simultaneousGesture(_:)` or an `onTapGesture(count:coordinateSpace:perform:)` on this
@@ -234,6 +236,7 @@ internal final class Node {
     allowsHitTesting = true
     customAccessibilityActions = []
     secondaryClickAction = nil
+    pointerStyle = nil
     hoverAction = nil
     gestureRecognizer = nil
     isSimultaneousGesture = false
