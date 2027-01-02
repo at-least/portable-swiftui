@@ -1527,3 +1527,60 @@ struct NavigationStackTests {
       try requireNode("Content", tree: bareTree).info.bounds.size == Size(width: 54.6, height: 17))
   }
 }
+
+/// Names the destination from a view inside the root, beside a header that is the root's and not that view's.
+private struct NestedDestinationRoot: View {
+  var body: some View {
+    VStack {
+      Text("Root Header")
+      NestedDestinationList()
+    }
+  }
+}
+
+private struct NestedDestinationList: View {
+  var body: some View {
+    VStack {
+      NavigationLink("Open", value: Item(name: "one"))
+    }
+    .navigationDestination(for: Item.self) { item in
+      Text("Page of \(item.name)")
+    }
+  }
+}
+
+extension NavigationStackTests {
+  @Test func `a destination declared inside the root replaces the whole root page`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(NavigationStack { NestedDestinationRoot() })
+    _ = graph.render(surface: surface, in: stackSize)
+    let link = try requireNode("Open", tree: graph.accessibilityTree(for: surface))
+    click(graph, surface: surface, link)
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(hasNode("Page of one", in: tree))
+    #expect(!hasNode("Root Header", in: tree))
+    #expect(!hasNode("Open", in: tree))
+  }
+
+  @Test
+  func `a path filled before the first render shows the page of a destination inside the root`()
+    throws
+  {
+    let model = PathModel()
+    model.items = [Item(name: "one")]
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack(path: Bindable(model).items) { NestedDestinationRoot() })
+    _ = graph.render(surface: surface, in: stackSize)
+    var tree = graph.accessibilityTree(for: surface)
+    #expect(hasNode("Page of one", in: tree))
+    #expect(!hasNode("Root Header", in: tree))
+
+    model.items = []
+    _ = graph.render(surface: surface, in: stackSize)
+    tree = graph.accessibilityTree(for: surface)
+    #expect(hasNode("Root Header", in: tree))
+    #expect(!hasNode("Page of one", in: tree))
+  }
+}
