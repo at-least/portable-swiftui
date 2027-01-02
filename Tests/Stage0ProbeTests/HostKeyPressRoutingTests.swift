@@ -393,6 +393,21 @@ private struct Host {
     #expect(log.name == "")
   }
 
+  /// A handler that shows another window, whose press never sends its text: the next text, once the focus is back, is
+  /// another press's.
+  @Test(arguments: [KeyModifiers(), .option])
+  func aFocusReturningAfterADeactivatingPressLeavesTheNextTextAlone(modifiers: KeyModifiers) {
+    let log = Log()
+    let host = Host(log, ReentrantField(log: log))
+    host.down(.tab)
+
+    log.duringPress = { host.send(.focusChanged(false)) }
+    #expect(host.down(.a, modifiers))
+    host.send(.focusChanged(true))
+    #expect(host.send(.textCommitted(".")))
+    #expect(log.name == ".")
+  }
+
   @Test func aKeptPressInsideAnIgnoredOneKeepsItsTextDropped() {
     let log = Log()
     let host = Host(log, ReentrantField(log: log))
