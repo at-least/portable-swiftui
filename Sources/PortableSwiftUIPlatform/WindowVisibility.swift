@@ -1,6 +1,9 @@
 /// Whether anything of a window can be seen. A compositor stops presenting frames from a suspended or hidden window,
 /// and waiting for the next swapchain image of one can block indefinitely, starving `@MainActor`.
-public struct Visibility: Equatable, Sendable {
+///
+/// Named apart from `PortableSwiftUIComponents.Visibility`, the visibility of a view's or a dialog's title, so that a
+/// file importing both modules writes each name unqualified.
+public struct WindowVisibility: Equatable, Sendable {
   public enum Obstacle: Hashable, Sendable {
     case hidden
     case minimized

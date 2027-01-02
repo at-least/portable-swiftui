@@ -116,6 +116,54 @@ struct SecondaryClickTests {
     #expect(presses.count == 1)
   }
 
+  @Test
+  func `onSecondaryClickWithLocalPoint gives the press in the surface and in the view's own space`()
+  {
+    var presses: [(surface: Point, local: Point)] = []
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        Color.red.frame(width: 40, height: 40)
+          .onSecondaryClickWithLocalPoint { surfacePoint, viewLocalPoint in
+            presses.append((surfacePoint, viewLocalPoint))
+          }
+        Color.blue.frame(width: 10, height: 10)
+      }
+      .frame(width: 200, height: 200))
+    _ = graph.render(surface: surface, in: canvas)
+    // The red view is laid out at 80...120 across and 75...115 down; a press at (90, 85) is 10 points in from its
+    // corner, wherever the surface places it.
+    secondaryClick(graph, surface: surface, at: Point(x: 90, y: 85))
+    #expect(presses.map(\.surface) == [Point(x: 90, y: 85)])
+    #expect(presses.map(\.local) == [Point(x: 10, y: 10)])
+    secondaryClick(graph, surface: surface, at: Point(x: 119, y: 76))
+    #expect(presses.map(\.local) == [Point(x: 10, y: 10), Point(x: 39, y: 1)])
+    // Over the blue view, which has no action of its own: nothing.
+    secondaryClick(graph, surface: surface, at: Point(x: 100, y: 120))
+    #expect(presses.count == 2)
+  }
+
+  @Test
+  func
+    `onSecondaryClickWithLocalPoint gives the view's own point under an offset and a scale inside it`()
+  {
+    var presses: [(surface: Point, local: Point)] = []
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 20, height: 20).scaleEffect(2).offset(x: 50)
+        .onSecondaryClickWithLocalPoint { surfacePoint, viewLocalPoint in
+          presses.append((surfacePoint, viewLocalPoint))
+        })
+    _ = graph.render(surface: surface, in: canvas)
+    // The view is laid out at 90...110 and drawn at 130...170 across and 80...120 down: a press at (134, 90) is at
+    // (92, 95) in the space it is laid out in, 2 points in and 5 down in its own, 20 by 20.
+    secondaryClick(graph, surface: surface, at: Point(x: 134, y: 90))
+    #expect(presses.map(\.surface) == [Point(x: 134, y: 90)])
+    #expect(presses.map(\.local) == [Point(x: 2, y: 5)])
+    secondaryClick(graph, surface: surface, at: Point(x: 165, y: 118))
+    #expect(presses.map(\.local) == [Point(x: 2, y: 5), Point(x: 17.5, y: 19)])
+  }
+
   @Test func `of the views around a press with onSecondaryClick the frontmost one takes it alone`()
   {
     var inner = 0

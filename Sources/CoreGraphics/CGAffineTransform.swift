@@ -100,3 +100,38 @@ extension CGAffineTransform: Codable {
     for value in [a, b, c, d, tx, ty] { try values.encode(value) }
   }
 }
+
+extension CGPoint {
+  /// The point `t` moves this one to: `(a * x + c * y + tx, b * x + d * y + ty)`.
+  public func applying(_ t: CGAffineTransform) -> CGPoint {
+    CGPoint(x: t.a * x + t.c * y + t.tx, y: t.b * x + t.d * y + t.ty)
+  }
+}
+
+extension CGSize {
+  /// The size `t` scales this one to: `(a * width + c * height, b * width + d * height)`. A translation leaves it as
+  /// it is.
+  public func applying(_ t: CGAffineTransform) -> CGSize {
+    CGSize(width: t.a * width + t.c * height, height: t.b * width + t.d * height)
+  }
+}
+
+extension CGRect {
+  /// The smallest rectangle, sides along the axes, that holds the four corners of this one once `t` moved each of
+  /// them, whatever the signs of `size`: a negative scale gives the rectangle of the positive one, and a rotation the
+  /// one that holds the turned rectangle. A null rectangle and the infinite one stay as they are.
+  public func applying(_ t: CGAffineTransform) -> CGRect {
+    if isNull || isInfinite { return self }
+    let (x0, y0) = (origin.x, origin.y)
+    let (x1, y1) = (x0 + size.width, y0 + size.height)
+    let topLeft = CGPoint(x: x0, y: y0).applying(t)
+    let bottomLeft = CGPoint(x: x0, y: y1).applying(t)
+    let topRight = CGPoint(x: x1, y: y0).applying(t)
+    let bottomRight = CGPoint(x: x1, y: y1).applying(t)
+    let minX = min(topLeft.x, bottomLeft.x, topRight.x, bottomRight.x)
+    let maxX = max(topLeft.x, bottomLeft.x, topRight.x, bottomRight.x)
+    let minY = min(topLeft.y, bottomLeft.y, topRight.y, bottomRight.y)
+    let maxY = max(topLeft.y, bottomLeft.y, topRight.y, bottomRight.y)
+    return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+  }
+}

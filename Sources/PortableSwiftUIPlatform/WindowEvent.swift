@@ -32,6 +32,30 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
   public static let command = KeyModifiers(rawValue: 1 << 3)
 }
 
+/// The modifier keys a window's keyboard has down, as they were last reported to the window, so that
+/// `WindowEvent.modifiersChanged` goes out for a change alone: a key message repeated while a modifier is held down says
+/// the same modifiers again and sends none.
+public struct ModifierKeyTracker: Hashable, Sendable {
+  /// What was last reported: `nil` at the start and after `forget()`, so that the next report is a change whatever it
+  /// says.
+  public private(set) var lastReported: KeyModifiers?
+
+  public init() {}
+
+  /// Reports `modifiers` as the keys down now, and returns them where they differ from the last report, else `nil`.
+  public mutating func report(_ modifiers: KeyModifiers) -> KeyModifiers? {
+    guard modifiers != lastReported else { return nil }
+    lastReported = modifiers
+    return modifiers
+  }
+
+  /// Forgets the last report, as when the keyboard leaves the window or the window is deactivated: which keys are down
+  /// is unknown until the next report.
+  public mutating func forget() {
+    lastReported = nil
+  }
+}
+
 public enum PointerButton: Hashable, Sendable {
   case primary
   case secondary
@@ -83,6 +107,10 @@ public enum WindowResizeEdge: Hashable, Sendable, CaseIterable {
 public enum WindowEvent: Hashable, Sendable {
   case keyDown(Key, KeyModifiers)
   case keyUp(Key, KeyModifiers)
+  /// The modifier keys down changed: `modifiers` are the ones down now. It comes before the event of the key that
+  /// changed them, once per change and not for a repeat of that key's message; and with none down when the keyboard
+  /// leaves the window.
+  case modifiersChanged(KeyModifiers)
   /// Text that a key or an input method commits.
   case textCommitted(String)
   /// What an input method shows and has not committed; empty once it ends. `selection` is inside `text`, and nil where

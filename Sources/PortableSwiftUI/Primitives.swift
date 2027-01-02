@@ -830,15 +830,35 @@ extension TapGestureView: GraphReconcilable {
   }
 }
 
-/// A view that runs `action` with the place at which the secondary pointer button is pressed on what it stands aside
+/// Where a view with `onSecondaryClick` or `onSecondaryClickWithLocalPoint` is pressed with the secondary pointer button:
+/// the one place in the three coordinate spaces a view may want it in.
+public struct SecondaryClickPlaces: Hashable, Sendable {
+  /// In the coordinate space of the surface, as the pointer event gives it.
+  public var surfacePoint: Point
+  /// In the coordinate space the view is laid out in: the one a control is given the places it is pressed at.
+  public var layoutPoint: Point
+  /// In the view's own space, from the origin of its frame, whatever `.offset` and `.scaleEffect` inside draw the view
+  /// elsewhere.
+  public var viewLocalPoint: Point
+
+  public init(surfacePoint: Point, layoutPoint: Point, viewLocalPoint: Point) {
+    self.surfacePoint = surfacePoint
+    self.layoutPoint = layoutPoint
+    self.viewLocalPoint = viewLocalPoint
+  }
+}
+
+/// A view that runs `action` with the places at which the secondary pointer button is pressed on what it stands aside
 /// for, wherever a view inside takes the press as its own: a control, or a view with `.onTapGesture`. It lays its
 /// `content` out as the content is, draws nothing, and is nothing to assistive technology.
 @MainActor
 public struct SecondaryClickView<Content: View>: View {
   public var content: Content
-  public var action: @MainActor (Point) -> Void
+  public var action: @MainActor (SecondaryClickPlaces) -> Void
 
-  public init(content: Content, action: @escaping @MainActor (Point) -> Void) {
+  public init(
+    content: Content, action: @escaping @MainActor (SecondaryClickPlaces) -> Void
+  ) {
     self.content = content
     self.action = action
   }
@@ -851,6 +871,33 @@ public struct SecondaryClickView<Content: View>: View {
 extension SecondaryClickView: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
     node.secondaryClickAction = action
+    graph.reconcileOnlyChild(content, of: node, environment: environment)
+  }
+}
+
+/// A view that runs `action` with whether the pointer is over what it stands aside for: `true` as it comes over it and
+/// `false` as it leaves, in a move, a press or a release elsewhere, on leaving the surface, and when the view goes away
+/// or is no longer under the pointer. A control or a view with `.onTapGesture` inside, the frontmost view taking the
+/// press, hides nothing from it, and `.onHover` modifiers nested one in another each report the pointer over their own
+/// view. It lays its `content` out as the content is, draws nothing, and is nothing to assistive technology.
+@MainActor
+public struct HoverView<Content: View>: View {
+  public var content: Content
+  public var action: @MainActor (Bool) -> Void
+
+  public init(content: Content, action: @escaping @MainActor (Bool) -> Void) {
+    self.content = content
+    self.action = action
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: HoverView is a primitive view and has no body.")
+  }
+}
+
+extension HoverView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.hoverAction = action
     graph.reconcileOnlyChild(content, of: node, environment: environment)
   }
 }
@@ -1123,7 +1170,27 @@ extension View {
   public func onSecondaryClick(
     _ action: @escaping @MainActor (Point) -> Void
   ) -> SecondaryClickView<Self> {
-    SecondaryClickView(content: self, action: action)
+    SecondaryClickView(content: self) { action($0.layoutPoint) }
+  }
+
+  /// Runs `action` with two places at which the secondary pointer button is pressed on this view: the first in the
+  /// coordinate space of the surface, as the pointer event gives it; the second in this view's own space, from the
+  /// origin of its frame, whatever `.offset` and `.scaleEffect` inside draw it elsewhere. The press reaches it wherever a
+  /// control or a view with `.onTapGesture` inside takes the press as its own, and the frontmost of the views with one
+  /// around a press takes it alone.
+  public func onSecondaryClickWithLocalPoint(
+    _ action: @escaping @MainActor (_ surfacePoint: Point, _ viewLocalPoint: Point) -> Void
+  ) -> SecondaryClickView<Self> {
+    SecondaryClickView(content: self) { action($0.surfacePoint, $0.viewLocalPoint) }
+  }
+
+  /// Runs `action` with `true` as the pointer comes over this view and `false` as it leaves it: in a move, a press or a
+  /// release, on leaving the surface, and when the view goes away or is no longer under the pointer. A control or a
+  /// view with `.onTapGesture` inside, the frontmost view taking the press, hides nothing from it, and `.onHover`
+  /// modifiers nested one in another each report the pointer over their own view, the outermost told first as it comes
+  /// and last as it leaves. A disabled view, and the part of a view a clip takes off, are not hovered.
+  public func onHover(perform action: @escaping @MainActor (Bool) -> Void) -> HoverView<Self> {
+    HoverView(content: self, action: action)
   }
 
   /// Runs `action` when a control inside this view submits with one of `triggers`: a text field, a secure field or a

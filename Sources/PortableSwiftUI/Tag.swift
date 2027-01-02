@@ -96,12 +96,28 @@ package protocol ContentWrappingView: View {
   var content: Wrapped { get }
 }
 
+/// A view of this module that stands aside for a view of any type, an `AnyView`. What is read from it by value is read
+/// from the view it holds, as it is from the `content` of a `ContentWrappingView`.
+@MainActor
+package protocol AnyContentWrappingView: View {
+  var content: any View { get }
+}
+
 /// A view of this module that shows views side by side, one of two, or one or none: a `TupleView`, an `if` or an
 /// `if let`. What is read from it by value is read from each view it shows, in order.
 @MainActor
 package protocol StructuralContentView: View {
   /// The views it shows, in order.
   var shownViews: [any View] { get }
+}
+
+/// A view of this module that makes a view for each element of a collection, a `ForEach`, for a reader by value that
+/// takes each element's view as it comes, where `optionChildren(of:)` gives it them all. What each of them holds is
+/// read as that view says, and not through the `body` of the `ForEach`, which it has none of.
+@MainActor
+package protocol ForEachContentEnumerable: View {
+  /// Appends the view of each element of the collection, in order.
+  func appendElementViews(into views: inout [any View])
 }
 
 /// A view that changes the environment of the views inside it, as the wrapper of `.environment(_:_:)`, `.disabled(_:)`
@@ -123,9 +139,10 @@ extension View {
   /// the title of the option's view, and whether it is disabled.
   ///
   /// The content is read by value. An option is a tagged view on its own, or in a `TupleView`, a `Group`, a stack, a
-  /// `ForEach`, an `if` or an `if let`, or through the modifiers around any of these. A view with a `body` of its own
-  /// is read through its `body`, which so reads no `@State` and no `@Environment`, as it is evaluated outside the
-  /// graph. A view the graph reconciles itself, as a `Divider` or a control, holds no option and is passed over.
+  /// `ForEach`, an `if` or an `if let`, or through the modifiers around any of these, an `AnyView` included. A view with
+  /// a `body` of its own is read through its `body`, which so reads no `@State` and no `@Environment`, as it is evaluated
+  /// outside the graph. A view the graph reconciles itself, as a `Divider` or a control, holds no option and is passed
+  /// over.
   public func taggedOptions() -> [TaggedOption] {
     var options: [TaggedOption] = []
     collectTaggedOptions(
@@ -166,12 +183,18 @@ extension View {
 }
 
 /// The views `view` holds, as they are read by value outside the graph: its `content` where it stands aside for one,
-/// the views a `TupleView`, an `if` or an `if let` shows, the `body` of a view of its own, and none where the graph
-/// reconciles it itself.
+/// an `AnyView` included, the views a `TupleView`, an `if` or an `if let` shows, the view of each element where it is a
+/// `ForEach`, the `body` of a view of its own, and none where the graph reconciles it itself.
 @MainActor
 package func optionChildren(of view: any View) -> [any View] {
   if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
+  if let wrapping = view as? any AnyContentWrappingView { return [wrapping.content] }
   if let structural = view as? any StructuralContentView { return structural.shownViews }
+  if let enumerable = view as? any ForEachContentEnumerable {
+    var views: [any View] = []
+    enumerable.appendElementViews(into: &views)
+    return views
+  }
   if view is any GraphReconcilable || view is any CustomPrimitiveView { return [] }
   return [view.body]
 }
@@ -181,6 +204,7 @@ package func optionChildren(of view: any View) -> [any View] {
 @MainActor
 package func wrappingChildren(of view: any View) -> [any View] {
   if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
+  if let wrapping = view as? any AnyContentWrappingView { return [wrapping.content] }
   if let structural = view as? any StructuralContentView { return structural.shownViews }
   return []
 }
@@ -255,6 +279,14 @@ extension ForEach: TaggedOptionSource {
   }
 }
 
+extension ForEach: ForEachContentEnumerable {
+  package func appendElementViews(into views: inout [any View]) {
+    for element in data {
+      views.append(contentForElement(element))
+    }
+  }
+}
+
 extension EnvironmentModifierView: ContentWrappingView, EnvironmentTransformingView {}
 
 extension AccessibilityModifierView: ContentWrappingView {}
@@ -306,6 +338,7 @@ extension TapGestureView: ContentWrappingView {}
 extension OnSubmitView: ContentWrappingView {}
 extension PresentationView: ContentWrappingView {}
 extension SecondaryClickView: ContentWrappingView {}
+extension HoverView: ContentWrappingView {}
 extension VStack: ContentWrappingView {}
 extension HStack: ContentWrappingView {}
 extension ZStack: ContentWrappingView {}

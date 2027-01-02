@@ -24,6 +24,9 @@ public final class ViewWindowHost {
   private var isClosed = false
   /// The session last sent to the window, or `nil` when none is started.
   private var lastTextInputSession: TextInputSession?
+  /// The modifier keys down in the window, as its last `.modifiersChanged` event said them; none once the window is
+  /// deactivated, until the platform reports again.
+  public private(set) var currentModifiers: KeyModifiers = []
 
   init<Content: View>(
     application: Application,
@@ -89,6 +92,7 @@ public final class ViewWindowHost {
       return
     }
 
+    currentModifiers = Self.currentModifiers(after: event, held: currentModifiers)
     if Self.dispatchEvent(
       event,
       to: graph,
@@ -101,6 +105,16 @@ public final class ViewWindowHost {
     }
     syncTextInput()
     driveAnimationsIfNeeded()
+  }
+
+  /// The modifiers a host holds after `event`: what `.modifiersChanged` reports; none when the window is deactivated,
+  /// as the keys held are then another window's to see; and what it held (`held`) for every other event.
+  static func currentModifiers(after event: WindowEvent, held: KeyModifiers) -> KeyModifiers {
+    switch event {
+    case .modifiersChanged(let modifiers): modifiers
+    case .focusChanged(false): []
+    default: held
+    }
   }
 
   /// Synchronizes the platform IME session and candidate-window caret rectangle with the focused text input of
@@ -215,7 +229,7 @@ public final class ViewWindowHost {
     case .scroll(let deltaX, let deltaY, at: let point):
       return graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point)
 
-    case .keyUp, .chromeChanged, .closeRequested:
+    case .keyUp, .modifiersChanged, .chromeChanged, .closeRequested:
       return false
     }
   }

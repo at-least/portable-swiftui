@@ -40,7 +40,7 @@ final class ProbeScreen {
     switch event {
     case .closeRequested: application.stop()
     case .geometryChanged, .focusChanged, .chromeChanged, .pointerMoved, .pointerExited, .scroll,
-      .keyUp:
+      .keyUp, .modifiersChanged:
       break
     case .textCommitted(let text): try editor.insert(text)
     case .textComposing(let text, let selection): try editor.setPreedit(text, selection: selection)
