@@ -189,8 +189,12 @@ struct StoreFileReadError: Error {
   var reason: String
 }
 
-/// The bytes of the file of a store at `url`, or `nil` where there is no file. One that is not a regular file or is over
-/// `maxFileBytes` is refused before it is opened.
+/// How many bytes of the file of a store one read asks for at most.
+private let storeReadChunk = 65536
+
+/// The bytes of the file of a store at `url`, or `nil` where there is no file. One that is not a regular file is refused
+/// before it is opened, and one over `maxFileBytes` by its size then, or else once the read is past the limit: Linux
+/// says a size of zero for a file of `/proc`, and a file can grow after its size was asked.
 func storeFileData(at url: URL, maxFileBytes: Int) throws(StoreFileReadError) -> Data? {
   let file: (url: URL, exists: Bool)
   do {
@@ -211,11 +215,22 @@ func storeFileData(at url: URL, maxFileBytes: Int) throws(StoreFileReadError) ->
   guard size <= maxFileBytes else {
     throw StoreFileReadError(reason: "the file is \(size) bytes, over the limit of \(maxFileBytes)")
   }
+  var data = Data()
   do {
-    return try Data(contentsOf: file.url)
+    let handle = try FileHandle(forReadingFrom: file.url)
+    defer { try? handle.close() }
+    while data.count <= maxFileBytes {
+      // One byte past the limit shows the file is over it; the sum is not made where the limit is `Int.max`.
+      let left = maxFileBytes - data.count
+      let wanted = left < storeReadChunk ? left + 1 : storeReadChunk
+      guard let chunk = try handle.read(upToCount: wanted), !chunk.isEmpty else { return data }
+      data.append(chunk)
+    }
   } catch {
-    throw StoreFileReadError(reason: "the file was not opened: \(error)")
+    throw StoreFileReadError(reason: "the file was not read: \(error)")
   }
+  throw StoreFileReadError(
+    reason: "the file holds more than it said, over the limit of \(maxFileBytes)")
 }
 
 /// Writes `data` whole as the file of a store at `url`, to a file beside it renamed over it, making the folder of the
@@ -229,10 +244,12 @@ func writeStoreFile(_ data: Data, to url: URL) throws {
 
 // MARK: - Windows environment
 
-/// The value of `name` in the environment of a Windows process, where names that differ by case alone are one name.
+/// The value of `name` in the environment of a Windows process, where names that differ by case alone are one name. Where
+/// `environment` holds several of them and none is `name` itself, the one first in `String` order is taken.
 package func windowsEnvironmentValue(_ name: String, in environment: [String: String]) -> String? {
   environment[name]
-    ?? environment.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    ?? environment.filter { $0.key.caseInsensitiveCompare(name) == .orderedSame }
+    .min { $0.key < $1.key }?.value
 }
 
 /// Whether `path` is an absolute path of Windows: a drive and a separator, as in `C:\`, or a UNC path.
