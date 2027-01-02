@@ -1,0 +1,60 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53286103945
+-- Linux
+package: components failed after 6s: all it printed: /home/runner/.cache/one-gate/failures/gate-3256_16912b7eda4bc8-85827944/portable-swiftui-2027-01-02-105518-8513.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+e standard: swift-format took 6.7 s
+gate: the standard: the rules on Swift's syntax took 11.7 s
+gate: the standard: shell took 1.5 s
+gate: the standard: the packages' settings took 9.0 s
+gate: the standard: the packages' dependencies took 12.2 s
+gate: the files meet the standard (23s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (1s)
+package: no-legacy-ui-name passed (3s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (103s)
+package: test-list passed (0s)
+package: core: its output holds no warning of its tests
+package: core: 630 tests ran, as swift test list lists them
+package: core passed (10s)
+package: components: its output holds no warning of its tests
+package: components failed after 6s: all it printed: /home/runner/.cache/one-gate/failures/gate-3256_16912b7eda4bc8-85827944/portable-swiftui-2027-01-02-105518-8513.txt
+(1235 of the 1250 lines printed are left out, 0 of them marked as a failure's)
+✘ Test "a daemon that fails, answers nonsense or does not answer is a failed delivery" recorded an issue with 2 arguments answer → "echo no-daemon >&2; exit 3", said → "gdbus ended with status 3: no-daemon" at DesktopNotificationTests.swift:621:5: Expectation failed: error.description.contains(said)
+↳ error.description.contains(said) → false
+↳   error.description → "the notification was not delivered: gdbus did not end within 1.0 seconds and was killed"
+↳   said → "gdbus ended with status 3: no-daemon"
+✘ Test "a daemon that fails, answers nonsense or does not answer is a failed delivery" with 3 test cases failed after 1.289 seconds with 1 issue.
+✔ Test "a fileImporter unmounted while its dialog is open reports nothing and resets nothing" passed after 3.563 seconds.
+✔ Test "a fileExporter unmounted while its dialog is open writes no file and reports nothing" passed after 3.563 seconds.
+✔ Suite FileDialogsTests passed after 3.572 seconds.
+✔ Test "a queued call that is cancelled ends at once and runs nothing, and the calls after it keep their turn" passed after 3.576 seconds.
+✘ Suite DesktopNotificationSystemTests failed after 3.581 seconds with 1 issue.
+✔ Test "the exit status is told, and a program over the limit is refused" passed after 3.741 seconds.
+✔ Suite Wave5BLinkTests passed after 3.744 seconds.
+✘ Test run with 521 tests in 45 suites failed after 3.745 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - PortableSwiftUIComponentsTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, PortableSwiftUIComponentsTests 521
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 51 tests ran, as swift test list lists them
+package: swiftui passed (0s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (39s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes: 309 tests ran, as swift test list lists them, 3 of them skipped: Stage0ProbeTests.FontTests/directWriteFindsSegoeUIAndRefusesMissingWeight() (the reason given: DirectWrite resolves Segoe UI on Windows); Stage0ProbeTests.Win32ImeIntegrationTests/`the window procedure handles IME messages and tracks the caret area`(), Stage0ProbeTests.Win32ImeIntegrationTests/`the input cont
+package: stage-0-probes passed (63s)
+gate: failed at package/components
+gate: its times are noted on 26144001bad3, refs/notes/gate-times/linux: one-gate times compares them
