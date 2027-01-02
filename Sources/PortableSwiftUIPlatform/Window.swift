@@ -426,7 +426,10 @@ public final class Window {
 
   /// Hides the cursor while the pointer is over this window (`true`), or shows it again in the shape the window last
   /// asked for (`false`). Windows hides it over the client area alone: the titlebar and the resize edges keep theirs.
-  /// Wayland: a compositor with no `wp_cursor_shape_v1` keeps its cursor shown.
+  ///
+  /// On a Wayland compositor with no `wp_cursor_shape_v1`, this hides nothing: the cursor stays shown, though
+  /// `isCursorHidden` still reads what was set. The window has no cursor image of its own to put back there, so a
+  /// cursor it hid could stay invisible.
   public func setCursorHidden(_ hidden: Bool) {
     guard hidden != isCursorHidden else { return }
     isCursorHidden = hidden

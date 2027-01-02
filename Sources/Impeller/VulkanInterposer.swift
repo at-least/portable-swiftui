@@ -43,15 +43,15 @@ enum VulkanInterposer {
   }
 
   /// The `compositeAlpha` of a swapchain, as the bits of `VkCompositeAlphaFlagBitsKHR`. A window that is not
-  /// transparent keeps the one Impeller `requested`. A transparent one takes the best that the surface `supported`,
-  /// premultiplied first, as Impeller draws.
+  /// transparent keeps the one Impeller `requested`. A transparent one takes premultiplied, as Impeller draws, then
+  /// inherit, as far as the surface `supported` them, and else opaque. Never postmultiplied, which would multiply
+  /// Impeller's pixels by their alpha a second time.
   package nonisolated static func compositeAlpha(
     isTransparent: Bool, supported: UInt32, requested: UInt32
   ) -> UInt32 {
     guard isTransparent else { return requested }
     let preferred = [
       VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
-      VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
       VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
     ].map { UInt32($0.rawValue) }
     return preferred.first { supported & $0 != 0 }

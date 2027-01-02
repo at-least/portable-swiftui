@@ -58,8 +58,9 @@ struct CompositeAlphaTests {
 
   @Test(arguments: [
     (supported: UInt32(15), chosen: UInt32(2)),
-    (supported: 13, chosen: 4),
+    (supported: 13, chosen: 8),
     (supported: 9, chosen: 8),
+    (supported: 5, chosen: 1),
     (supported: 1, chosen: 1),
   ])
   func aTransparentWindowTakesTheFirstThatBlends(supported: UInt32, chosen: UInt32) {
