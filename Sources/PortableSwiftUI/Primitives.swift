@@ -182,14 +182,6 @@ extension Shape {
     fatalError("PortableSwiftUI: Shape is a primitive view and has no body.")
   }
 
-  public func fill(_ color: Color) -> FilledShape<Self> {
-    FilledShape(shape: self, color: color)
-  }
-
-  public func stroke(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
-    StrokedShape(shape: self, color: color, lineWidth: lineWidth)
-  }
-
   public func strokeBorderDrawOps(in rect: Rect, color: Color, lineWidth: Double) -> [DrawOp] {
     guard lineWidth > 0, lineWidth.isFinite else { return [] }
     // A stroke this wide covers the whole shape, and inset by half of it would leave the frame.
@@ -200,90 +192,21 @@ extension Shape {
       in: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2), color: color, lineWidth: lineWidth)
   }
 
-  /// A view that strokes this shape with `lineWidth` points of `color` lying inside its frame, the stroke's outer edge
-  /// being the shape's own; a `RoundedRectangle`'s corners keep their radius on the outside. The view takes the size the
-  /// shape does.
-  public func strokeBorder(_ color: Color, lineWidth: Double = 1) -> StrokedShape<Self> {
-    StrokedShape(shape: self, color: color, lineWidth: lineWidth, isBorder: true)
-  }
-
-  /// A view that fills this shape with what `style` resolves to around the view. A `Color` takes `fill(_:)` above.
+  /// A view that fills this shape with what `style` resolves to around the view.
   public func fill<S: ShapeStyle>(_ style: S) -> some View {
     ShapeStyleFill(shape: self, style: style)
   }
 
-  /// A view that strokes this shape as `stroke(_:lineWidth:)` does, in what `style` resolves to around the view.
+  /// A view that strokes this shape with `lineWidth` points of what `style` resolves to around the view, centered on
+  /// the shape's edge.
   public func stroke<S: ShapeStyle>(_ style: S, lineWidth: Double = 1) -> some View {
     ShapeStyleStroke(shape: self, style: style, lineWidth: lineWidth, isBorder: false)
   }
 
-  /// A view that strokes this shape as `strokeBorder(_:lineWidth:)` does, in what `style` resolves to around the view.
+  /// A view that strokes this shape as `stroke(_:lineWidth:)` does, the stroke lying inside its frame and its outer
+  /// edge being the shape's own; a `RoundedRectangle`'s corners keep their radius on the outside.
   public func strokeBorder<S: ShapeStyle>(_ style: S, lineWidth: Double = 1) -> some View {
     ShapeStyleStroke(shape: self, style: style, lineWidth: lineWidth, isBorder: true)
-  }
-}
-
-/// A shape filled with a solid `Color`.
-@MainActor
-public struct FilledShape<S: Shape>: View {
-  public var shape: S
-  public var color: Color
-
-  public init(shape: S, color: Color) {
-    self.shape = shape
-    self.color = color
-  }
-
-  public var body: Never {
-    fatalError("PortableSwiftUI: FilledShape is a primitive view and has no body.")
-  }
-}
-
-extension FilledShape: GraphReconcilable {
-  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    let shape = self.shape
-    let fillColor = self.color
-    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
-    node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: fillColor) }
-    graph.finalizeChildren(of: node, activeKeys: [])
-  }
-}
-
-/// A shape stroked with a solid `Color` and `lineWidth`: centered on the shape's edge, or inside its frame where
-/// `isBorder` is true, as `strokeBorder(_:lineWidth:)` draws it.
-@MainActor
-public struct StrokedShape<S: Shape>: View {
-  public var shape: S
-  public var color: Color
-  public var lineWidth: Double
-  public var isBorder: Bool
-
-  public init(shape: S, color: Color, lineWidth: Double, isBorder: Bool = false) {
-    self.shape = shape
-    self.color = color
-    self.lineWidth = lineWidth
-    self.isBorder = isBorder
-  }
-
-  public var body: Never {
-    fatalError("PortableSwiftUI: StrokedShape is a primitive view and has no body.")
-  }
-}
-
-extension StrokedShape: GraphReconcilable {
-  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    let shape = self.shape
-    let strokeColor = self.color
-    let width = self.lineWidth
-    let isBorder = self.isBorder
-    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
-    node.paintSpec = .leaf { frame in
-      if isBorder {
-        return shape.strokeBorderDrawOps(in: frame, color: strokeColor, lineWidth: width)
-      }
-      return shape.strokeDrawOps(in: frame, color: strokeColor, lineWidth: width)
-    }
-    graph.finalizeChildren(of: node, activeKeys: [])
   }
 }
 

@@ -119,9 +119,8 @@ extension DropTargetView: GraphReconcilable {
 extension View {
   /// Has a drag of the pointer that starts on this view carry what `data` gives, for a view with `.onDrop(of:)` under
   /// the pointer to take as the primary button is released. The drag begins once the pointer has moved
-  /// `ViewGraph.dragThreshold` points from the press, and `data` is asked once, then. The press reaches this view
-  /// wherever a view with `onTapGesture` inside takes the click, so a row is clicked and dragged alike; a control, or a
-  /// view with a gesture that is not simultaneous, inside takes the press and no drag begins.
+  /// `ViewGraph.dragThreshold` points from the press, and `data` is asked once, then. What inside this view takes the
+  /// drag from it is what `ViewGraph.dragSource(in:)` says.
   public func onDrag(_ data: @escaping @MainActor () -> DragItem) -> some View {
     DragSourceView(content: self, data: data)
   }

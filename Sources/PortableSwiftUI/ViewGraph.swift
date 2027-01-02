@@ -1115,6 +1115,7 @@ public final class ViewGraph {
     var override = node.accessibilityOverride
     var actions = node.customAccessibilityActions
     var current = node
+    var isWrapperClickedOnce = false
 
     while current.intrinsicAccessibility == nil,
       current.primitiveSpec == nil,
@@ -1125,14 +1126,17 @@ public final class ViewGraph {
     {
       override = override.merged(over: onlyChild.accessibilityOverride)
       actions = actions.merged(over: onlyChild.customAccessibilityActions)
+      isWrapperClickedOnce = isWrapperClickedOnce || current.isClickedOnce
       current = onlyChild
     }
     if override.isHidden { return [] }
+    // A tap on a wrapper read as one with the view makes it a button too, unless the modifiers name its actions.
+    let isClickedOnce = current.isClickedOnce || (isWrapperClickedOnce && override.actions == nil)
 
     let childElements = current.shownChildren.flatMap {
       collectAccessibilityElements(from: $0, in: entry)
     }
-    let press: Set<AccessibilityAction> = current.isClickedOnce ? [.press] : []
+    let press: Set<AccessibilityAction> = isClickedOnce ? [.press] : []
     /// The element the modifiers make for the view as a container, named as they name it.
     func container() -> AccessibilityInfo {
       var info = override.applied(
@@ -1168,7 +1172,7 @@ public final class ViewGraph {
       return [element(intrinsic)]
     }
 
-    if current.isClickedOnce {
+    if isClickedOnce {
       return [
         element(
           AccessibilityInfo(role: .button, label: "", value: nil, bounds: current.drawnBounds))
