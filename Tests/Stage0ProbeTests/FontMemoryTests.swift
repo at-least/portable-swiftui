@@ -1,3 +1,4 @@
+import Foundation
 import TestSupport
 import Testing
 
@@ -22,10 +23,32 @@ struct FontMemoryTests {
 
   /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local caches
   /// (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory: unpatched Impeller kept 15-57 kB per
-  /// image, patched keeps about 0.5-1.3 kB. The probe gives the median of five samples, so that a one-time allocation
-  /// of the allocator or the driver, which GitHub's ubuntu-24.04 runners showed as 5-11 kB in one sample, is left out.
+  /// image, patched keeps 0-0.2 kB.
+  ///
+  /// The probe reports the median of its samples, so that what is kept of an image, which is in every sample, is
+  /// told from a transient mapping of the allocator or the driver, which is in some, and from a one-time allocation,
+  /// which is in one. `OffscreenMemoryProbe` of Stage0ProbeApp says how many samples of how many draws, and why a
+  /// sample is long: a transient mapping's bytes are the error of a sample however long it is, so of an image they are
+  /// fewer the longer the sample. The budget is one 4 kB page kept of each image, where the least the unpatched
+  /// release kept was 15 kB and the most a sample here is wrong is 1.4 kB on a GitHub runner, a third of it.
   @Test func anOffscreenImageReleasesItsMemory() async throws {
     let report = try await ProbeApp.run("offscreen-memory", on: .headless)
-    #expect(try report.number("bytes-kept-of-an-image") < 4_096)
+    let samples = try samples(of: report)
+    let kept = try report.number("bytes-kept-of-an-image")
+    // The median of seven samples, an odd number, is the fourth of them sorted: not a mean, which a one-time
+    // allocation would raise, and not one sample.
+    #expect(samples.count == 7)
+    #expect(kept == Double(samples.sorted()[samples.count / 2]))
+    #expect(kept < 4_096)
+  }
+
+  /// The samples the probe printed as `[1, 2, 3]`, in their order.
+  private func samples(of report: ProbeReport) throws -> [Int] {
+    let list = try report.text("bytes-kept-of-an-image-samples")
+    try #require(list.first == "[", "the probe printed its samples as \(list)")
+    try #require(list.last == "]", "the probe printed its samples as \(list)")
+    return try list.dropFirst().dropLast().split(separator: ",").map {
+      try #require(Int($0.trimmingCharacters(in: .whitespaces)))
+    }
   }
 }

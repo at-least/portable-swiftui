@@ -529,9 +529,28 @@ private func measureFontMemory() throws {
   print("characters=\(Set(characters).count)")
 }
 
-/// What the process keeps of each image drawn with no window: the median of five samples of 1,000 draws each, after
-/// 200 that warmed up. The median and not one sample: a one-time allocation of the allocator or the driver lands in
-/// one sample, where a mean would spread it over all, while what is kept per image is in every sample.
+/// How many offscreen images `measureOffscreenMemory()` draws before it measures, and in each of its samples.
+///
+/// What is kept of an image is in every sample. What is not kept is the allocator's and the driver's transient
+/// mappings, 0.5-1.3 MB on a worker and 5.5 MB on a GitHub runner, which come back down within a few hundred draws
+/// whether 2,000 or 18,000 have been drawn before: more warmup keeps none of them out. A sample's two readings catch
+/// one of them up or down, so a sample is wrong by at most that many bytes however long it is, and the error of an
+/// image is that over the sample's draws: 4,000 draws make 5.5 MB 1.4 kB of an image, a third of the budget, where
+/// 1,000 made it 5.5 kB, over it, as the median of five samples of 1,000 once was on CI.
+enum OffscreenMemoryProbe {
+  /// The draws before the first reading: the renderer's one-time 52 MB, which the first 500 draws take.
+  static let warmupDraws = 1_000
+  /// The draws in each sample.
+  static let drawsPerSample = 4_000
+  /// The samples whose median is reported: a leak is in every one, a transient mapping in some, so the median needs
+  /// four of the seven caught at a high end to be wrong.
+  static let sampleCount = 7
+}
+
+/// What the process keeps of each image drawn with no window: the median of `OffscreenMemoryProbe.sampleCount`
+/// samples of `OffscreenMemoryProbe.drawsPerSample` draws each, after `OffscreenMemoryProbe.warmupDraws` that warmed
+/// up, as `OffscreenMemoryProbe` says why. The median and not a mean: a one-time allocation of the allocator or the
+/// driver lands in one sample, where a mean would spread it over all.
 @MainActor
 private func measureOffscreenMemory() throws {
   let renderer = try OffscreenRenderer(fonts: try FontRegistry(missingGlyphs: .refused))
@@ -542,12 +561,12 @@ private func measureOffscreenMemory() throws {
         size: PortableSwiftUI.Size(width: 80, height: 80), scale: 1)
     }
   }
-  try draw(200)
+  try draw(OffscreenMemoryProbe.warmupDraws)
   var kept: [Int] = []
-  for _ in 0..<5 {
+  for _ in 0..<OffscreenMemoryProbe.sampleCount {
     let before = try residentBytes()
-    try draw(1_000)
-    kept.append((try residentBytes() - before) / 1_000)
+    try draw(OffscreenMemoryProbe.drawsPerSample)
+    kept.append((try residentBytes() - before) / OffscreenMemoryProbe.drawsPerSample)
   }
   print("bytes-kept-of-an-image-samples=\(kept)")
   print("bytes-kept-of-an-image=\(kept.sorted()[kept.count / 2])")
