@@ -1,5 +1,7 @@
 public import PortableSwiftUI
 
+/// A key of `WindowEvent.keyDown` and `.keyUp`. Of the letters and digits, the Wayland and Win32 keyboards report
+/// `a`, `c`, `v`, `x` and `z` alone.
 public enum Key: Hashable, Sendable {
   case left
   case right
@@ -16,10 +18,41 @@ public enum Key: Hashable, Sendable {
   case tab
   case space
   case a
+  case b
   case c
+  case d
+  case e
+  case f
+  case g
+  case h
+  case i
+  case j
+  case k
+  case l
+  case m
+  case n
+  case o
+  case p
+  case q
+  case r
+  case s
+  case t
+  case u
   case v
+  case w
   case x
+  case y
   case z
+  case digit0
+  case digit1
+  case digit2
+  case digit3
+  case digit4
+  case digit5
+  case digit6
+  case digit7
+  case digit8
+  case digit9
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
