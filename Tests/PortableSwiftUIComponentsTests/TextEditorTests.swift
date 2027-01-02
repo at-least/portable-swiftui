@@ -819,6 +819,72 @@ struct TextEditorTests {
     }
   }
 
+  /// A measurer that counts the characters of every string it is asked to lay out.
+  @MainActor
+  private final class CountingMeasurer: TextMeasurer {
+    var characters = 0
+
+    func measureMetrics(_ text: String, style: TextStyle, proposedWidth: Double?) -> TextMetrics {
+      characters += text.utf8.count
+      return FixedWidthTextMeasurer().measureMetrics(
+        text, style: style, proposedWidth: proposedWidth)
+    }
+  }
+
+  @Test
+  @MainActor
+  func
+    `a press on a long line measures a logarithmic number of prefixes of it, not one per character`()
+    throws
+  {
+    let measurer = CountingMeasurer()
+    let renderer = SequoiaTextEditorRenderer()
+    let style = TextStyle(families: SequoiaTheme.light.typography.families, size: 13, color: .black)
+    let viewport = Rect(x: 15, y: 25, width: 190, height: 50)
+    let line = String(repeating: "a", count: 2_000)
+    // The caret stop nearest to the press, at the start of the line, in its middle, near its end and past its end. Each
+    // press halves the line's boundaries some eleven times, measuring two prefixes at each halving: under fifty times
+    // the line's length, where one measurement per character is a thousand times it.
+    let middle = viewport.y + editorLineHeight * 0.5
+    let stops: [(columns: Double, stop: Int)] = [
+      (0.4, 0), (999.6, 1_000), (1_500, 1_500), (1_999.4, 1_999), (2_400, 2_000),
+    ]
+    for press in stops {
+      measurer.characters = 0
+      let pressed = renderer.position(
+        forPointer: Point(x: viewport.x + editorCharWidth * press.columns, y: middle), in: line,
+        viewport: viewport, scrollOffsetY: 0, style: style, textMeasurer: measurer)
+      let stop =
+        press.stop == line.count
+        ? TextPosition(endOf: line)
+        : TextPosition(line.index(line.startIndex, offsetBy: press.stop), in: line)
+      #expect(pressed == stop, "pressed at column \(press.columns)")
+      #expect(measurer.characters < line.utf8.count * 50, "pressed at column \(press.columns)")
+    }
+  }
+
+  @Test
+  func
+    `a caret that is not a place in the text ends the program, naming the byte and what to pass`()
+    async
+  {
+    let result = await #expect(
+      processExitsWith: .failure, observing: [\.standardErrorContent]
+    ) {
+      await MainActor.run {
+        // A position of "a", at its end, against a text whose one character is three bytes wide: byte 1 is inside it.
+        _ = SequoiaTextEditorRenderer().render(
+          text: "中", placeholder: "", selection: TextRange(.start, .start), preedit: nil,
+          caret: TextPosition(endOf: "a"), scrollOffsetY: 0, state: .normal,
+          frame: Rect(x: 0, y: 0, width: 100, height: 50), theme: .light,
+          textMeasurer: FixedWidthTextMeasurer())
+      }
+    }
+    let message = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+    #expect(message.contains("UTF-8 byte 1 of the text, which is not a place in it"))
+    #expect(message.contains("TextPosition(_:in:)"))
+  }
+
   private func thumbRect(in ops: [DrawOp]) -> Rect? {
     ops.compactMap { op -> Rect? in
       guard case .fillRoundedRect(let rect, let radius, _) = op,

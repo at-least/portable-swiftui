@@ -123,8 +123,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
   }
 }
 
-/// A `Group`, which is a `ContentWrappingView` as the modifier views are, told apart from them.
-private protocol GroupOfViews {}
+/// A `Group`, which is a `ContentWrappingView` as the modifier views are, told apart from them: by `Section`, which reads
+/// through it to the views it shows, and by `List`, which makes a row of each of them.
+protocol GroupOfViews {}
 
 extension Group: GroupOfViews {}
 

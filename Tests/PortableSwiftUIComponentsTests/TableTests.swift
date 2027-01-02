@@ -103,6 +103,25 @@ private let people = [
   Person(id: 2, name: "Bo", age: 35, city: "Taipei"),
 ]
 
+/// How many elements of a `CountedRows` were read.
+private final class ReadCounter {
+  var elements = 0
+}
+
+/// Rows of a table that count each element of them read.
+private struct CountedRows: RandomAccessCollection {
+  var rows: [Person]
+  var reads: ReadCounter
+
+  var startIndex: Int { 0 }
+  var endIndex: Int { rows.count }
+
+  subscript(position: Int) -> Person {
+    reads.elements += 1
+    return rows[position]
+  }
+}
+
 @MainActor
 struct TableTests {
   // MARK: - Sorting
@@ -570,6 +589,89 @@ struct TableTests {
         == Rect(x: 0, y: 28, width: 400, height: 24))
     #expect(try requireNode("Row 5001", tree: tree).info.bounds.y == 52)
     #expect(try requireNode("Row 4998", tree: tree).info.bounds.y == 28 - 48)
+  }
+
+  @Test
+  func `a table reads each row of its data as it mounts the row, and no row apart from those`()
+    throws
+  {
+    let graph = ViewGraph()
+    let reads = ReadCounter()
+    let rows = CountedRows(
+      rows: (0..<10_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }, reads: reads
+    )
+    let size = Size(width: 400, height: 240)
+    func table() -> some View {
+      Table(rows) { TableColumn("Name", value: \.name).width(200) }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    // Eleven rows are mounted, each read as it is and once more for each row before it that may be of its id: a
+    // hundred reads or so, not one per row of the data.
+    _ = try requireNode("Row 10", tree: graph.accessibilityTree(for: surface))
+    #expect(reads.elements < 1_000)
+    reads.elements = 0
+    graph.updateSurface(surface, with: table())
+    _ = graph.render(surface: surface, in: size)
+    #expect(reads.elements > 0)
+    #expect(reads.elements < 1_000)
+  }
+
+  @Test func `the rows keep their list, and its scroll, when an id comes to repeat`() throws {
+    let graph = ViewGraph()
+    var rows = (0..<1_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    func table() -> some View {
+      Table(rows) { TableColumn("Name", value: \.name).width(200) }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+    #expect(
+      graph.sendScroll(surface: surface, deltaX: 0, deltaY: 24 * 500, at: Point(x: 200, y: 100)))
+    _ = graph.render(surface: surface, in: size)
+    let top = Rect(x: 0, y: 28, width: 400, height: 24)
+    #expect(
+      try requireNode("Row 500", tree: graph.accessibilityTree(for: surface)).info.bounds == top)
+
+    // A row whose id is already among the rows is added: the list is the same list, where it was scrolled.
+    rows.append(Person(id: 3, name: "Again", age: 0, city: nil))
+    graph.updateSurface(surface, with: table())
+    _ = graph.render(surface: surface, in: size)
+    #expect(
+      try requireNode("Row 500", tree: graph.accessibilityTree(for: surface)).info.bounds == top)
+    #expect(
+      graph.accessibilityTree(for: surface).flatMap {
+        findAccessibilityNode(label: "Row 0", in: $0)
+      } == nil)
+  }
+
+  @Test func `scrollTo reaches the first of the rows of an id that repeats`() throws {
+    let graph = ViewGraph()
+    let scores = (0..<20).map { Score(id: $0, name: "score \($0)") } + [Score(id: 5, name: "again")]
+    let size = Size(width: 400, height: 240)
+    let surface = graph.addSurface(
+      ScrollViewReader { proxy in
+        VStack(spacing: 0) {
+          Button("Jump") { proxy.scrollTo(5, anchor: .top) }
+          Table(scores) { TableColumn("Name", value: \.name).width(200) }
+        }
+      })
+    _ = graph.render(surface: surface, in: size)
+    // The viewport of the table starts under the button and the header, where row 0 is.
+    let top = try requireNode("Row 0", tree: graph.accessibilityTree(for: surface)).info.bounds
+    #expect(top == Rect(x: 0, y: 48, width: 400, height: 24))
+    let button = try requireNode("Jump", tree: graph.accessibilityTree(for: surface))
+    click(
+      graph, surface: surface,
+      at: Point(
+        x: button.info.bounds.x + button.info.bounds.width / 2,
+        y: button.info.bounds.y + button.info.bounds.height / 2))
+    _ = graph.render(surface: surface, in: size)
+    // Row 5, the first of the two of id 5, is at the top of the viewport; the second, row 20, is far below it.
+    let tree = graph.accessibilityTree(for: surface)
+    #expect(try requireNode("Row 5", tree: tree).info.bounds == top)
+    #expect(tree.flatMap { findAccessibilityNode(label: "Row 20", in: $0) } == nil)
   }
 
   // MARK: - Alternating row backgrounds

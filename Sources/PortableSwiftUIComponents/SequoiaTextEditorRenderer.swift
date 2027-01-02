@@ -44,7 +44,8 @@ struct EditorLine {
 /// The text is laid out as its logical lines, split at line breaks, each one line high and none wrapped. The lines
 /// scroll vertically behind the viewport by `scrollOffsetY` and horizontally by `scrollOffsetX`, and only the lines in
 /// view are highlighted, measured and drawn. A gutter of line numbers, where asked for, stands at the viewport's leading
-/// side and does not scroll horizontally.
+/// side and does not scroll horizontally. The selection, the composition and the caret are places in the text: one of
+/// another text ends the program, naming it.
 public struct SequoiaTextEditorRenderer: Sendable {
   public init() {}
 
@@ -275,23 +276,33 @@ public struct SequoiaTextEditorRenderer: Sendable {
     }
 
     let styled = shown.line(lineIndex)
-    var previousIndex = line.content.startIndex
-    var previousWidth = 0.0
-    var index = line.content.startIndex
-    var offset = 0
-    while index < line.content.endIndex {
-      let nextIndex = line.content.index(after: index)
-      offset += line.content[index..<nextIndex].utf8.count
-      let nextWidth = styled.x(ofUTF8: offset)
-      if localX < (previousWidth + nextWidth) * 0.5 {
-        return TextPosition(previousIndex, in: text)
-      }
-      previousIndex = nextIndex
-      previousWidth = nextWidth
-      index = nextIndex
+    // The caret stop is the boundary between two characters that lies nearest to the press, the later one of two as
+    // far from it: the first boundary where the press is left of the middle between its width and the next one's. The
+    // width of a prefix of a line never shrinks as the prefix grows, so the boundaries are searched by halving: a
+    // press on a long line measures some log₂n of its prefixes, not one per character. The byte offsets of the
+    // boundaries are collected first, as a string is walked to its n-th character.
+    var boundaries: [Int] = [0]
+    var byte = 0
+    for character in line.content {
+      byte += character.utf8.count
+      boundaries.append(byte)
     }
-
-    return TextPosition(line.content.endIndex, in: text)
+    let last = boundaries.count - 1
+    var low = 0
+    var high = last
+    while low < high {
+      let middle = (low + high) / 2
+      if localX < (styled.x(ofUTF8: boundaries[middle]) + styled.x(ofUTF8: boundaries[middle + 1]))
+        * 0.5
+      {
+        high = middle
+      } else {
+        low = middle + 1
+      }
+    }
+    guard low < last else { return TextPosition(line.content.endIndex, in: text) }
+    return TextPosition(
+      line.content.utf8.index(line.content.startIndex, offsetBy: boundaries[low]), in: text)
   }
 
   /// The scroll offset that keeps the line holding `caret` inside `viewport`, nearest to `current`: `current` itself
@@ -639,7 +650,8 @@ public struct SequoiaTextEditorRenderer: Sendable {
   }
 
   /// The width of the characters of line `index` before `position`, which is clamped to the line: nothing when it stands
-  /// at the line's start or before it.
+  /// at the line's start or before it. `position` has to be a place in `text`, as the caret, the selection and the
+  /// composition of an editor are places in its text; one of another text ends the program, naming it.
   @MainActor
   private func xOffset(
     of position: TextPosition,
@@ -650,10 +662,14 @@ public struct SequoiaTextEditorRenderer: Sendable {
     let line = shown.lines[index]
     guard position > line.start else { return 0 }
     let clamped = min(position, line.end)
-    guard let stringIndex = try? clamped.index(in: text) else {
+    let stringIndex: String.Index
+    do {
+      stringIndex = try clamped.index(in: text)
+    } catch {
       fatalError(
-        "SequoiaTextEditorRenderer: UTF-8 byte \(clamped.utf8.value) is not a place between two Unicode scalars of the text"
-      )
+        "SequoiaTextEditorRenderer: the caret, the selection or the composition stands at UTF-8 byte "
+          + "\(clamped.utf8.value) of the text, which is not a place in it: \(error). Pass the positions of the text "
+          + "that is drawn, as TextPosition(_:in:) makes them of it.")
     }
     return shown.line(index).x(
       ofUTF8: line.content.utf8.distance(from: line.content.startIndex, to: stringIndex))

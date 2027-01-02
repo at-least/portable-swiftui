@@ -168,9 +168,11 @@ extension EnvironmentValues {
 // MARK: - Reading a row by value
 
 /// What the modifiers around a row's view set on the row: its badge, and whether its selection is disabled. They are
-/// read through the wrappers a modifier puts around a view, one at a time, until a view that is not one: a stack, a
-/// `Group`, a view of the graph or a view with a `body` of its own. The modifier nearest the view wins, as it does
-/// in the graph; the `body` of a view of its own is not read, as it may read `@State` and `@Environment` there.
+/// read through the wrappers a modifier puts around a view, one at a time, through an `AnyView` and through a `Group`
+/// or an `if` of one view, until a view that is not one of these: a stack, which holds views of its own, a `Group` or
+/// an `if` of several views, a view of the graph or a view with a `body` of its own. The modifier nearest the view
+/// wins, as it does in the graph; the `body` of a view of its own is not read, as it may read `@State` and
+/// `@Environment` there.
 @MainActor
 struct ListRowModifiers {
   var badge: ListRowBadge?
@@ -183,6 +185,8 @@ struct ListRowModifiers {
       if let transforming = current as? any EnvironmentTransformingView {
         transforming.apply(to: &values)
       }
+      // A badge or a selection setting inside a stack is that view's, not the row's.
+      if current is any ListStackContent { break }
       let children = wrappingChildren(of: current)
       guard children.count == 1 else { break }
       current = children[0]
@@ -939,11 +943,10 @@ extension ConditionalView: ListBranchContent {
   }
 }
 
-/// A `Group`, and a stack, which are `ContentWrappingView`s as the modifier views are, told apart from them.
-private protocol ListGroupContent {}
+/// A stack, which is a `ContentWrappingView` as the modifier views are, told apart from them; a `Group` is one too, as
+/// `GroupOfViews` says.
 private protocol ListStackContent {}
 
-extension Group: ListGroupContent {}
 extension VStack: ListStackContent {}
 extension HStack: ListStackContent {}
 extension ZStack: ListStackContent {}
@@ -986,7 +989,7 @@ private enum ListContentShape {
         self = .branch(conditional.listBranch, shown, modifiers: wrappers)
       } else if let structural = current as? any StructuralContentView {
         self = .several(structural.shownViews, modifiers: wrappers)
-      } else if current is any ListGroupContent {
+      } else if current is any GroupOfViews {
         self = .several(wrappingChildren(of: current), modifiers: wrappers)
       } else if !(current is any ListStackContent), let child = wrappingChildren(of: current).first
       {
@@ -1228,10 +1231,12 @@ struct ListSlots<Data: RandomAccessCollection>: RandomAccessCollection {
 /// `SequoiaColors.labelPrimary`; where rows selected one after the other are joined, their highlights join too.
 /// Down, Up, Home and End move the selection to the next, the previous, the first or the last row that can be
 /// selected, from the row with the keyboard focus where it is selected and else from the selection, and replace the
-/// selection, or with Shift add to it; the list does not scroll after a selection the keys move out of the viewport.
+/// selection, or with Shift add to it, from the edge of the selection in the key's direction so that one after another
+/// goes on extending it; the list does not scroll after a selection the keys move out of the viewport.
 /// A row marked `.selectionDisabled(true)`, in the modifiers around its view or by a modifier around the list, is
 /// selected by neither and passed over by the keys. A row shows the badge its `.badge(_:)` sets at its trailing
-/// edge, and the list takes a `.contextMenu(forSelectionType:menu:primaryAction:)`.
+/// edge, one set inside a stack being that view's and not the row's, and the list takes a
+/// `.contextMenu(forSelectionType:menu:primaryAction:)`.
 ///
 /// For accessibility the list is a group named "List"; each row a group named "Row n", `n` its place among the rows,
 /// whose value is "selected" while it is selected and which can be pressed and focused where it can be selected,
@@ -1490,7 +1495,9 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
   /// from that row where it is selected, else from the selection, to the next row that can be selected in the key's
   /// direction, or to the first or the last of them by Home and End; where nothing is selected the keys start from
   /// the first row. The selection becomes that row, or takes it and the rows from the anchor to it where `extends`
-  /// and the list selects several.
+  /// and the list selects several. Where `extends`, Down and Up start from the edge of the selection in the key's
+  /// direction and not from the focused row, so that one Shift-arrow after another goes on from where the one before
+  /// ended, the focus staying on its row.
   private func moveSelection(_ move: ListRowMove, extends: Bool, from focusedIndex: Int) {
     guard let selection else { return }
     // Down and End go toward the end of the data, Up and Home toward its start.
@@ -1501,11 +1508,13 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
     }
     // Home and End start from nothing, wherever the focus and the selection are. Down and Up start from the focused
     // row where it is selected, else from the selection: the row of a selection of one, the last selected row of a
-    // selection of several going toward the end and the first one going toward the start.
+    // selection of several going toward the end and the first one going toward the start. With Shift they start from
+    // the selection always: the focused row stays where it is while the selection grows from it, and a Shift-arrow
+    // that started from the focused row would go on reaching the row the one before did.
     let start: Int?
     if move == .home || move == .end {
       start = nil
-    } else if isSelected(at: focusedIndex) {
+    } else if isSelected(at: focusedIndex), !extends {
       start = focusedIndex
     } else if !selection.isMultiple {
       start = selection.values().first.flatMap { index(of: $0) }

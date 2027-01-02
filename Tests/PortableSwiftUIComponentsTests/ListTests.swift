@@ -238,12 +238,13 @@ struct ListTests {
     #expect(PlainListStyle().resolved == .plain)
     #expect(SidebarListStyle().resolved == .sidebar)
     var environment = EnvironmentValues()
+    #expect(environment.listStyle == DefaultListStyle().resolved)
+    #expect(environment.listStyle == .inset)
     environment.listStyle = .sidebar
     #expect(environment.listStyle == .sidebar)
     environment.listStyle = .plain
     #expect(environment.listStyle == .plain)
     environment.listStyle = .inset
-    #expect(environment.listStyle == .inset)
     #expect(environment.listStyle == .inset)
     #expect(environment.scrollContentBackground == .automatic)
   }
@@ -782,6 +783,47 @@ struct ListTests {
 
   @Test
   func
+    `Shift-Down and Shift-Up after one another go on extending a selection that holds the focused row, which keeps the focus`()
+  {
+    var selection: Set<Int> = []
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      List(items, selection: binding) { item in Text(item.name) })
+    _ = graph.render(surface: surface, in: surfaceSize)
+
+    // Tab focuses row 0 and Home selects it. Each Shift-Down extends the selection one row further from row 0, which
+    // stays selected and focused throughout: the second and the third go on from where the one before ended.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .home))
+    #expect(selection == [30])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31, 32])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31, 32, 33])
+
+    // Tab four times focuses row 3 and a click selects row 4. Each Shift-Up extends the selection one row further up
+    // over the focused row 3, which the first of them selects: the third reaches row 1, not row 2 again.
+    let up = graph.addSurface(
+      List(items, selection: binding) { item in Text(item.name) })
+    _ = graph.render(surface: up, in: surfaceSize)
+    for _ in 0..<4 {
+      #expect(graph.sendKey(surface: up, .tab))
+    }
+    click(graph, surface: up, at: Point(x: 100, y: rowCenterY(4, top: 10)), timestamp: 0)
+    #expect(selection == [34])
+    #expect(graph.sendKey(surface: up, .up, shift: true))
+    #expect(selection == [33, 34])
+    #expect(graph.sendKey(surface: up, .up, shift: true))
+    #expect(selection == [32, 33, 34])
+    #expect(graph.sendKey(surface: up, .up, shift: true))
+    #expect(selection == [31, 32, 33, 34])
+  }
+
+  @Test
+  func
     `an inactive window draws the selection in a neutral gray with the primary label text and badge`()
     throws
   {
@@ -936,6 +978,51 @@ struct ListTests {
     // The text stops short of the badge: at least the content inset, 10 pt, before it.
     let seven = try #require(findNode("7", in: tree)).info.bounds
     #expect(inbox.maxX + 10 <= seven.x)
+  }
+
+  @Test
+  func
+    `a badge or a selection setting inside a stack is not the row's, and one inside a Group of one view is`()
+    throws
+  {
+    let graph = ViewGraph()
+    var selection: Set<Int> = []
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    let surface = graph.addSurface(
+      List(items, selection: binding) { item in
+        switch item.id {
+        case 30: HStack { Text(item.name).badge(5) }
+        case 31: VStack { Text(item.name).selectionDisabled(true) }
+        case 32: Group { Text(item.name).badge(5) }
+        default: Text(item.name)
+        }
+      }
+      .listStyle(.plain))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // A stack is the row, and what its content carries is its own: row 0 shows no badge, and row 1 can be selected.
+    #expect(
+      texts(in: graph.drawOps(for: surface)).map(\.string)
+        == ["Item 0", "Item 1", "Item 2", "5", "Item 3", "Item 4", "Item 5"])
+    #expect(try requireNode("Row 0", tree: tree).info.actions == [.press, .focus])
+    #expect(try requireNode("Row 1", tree: tree).info.actions == [.press, .focus])
+    // A Group of one view is seen through to the view, as a static List sees through it to the row.
+    #expect(try requireNode("Row 2", tree: tree).info.actions == [.press, .focus])
+    click(graph, surface: surface, at: Point(x: 100, y: rowCenterY(1)), timestamp: 0)
+    #expect(selection == [31])
+
+    // The same of a static List: a stack is one row whose inside is not read for a badge, and a modifier on the
+    // stack itself is the row's.
+    let staticList = graph.addSurface(
+      List {
+        HStack { Text("Inbox").badge(5) }
+        VStack { Text("Drafts") }.badge(7)
+      }
+      .listStyle(.plain))
+    _ = graph.render(surface: staticList, in: surfaceSize)
+    #expect(
+      texts(in: graph.drawOps(for: staticList)).map(\.string) == ["Inbox", "Drafts", "7"])
   }
 
   // MARK: - Context menu

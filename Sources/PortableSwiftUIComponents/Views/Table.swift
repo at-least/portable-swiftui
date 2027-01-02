@@ -626,7 +626,9 @@ struct TableColumnHeader: CustomPrimitiveView {
 ///
 /// For accessibility the table is a group named "Table"; each column header a button named for its title whose value
 /// is "forward" or "reverse" while it is the primary sorted column, else a text; and each row a group named "Row n",
-/// `n` its index in `data`, whose value is "selected" while it is selected, with the cells under it.
+/// `n` its index in `data`, whose value is "selected" while it is selected, with the cells under it. A
+/// `ScrollViewProxy.scrollTo` reaches a row by its id where the row is mounted, the first of the rows of an id that
+/// repeats.
 @MainActor
 public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
   public var data: AnyRandomAccessCollection<Value>
@@ -779,29 +781,44 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
     var value: Value
   }
 
-  /// The list of the rows, numbered in one pass each time the table is evaluated, so that no row has to look itself
-  /// up. The list knows a row by its id, as `scrollTo` asks for it; only where ids repeat, which the list would take for
-  /// one row, by the id with which of its rows it is, and `scrollTo` then finds none.
-  @ViewBuilder
-  private func rowList(theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
-    var occurrences: [Value.ID: Int] = [:]
-    let rows = data.enumerated().map { index, value in
-      let occurrence = occurrences[value.id, default: 0]
-      occurrences[value.id] = occurrence + 1
+  /// The rows of `data` for the list, each made as the list mounts it and none before: a row with its index there, and
+  /// with which of the rows of its id it is, counted from the start of `data` as the row is made, a read of the rows
+  /// before it that keeps nothing. However many rows there are, a drawing of the table makes the rows it mounts.
+  private struct IndexedRows: RandomAccessCollection {
+    var data: AnyRandomAccessCollection<Value>
+    var startIndex: Int { 0 }
+    var endIndex: Int { data.count }
+
+    subscript(position: Int) -> IndexedRow {
+      let value = data[data.index(data.startIndex, offsetBy: position)]
       return IndexedRow(
-        index: index, key: IndexedRow.Key(id: value.id, occurrence: occurrence), value: value)
+        index: position,
+        key: IndexedRow.Key(id: value.id, occurrence: occurrence(of: value.id, before: position)),
+        value: value)
     }
-    let content = { (item: IndexedRow) in
+
+    /// How many of the rows before `index` are of `id`.
+    private func occurrence(of id: Value.ID, before index: Int) -> Int {
+      var count = 0
+      for offset in 0..<index where data[data.index(data.startIndex, offsetBy: offset)].id == id {
+        count += 1
+      }
+      return count
+    }
+  }
+
+  /// The list of the rows, which knows a row by its id with which of the rows of that id it is, so that rows of one id
+  /// are each their own row and a row keeps its state across the updates that move it. It is one list whatever the
+  /// data, so that an id that comes to repeat, or to repeat no more, from one update to the next leaves the list where
+  /// it was scrolled and its rows as they were. Each row's content is identified by its id alone, which
+  /// `ScrollViewProxy.scrollTo` finds where the row is mounted: the first of the rows of an id where there are several.
+  private func rowList(theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
+    VirtualizedList(
+      IndexedRows(data: data), id: \.key, rowHeight: TableMetrics.rowHeight,
+      overscanRows: TableMetrics.overscanRows
+    ) { item in
       row(item.value, at: item.index, theme: theme, showsAlternatingRows: showsAlternatingRows)
-    }
-    if occurrences.count == rows.count {
-      VirtualizedList(
-        rows, id: \.value.id, rowHeight: TableMetrics.rowHeight,
-        overscanRows: TableMetrics.overscanRows, rowContent: content)
-    } else {
-      VirtualizedList(
-        rows, id: \.key, rowHeight: TableMetrics.rowHeight,
-        overscanRows: TableMetrics.overscanRows, rowContent: content)
+        .id(item.value.id)
     }
   }
 
