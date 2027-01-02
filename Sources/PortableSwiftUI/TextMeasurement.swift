@@ -88,8 +88,18 @@ public struct FixedWidthTextMeasurer: TextMeasurer, Hashable, Sendable {
       }
     }
 
-    let finalLines = max(1, totalLineCount)
-    return Size(width: widestLine, height: Double(finalLines) * lineHeight)
+    let wrappedLines = max(1, totalLineCount)
+    // A `lineLimit` cuts the text to that many lines, and `reservesLineLimitSpace` gives it that many where it has
+    // fewer; a limit below one leaves no line.
+    var lines = wrappedLines
+    if let limit = style.lineLimit {
+      lines = min(lines, max(0, limit))
+      if style.reservesLineLimitSpace { lines = max(lines, limit) }
+    }
+    guard lines > 0 else { return Size(width: 0, height: 0) }
+    return Size(
+      width: widestLine,
+      height: Double(lines) * lineHeight + Double(lines - 1) * max(0, style.lineSpacing))
   }
 
   private func wrapLine(_ line: Substring, charWidth: Double, maxWidth: Double) -> [Double] {

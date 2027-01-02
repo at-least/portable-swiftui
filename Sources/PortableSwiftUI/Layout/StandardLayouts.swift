@@ -675,6 +675,141 @@ public struct FrameLayout: Layout, Hashable, Sendable {
   }
 }
 
+// MARK: - AspectRatioLayout
+
+/// How a view scaled to an aspect ratio, by `aspectRatio(_:contentMode:)`, meets the size it is proposed.
+public enum ContentMode: Hashable, Sendable {
+  /// The view is as large as the proposal holds, leaving the rest to the views around it.
+  case fit
+  /// The view is the proposal's size and its content covers it, overflowing evenly on both sides where it must.
+  case fill
+}
+
+/// A layout that scales its child to `aspectRatio`, its width over its height, as `ContentMode` says of the proposal.
+/// Where `aspectRatio` is `nil`, the child's ideal width over its height is taken; a child of no ideal aspect, with a
+/// side of 0, is laid out as the layout were not there.
+public struct AspectRatioLayout: Layout, Hashable, Sendable {
+  public var aspectRatio: Double?
+  public var contentMode: ContentMode
+
+  public init(aspectRatio: Double? = nil, contentMode: ContentMode) {
+    self.aspectRatio = aspectRatio
+    self.contentMode = contentMode
+  }
+
+  public func sizeThatFits(
+    proposal: ProposedViewSize,
+    subviews: LayoutSubviews,
+    cache: inout Void
+  ) -> Size {
+    guard let child = subviews.first else { return Size(width: 0, height: 0) }
+    let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil }
+    let height = proposal.height.flatMap { $0.isFinite ? max(0, $0) : nil }
+    let ideal = child.sizeThatFits(.unspecified)
+    guard let ratio = aspectRatio ?? Self.ratio(of: ideal), ratio.isFinite, ratio > 0 else {
+      return child.sizeThatFits(proposal)
+    }
+    switch contentMode {
+    case .fit:
+      switch (width, height) {
+      case (let width?, let height?):
+        return width <= height * ratio
+          ? Size(width: width, height: width / ratio) : fitted(height, ratio)
+      case (let width?, nil):
+        return Size(width: width, height: width / ratio)
+      case (nil, let height?):
+        return fitted(height, ratio)
+      case (nil, nil):
+        return
+          ideal.width <= ideal.height * ratio
+          ? Size(width: ideal.width, height: ideal.width / ratio) : fitted(ideal.height, ratio)
+      }
+    case .fill:
+      switch (width, height) {
+      case (let width?, let height?):
+        return Size(width: width, height: height)
+      case (let width?, nil):
+        return Size(width: width, height: width / ratio)
+      case (nil, let height?):
+        return fitted(height, ratio)
+      case (nil, nil):
+        return
+          ideal.width >= ideal.height * ratio
+          ? Size(width: ideal.width, height: ideal.width / ratio) : fitted(ideal.height, ratio)
+      }
+    }
+  }
+
+  public func placeSubviews(
+    in bounds: Rect,
+    proposal: ProposedViewSize,
+    subviews: LayoutSubviews,
+    cache: inout Void
+  ) {
+    guard let child = subviews.first else { return }
+    let width = bounds.width
+    let height = bounds.height
+    let ideal = child.sizeThatFits(.unspecified)
+    guard let ratio = aspectRatio ?? Self.ratio(of: ideal), ratio.isFinite, ratio > 0 else {
+      child.place(at: Point(x: bounds.x, y: bounds.y), anchor: .topLeading, proposal: proposal)
+      return
+    }
+    // The content covers the bounds, overflowing evenly where it must; under .fit the bounds are the content's size.
+    let content =
+      width >= height * ratio
+      ? Size(width: width, height: width / ratio) : fitted(height, ratio)
+    child.place(
+      at: Point(x: bounds.x + width / 2, y: bounds.y + height / 2),
+      anchor: .center,
+      proposal: ProposedViewSize(content))
+  }
+
+  /// A size `ratio` wide for each point of height that is `height` tall.
+  private func fitted(_ height: Double, _ ratio: Double) -> Size {
+    Size(width: height * ratio, height: height)
+  }
+
+  private static func ratio(of size: Size) -> Double? {
+    size.width > 0 && size.height > 0 ? size.width / size.height : nil
+  }
+}
+
+// MARK: - PositionLayout
+
+/// A layout that fills what it is proposed and places its child's center at `(x, y)` of that space, as
+/// `position(x:y:)` does. The child is proposed the space's size; where none is proposed, the layout is the child's size.
+public struct PositionLayout: Layout, Hashable, Sendable {
+  public var x: Double
+  public var y: Double
+
+  public init(x: Double, y: Double) {
+    self.x = x
+    self.y = y
+  }
+
+  public func sizeThatFits(
+    proposal: ProposedViewSize,
+    subviews: LayoutSubviews,
+    cache: inout Void
+  ) -> Size {
+    let childSize = subviews.first?.sizeThatFits(proposal) ?? Size(width: 0, height: 0)
+    return Size(
+      width: proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? childSize.width,
+      height: proposal.height.flatMap { $0.isFinite ? max(0, $0) : nil } ?? childSize.height)
+  }
+
+  public func placeSubviews(
+    in bounds: Rect,
+    proposal: ProposedViewSize,
+    subviews: LayoutSubviews,
+    cache: inout Void
+  ) {
+    guard let child = subviews.first else { return }
+    child.place(
+      at: Point(x: bounds.x + x, y: bounds.y + y), anchor: .center, proposal: proposal)
+  }
+}
+
 // MARK: - PaddingLayout
 
 /// A layout that adds edge insets around its child, subtracting the insets from the child's proposal.

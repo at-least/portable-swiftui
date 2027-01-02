@@ -13,16 +13,42 @@ public struct TextStyle: Hashable, Sendable {
   public var color: Color
   /// Extra horizontal spacing (in points; may be negative) between adjacent glyphs.
   public var letterSpacing: Double
+  /// The most lines the text is laid out in; `nil` for as many as it takes. A line cut off by it ends as
+  /// `truncationMode` says.
+  public var lineLimit: Int?
+  /// Whether the text takes the height of `lineLimit` lines where it has fewer.
+  public var reservesLineLimitSpace: Bool
+  /// Extra space, in points, between two lines it is wrapped into.
+  public var lineSpacing: Double
+  /// Where the ellipsis stands on a line cut off by `lineLimit`.
+  public var truncationMode: Text.TruncationMode
+  /// How each line is placed across the width the text is laid out in.
+  public var alignment: TextAlignment
+  /// The design of the font, as `Font.monospaced()` sets it, for the renderer to draw.
+  public var design: Font.Design
+  /// Whether the digits are drawn each as wide as the others, as `Font.monospacedDigit()` sets it, for the renderer to
+  /// draw.
+  public var monospacedDigit: Bool
 
   public init(
     families: [String], size: Double, weight: FontWeight = .regular, color: Color,
-    letterSpacing: Double = 0
+    letterSpacing: Double = 0, lineLimit: Int? = nil, reservesLineLimitSpace: Bool = false,
+    lineSpacing: Double = 0, truncationMode: Text.TruncationMode = .tail,
+    alignment: TextAlignment = .leading, design: Font.Design = .default,
+    monospacedDigit: Bool = false
   ) {
     self.families = families
     self.size = size
     self.weight = weight
     self.color = color
     self.letterSpacing = letterSpacing
+    self.lineLimit = lineLimit
+    self.reservesLineLimitSpace = reservesLineLimitSpace
+    self.lineSpacing = lineSpacing
+    self.truncationMode = truncationMode
+    self.alignment = alignment
+    self.design = design
+    self.monospacedDigit = monospacedDigit
   }
 }
 
@@ -133,7 +159,14 @@ extension DrawOp: CustomStringConvertible {
       "text \(string.debugDescription) at=(\(short(point.x)), \(short(point.y))) "
         + "width=\(short(width)) font=\(style.families) size=\(short(style.size)) "
         + "weight=\(style.weight)"
-        + "\(style.letterSpacing == 0 ? "" : " tracking=\(short(style.letterSpacing))") "
+        + "\(style.letterSpacing == 0 ? "" : " tracking=\(short(style.letterSpacing))")"
+        + "\(style.lineLimit.map { " lineLimit=\($0)" } ?? "")"
+        + "\(style.reservesLineLimitSpace ? " reservesSpace" : "")"
+        + "\(style.lineSpacing == 0 ? "" : " lineSpacing=\(short(style.lineSpacing))")"
+        + "\(style.truncationMode == .tail ? "" : " truncation=\(style.truncationMode)")"
+        + "\(style.alignment == .leading ? "" : " alignment=\(style.alignment)")"
+        + "\(style.design == .default ? "" : " design=\(style.design)")"
+        + "\(style.monospacedDigit ? " monospacedDigit" : "") "
         + "\(words(style.color))"
     case .scale(let x, let y): "scale x=\(short(x)) y=\(short(y))"
     case .rotate(let degrees): "rotate degrees=\(short(degrees))"
