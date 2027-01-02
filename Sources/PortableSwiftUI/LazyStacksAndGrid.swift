@@ -35,6 +35,15 @@ private struct GridColumn {
 
 /// The columns `items` make in `width` points, or their least widths where `width` is `nil` or not finite.
 private func resolveColumns(_ items: [GridItem], in width: Double?) -> [GridColumn] {
+  // Checked here and not at `init` alone, as `LazyVGrid.columns` can be set after it.
+  if items.isEmpty {
+    fatalError("PortableSwiftUI: LazyVGrid(columns:) was given no GridItem: wanted one or more.")
+  }
+  if let spacing = items.lazy.compactMap(\.spacing).first(where: { !$0.isFinite }) {
+    fatalError(
+      "PortableSwiftUI: GridItem(spacing: \(spacing)) in a LazyVGrid: wanted a finite spacing, or nil."
+    )
+  }
   var shared = 0
   var remaining = width.flatMap { $0.isFinite ? $0 : nil }
   for (index, item) in items.enumerated() {

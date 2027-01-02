@@ -149,7 +149,7 @@ public struct Font: Hashable, Sendable {
 
   /// This font in the system's monospaced design, of the same size and weight. `TextStyle.design` carries it to the
   /// renderer, which draws the design when it reads it; `View.monospaced(_:)` sets the design of the views inside it
-  /// apart from its font.
+  /// apart from its font, for the fonts whose design is the default one.
   public func monospaced() -> Font {
     Font(size: size, weight: weight, design: .monospaced, monospacedDigit: hasMonospacedDigits)
   }
@@ -161,7 +161,8 @@ public struct Font: Hashable, Sendable {
 
   /// The `TextStyle` a `Text` is drawn in under this font and the text modifiers of `environment`: `layout` carries
   /// what `lineLimit(_:)`, `lineSpacing(_:)`, `truncationMode(_:)` and `multilineTextAlignment(_:)` set around it, and
-  /// the design and the digits are those of this font, for the renderer to draw.
+  /// the design and the digits are those of this font, for the renderer to draw. A design this font names stays, as
+  /// none of them has a fixed-width variant to change to; the design of `layout` is that of a font of the default one.
   func resolvedTextStyle(
     defaultFamilies: [String], color: Color, tracking: Double, layout: TextLayoutOptions
   ) -> TextStyle {
@@ -171,7 +172,7 @@ public struct Font: Hashable, Sendable {
       lineLimit: layout.lineLimit, reservesLineLimitSpace: layout.reservesLineLimitSpace,
       lineSpacing: layout.lineSpacing, truncationMode: layout.truncationMode,
       alignment: layout.alignment,
-      design: layout.design == .default ? design : layout.design,
+      design: design == .default ? layout.design : design,
       monospacedDigit: hasMonospacedDigits || layout.monospacedDigit)
   }
 }

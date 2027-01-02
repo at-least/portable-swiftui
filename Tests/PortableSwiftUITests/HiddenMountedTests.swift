@@ -142,6 +142,20 @@ struct HiddenMountedTests {
     #expect(drawnStrings(in: settle(graph, surface)).contains("sheet"))
   }
 
+  @Test func `a hidden view at the root of a surface or a sheet is not read`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(Text("secret").accessibilityLabel("secret").hiddenMounted(true))
+    _ = settle(graph, surface)
+    #expect(labels(in: graph.accessibilityTree(for: surface)) == [])
+
+    let sheet = graph.addSurface(
+      Text("host").sheet(isPresented: .constant(true)) {
+        Text("secret").accessibilityLabel("secret").hiddenMounted(true)
+      })
+    _ = settle(graph, sheet)
+    #expect(!labels(in: graph.accessibilityTree(for: sheet)).contains("secret"))
+  }
+
   private func find(_ label: String, in node: AccessibilityNode) -> AccessibilityNode? {
     if node.info.label == label { return node }
     return node.children.lazy.compactMap { find(label, in: $0) }.first
