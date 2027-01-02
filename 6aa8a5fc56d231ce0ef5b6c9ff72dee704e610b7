@@ -1,0 +1,66 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53268889560
+-- Linux
+package: stage-0-probes failed after 34s: all it printed: /home/runner/.cache/one-gate/failures/gate-3488_17202b2ce0d229-8d0c426a/portable-swiftui-2027-01-02-080411-97A1.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+k 10.4 s
+gate: the standard: the rules on Swift's syntax took 17.9 s
+gate: the standard: shell took 1.9 s
+gate: the standard: the packages' settings took 10.2 s
+gate: the standard: the packages' dependencies took 22.4 s
+gate: the files meet the standard (35s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (1s)
+package: no-legacy-ui-name passed (4s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (156s)
+package: test-list passed (1s)
+package: core: its output holds no warning of its tests
+package: core: 591 tests ran, as swift test list lists them
+package: core passed (16s)
+package: components: its output holds no warning of its tests
+package: components: 491 tests ran, as swift test list lists them
+package: components passed (10s)
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 44 tests ran, as swift test list lists them
+package: swiftui passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (51s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 34s: all it printed: /home/runner/.cache/one-gate/failures/gate-3488_17202b2ce0d229-8d0c426a/portable-swiftui-2027-01-02-080411-97A1.txt
+(5511 of the 5531 lines printed are left out, 0 of them marked as a failure's)
+✘ Test anOffscreenImageReleasesItsMemory() recorded an issue at FontMemoryTests.swift:34:4: Caught error: /home/runner/work/portable-swiftui/portable-swiftui/.build/out/Products/Debug-linux-x86_64/Stage0ProbeApp offscreen-memory had not ended after 25.0 seconds; it printed:
+
+✘ Test anOffscreenImageReleasesItsMemory() failed after 25.303 seconds with 1 issue.
+↳ /// Verifies the patched `at-least/impeller-natives` release frees offscreen Vulkan thread-local caches
+↳ /// (`DisposeThreadLocalCachedResources`) instead of retaining per-image memory: unpatched Impeller kept 15-57 kB per
+↳ /// image, patched keeps 0-0.2 kB.
+↳ ///
+↳ /// The probe reports the median of its samples, so that what is kept of an image, which is in every sample, is
+↳ /// told from a transient mapping of the allocator or the driver, which is in some, and from a one-time allocation,
+↳ /// which is in one. `OffscreenMemoryProbe` of Stage0ProbeApp says how many samples of how many draws, and why a
+↳ /// sample is long: a transient mapping's bytes are the error of a sample however long it is, so of an image they are
+↳ /// fewer the longer the sample. The budget is one 4 kB page kept of each image, where the least the unpatched
+↳ /// release kept was 15 kB and the most a sample here is wrong is 1.4 kB on a GitHub runner, a third of it.
+✘ Suite FontMemoryTests failed after 25.310 seconds with 1 issue.
+↳ /// P1-1. The budgets were set before the first measurement.
+✔ Test linuxRunnerRoundTripsAndBoundsOversizedCallOutput() passed after 30.553 seconds.
+✔ Suite FileDialogTests passed after 30.562 seconds.
+✘ Test run with 250 tests in 44 suites failed after 30.564 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 250
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on 6aa8a5fc56d2, refs/notes/gate-times/linux: one-gate times compares them
