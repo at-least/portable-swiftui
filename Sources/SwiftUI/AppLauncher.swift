@@ -1,6 +1,6 @@
-internal import Foundation
+package import Foundation
 public import PortableSwiftUI
-internal import PortableSwiftUIComponents
+package import PortableSwiftUIComponents
 internal import PortableSwiftUIImpeller
 package import PortableSwiftUIPlatform
 
@@ -153,6 +153,8 @@ package final class AppLauncher {
 
   private let application: Application
   private let fontFamilies: [String]
+  /// The program's environment variables, as they were at the launch.
+  private let environment = environmentOfProgram()
   /// Where `@AppStorage` keeps the app's values: the app's file under the user's configuration, read at the launch.
   private let appStorageStore: AppStorageStore
   /// The system's clipboard, as the views of every window read and write it.
@@ -170,7 +172,8 @@ package final class AppLauncher {
     application.stopsAfterLastWindowCloses = true
     fontFamilies = families
     appStorageStore = try AppStorageStore(
-      fileURL: AppStorageStore.defaultConfigURL(appName: Self.programName))
+      fileURL: AppStorageStore.defaultConfigURL(
+        appName: Self.programName, environment: environment))
     clipboard = Clipboard(
       read: { [weak application] in application?.clipboard ?? "" },
       write: { [weak application] in application?.clipboard = $0 })
@@ -233,7 +236,7 @@ package final class AppLauncher {
   }
 
   /// The root view of a window of the app: the window's view with the app's `@AppStorage` store, the platform's file
-  /// dialogs and clipboard, and `openWindow` in its environment.
+  /// dialogs and clipboard, `openWindow` and the program's environment variables for `openURL` in its environment.
   private func appRootView<Content: View>(
     _ content: Content, openWindow: OpenWindowAction
   ) -> some View {
@@ -242,6 +245,7 @@ package final class AppLauncher {
       .environment(\.fileDialogHandler, Self.platformFileDialogHandler)
       .environment(\.clipboard, clipboard)
       .environment(\.openWindow, openWindow)
+      .environment(\.openURLSystemEnvironment, environment)
   }
 
   /// The scenes of `app`. An app that opens no window at its launch is refused.
@@ -288,7 +292,7 @@ package final class AppLauncher {
   package var frameCounts: [Int] { launchHosts.map(\.window.frameCount) }
 
   /// The platform's file dialogs for `.fileImporter` and `.fileExporter`: the xdg-desktop-portal's on Linux and
-  /// `IFileOpenDialog`/`IFileSaveDialog` on Windows, with a filter for each type that has a filename extension.
+  /// `IFileOpenDialog`/`IFileSaveDialog` on Windows, filtered as `filters(for:)` says.
   package nonisolated static var platformFileDialogHandler: FileDialogHandler {
     FileDialogHandler(
       open: { request in
@@ -298,10 +302,7 @@ package final class AppLauncher {
             canChooseDirectories: request.allowedContentTypes.contains(.folder),
             filters: filters(for: request.allowedContentTypes))
           let result = try await FileDialog.open(options)
-          return switch result {
-          case .selected(let paths): .success(paths.map { URL(filePath: $0) })
-          case .cancelled: .failure(CancellationError())
-          }
+          return openOutcome(of: result)
         } catch {
           return .failure(error)
         }
@@ -327,12 +328,31 @@ package final class AppLauncher {
       })
   }
 
-  /// A filter per type that has a filename extension, labelled by the last part of its identifier.
-  private nonisolated static func filters(for types: [UTType]) -> [FileTypeFilter] {
-    types.compactMap { type in
-      guard let fileExtension = type.preferredFilenameExtension else { return nil }
-      let label = type.identifier.split(separator: ".").last.map(String.init) ?? type.identifier
-      return FileTypeFilter(label: label, extensions: [fileExtension])
+  /// What `FileDialogHandler.open` returns for the platform's `result`. A dialog that says a file was chosen and names
+  /// none has failed.
+  package nonisolated static func openOutcome(of result: FileDialogResult) -> Result<
+    [URL], any Error
+  > {
+    switch result {
+    case .selected(let paths):
+      paths.isEmpty
+        ? .failure(FileDialogError.invalidResponse("The open dialog chose no file."))
+        : .success(paths.map { URL(filePath: $0) })
+    case .cancelled: .failure(CancellationError())
     }
+  }
+
+  /// A filter per type, of all its filename extensions, labelled by the last part of its identifier. A type without an
+  /// extension, as `.data`, may be any file, so that with one among `types` there is no filter at all: filters of the
+  /// others would hide its files. `.folder` is no type of file and is passed over.
+  package nonisolated static func filters(for types: [UTType]) -> [FileTypeFilter] {
+    var filters: [FileTypeFilter] = []
+    for type in types where type != .folder {
+      let extensions = type.allFilenameExtensions
+      guard !extensions.isEmpty else { return [] }
+      let label = type.identifier.split(separator: ".").last.map(String.init) ?? type.identifier
+      filters.append(FileTypeFilter(label: label, extensions: extensions))
+    }
+    return filters
   }
 }

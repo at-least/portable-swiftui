@@ -1,7 +1,8 @@
 import Observation
 import PortableSwiftUI
-import PortableSwiftUIComponents
 import Testing
+
+@testable import PortableSwiftUIComponents
 
 // MARK: - Helpers
 
@@ -111,10 +112,18 @@ private func samePoint(_ a: Point, _ b: Point) -> Bool {
   abs(a.x - b.x) < 1e-9 && abs(a.y - b.y) < 1e-9
 }
 
-private func hairline(_ rect: Rect, _ color: Color) -> DrawOp {
-  .innerBorder(
-    rect, cornerRadius: 0, continuous: false, width: 0.5,
-    stops: [GradientStop(color: color, location: 0), GradientStop(color: color, location: 1)])
+/// The commands of the hairline along the bottom of `strip`: a border of a rect that reaches 1 pt past its leading, top
+/// and trailing edges, clipped to the strip, so that the bottom side alone shows.
+private func hairline(_ strip: Rect, _ color: Color) -> [DrawOp] {
+  [
+    .save,
+    .clipRoundedRect(strip, cornerRadius: 0.01, continuous: false),
+    .innerBorder(
+      Rect(x: strip.x - 1, y: strip.y - 1, width: strip.width + 2, height: strip.height + 1),
+      cornerRadius: 0, continuous: false, width: 0.5,
+      stops: [GradientStop(color: color, location: 0), GradientStop(color: color, location: 1)]),
+    .restore,
+  ]
 }
 
 @MainActor
@@ -181,6 +190,59 @@ private struct SearchableBody: View {
       .frame(width: 240, height: 60)
       .searchable(text: query, placement: placement, prompt: "Filter")
       .onSubmit(of: .search) { submitted("search") }
+  }
+}
+
+@Observable
+@MainActor
+private final class Shown {
+  var isShown = true
+}
+
+/// Two texts around a third that has a tooltip and goes when `model` says so.
+@MainActor
+private struct VanishingBody: View {
+  var model: Shown
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Text("Above")
+      Group {
+        if model.isShown { Text("Middle") }
+      }
+      .help("Tip")
+      Text("Below")
+    }
+  }
+}
+
+/// Measures its one subview at `proposal` and tells `report` the size it answers with.
+private struct ProposalProbeLayout: Layout {
+  var proposal: ProposedViewSize
+  var report: @MainActor (Size) -> Void
+
+  func sizeThatFits(
+    proposal _: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
+  ) -> Size {
+    let size = subviews.first?.sizeThatFits(proposal) ?? Size(width: 0, height: 0)
+    MainActor.assumeIsolated { report(size) }
+    return Size(width: 0, height: 0)
+  }
+
+  func placeSubviews(
+    in bounds: Rect, proposal _: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
+  ) {}
+}
+
+@MainActor
+private struct ProposalProbe<Content: View>: View {
+  var proposal: ProposedViewSize
+  var report: @MainActor (Size) -> Void
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    LayoutModifierView(
+      content: content, layout: ProposalProbeLayout(proposal: proposal, report: report))
   }
 }
 
@@ -259,8 +321,8 @@ struct ToolbarTooltipSearchableTests {
     #expect(bodyText < stripFill)
     #expect(stripFill < textIndex("Title", in: ops) ?? -1)
     #expect(
-      ops.contains(hairline(Rect(x: 0, y: 37.5, width: 300, height: 0.5), theme.colors.separator)),
-      "the 0.5 pt hairline along the strip's bottom edge")
+      containsRun(ops, hairline(strip, theme.colors.separator)),
+      "the hairline along the strip's bottom edge")
     // The symbols are drawn where their buttons are, in the theme's primary label color, the title too.
     #expect(
       containsRun(
@@ -486,7 +548,7 @@ struct ToolbarTooltipSearchableTests {
     let theme = SequoiaTheme.light
 
     // The strip 34 pt tall over the window background: the field 10 pt from its sides and 6 pt from its top and
-    // bottom, 22 pt as a regular field; the content under the strip; a 0.5 pt hairline along the strip's bottom.
+    // bottom, 22 pt as a regular field; the content under the strip; a hairline along the strip's bottom.
     let strip = try #require(findNode("Search strip", in: tree)).info.bounds
     let field = try #require(findNode("Filter", in: tree)).info.bounds
     #expect(strip == Rect(x: 0, y: 0, width: 240, height: 34))
@@ -498,7 +560,7 @@ struct ToolbarTooltipSearchableTests {
         == Rect(x: 92.7, y: 55.5, width: 54.6, height: 17))
     #expect(rectFills(of: theme.colors.windowBackground, in: ops) == [strip])
     #expect(
-      ops.contains(hairline(Rect(x: 0, y: 33.5, width: 240, height: 0.5), theme.colors.separator)))
+      containsRun(ops, hairline(strip, theme.colors.separator)))
     #expect(textPoint("Filter", in: ops) != nil, "the prompt shows while the query is empty")
 
     // The field is the SearchField: a click focuses it, typed text reaches the binding, Return submits on
@@ -549,7 +611,180 @@ struct ToolbarTooltipSearchableTests {
         == Rect(x: 92.7, y: 59.5, width: 54.6, height: 17))
     #expect(rectFills(of: theme.colors.surfaceElevated, in: ops) == [strip])
     #expect(
-      ops.contains(hairline(Rect(x: 0, y: 37.5, width: 240, height: 0.5), theme.colors.separator)))
+      containsRun(ops, hairline(strip, theme.colors.separator)))
+  }
+
+  @Test func `help lays out every view of a Group, and the bubble under all of them`() throws {
+    let size = Size(width: 200, height: 100)
+    let plain = ViewGraph()
+    let plainSurface = plain.addSurface(
+      VStack {
+        Group {
+          Text("First")
+          Text("Second")
+        }
+      }, environment: themed(.light))
+    _ = plain.render(surface: plainSurface, in: size)
+    let plainTree = try #require(plain.accessibilityTree(for: plainSurface))
+
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Group {
+        Text("First")
+        Text("Second")
+      }.help("Tip"), environment: themed(.light))
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let first = try #require(findNode("First", in: tree)).info.bounds
+    let second = try #require(findNode("Second", in: tree)).info.bounds
+    // The two stacked as a `VStack` stacks them.
+    #expect(first == findNode("First", in: plainTree)?.info.bounds)
+    #expect(second == findNode("Second", in: plainTree)?.info.bounds)
+
+    hover(graph, surface: surface, at: center(of: first))
+    let hovered = graph.render(surface: surface, in: size)
+    let hoveredTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(findNode("First", in: hoveredTree)?.info.bounds == first)
+    #expect(findNode("Second", in: hoveredTree)?.info.bounds == second)
+    let bubble = try #require(findNode("Tooltip", in: hoveredTree)).info.bounds
+    #expect(abs(bubble.y - (second.maxY + 4)) < 1e-9)
+    #expect(bubble.height == 22)
+    #expect(textPoint("Tip", in: hovered) != nil)
+  }
+
+  @Test func `help over content that goes leaves no room behind, the bubble's size included`()
+    throws
+  {
+    let size = Size(width: 200, height: 100)
+    let model = Shown()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(VanishingBody(model: model), environment: themed(.light))
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let middle = try #require(findNode("Middle", in: tree)).info.bounds
+    hover(graph, surface: surface, at: center(of: middle))
+    let hovered = graph.render(surface: surface, in: size)
+    #expect(textPoint("Tip", in: hovered) != nil)
+
+    model.isShown = false
+    _ = graph.render(surface: surface, in: size)
+    // The view under the pointer is told it left as that render ends, and the next one shows it.
+    _ = graph.render(surface: surface, in: size)
+    let after = try #require(graph.accessibilityTree(for: surface))
+    let above = try #require(findNode("Above", in: after)).info.bounds
+    let below = try #require(findNode("Below", in: after)).info.bounds
+    #expect(above.maxY == below.y)
+    #expect(findNode("Tooltip", in: after) == nil)
+  }
+
+  @Test func `of nested help, the innermost under the pointer alone shows its tooltip`() throws {
+    let size = Size(width: 200, height: 100)
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 10) {
+        Text("Both").help("Inner")
+        Text("Outer only")
+      }.help("Outer"), environment: themed(.light))
+    let idle = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let both = try #require(findNode("Both", in: tree)).info.bounds
+    let outerOnly = try #require(findNode("Outer only", in: tree)).info.bounds
+    func shown(at point: Point) -> [String] {
+      hover(graph, surface: surface, at: point)
+      let ops = graph.render(surface: surface, in: size)
+      return ["Inner", "Outer"].filter { textPoint($0, in: ops) != nil }
+    }
+    #expect(shown(at: center(of: both)) == ["Inner"])
+    #expect(shown(at: center(of: outerOnly)) == ["Outer"])
+    #expect(shown(at: center(of: both)) == ["Inner"])
+    _ = graph.sendPointerEvent(surface: surface, .leave)
+    #expect(graph.render(surface: surface, in: size) == idle)
+
+    // Three on one view: the innermost.
+    let triple = ViewGraph()
+    let tripleSurface = triple.addSurface(
+      Text("Nested").help("Inner").help("Middle").help("Outer"), environment: themed(.light))
+    _ = triple.render(surface: tripleSurface, in: size)
+    hover(triple, surface: tripleSurface, at: Point(x: 100, y: 50))
+    let ops = triple.render(surface: tripleSurface, in: size)
+    #expect(["Inner", "Middle", "Outer"].filter { textPoint($0, in: ops) != nil } == ["Inner"])
+    let tripleTree = try #require(triple.accessibilityTree(for: tripleSurface))
+    #expect(allLabels(tripleTree).filter { $0 == "Tooltip" }.count == 1)
+
+    // An inner `.help` of no text shows nothing, so the outer one shows.
+    let blank = ViewGraph()
+    let blankSurface = blank.addSurface(
+      Text("Nested").help("").help("Outer"), environment: themed(.light))
+    _ = blank.render(surface: blankSurface, in: size)
+    hover(blank, surface: blankSurface, at: Point(x: 100, y: 50))
+    let blankOps = blank.render(surface: blankSurface, in: size)
+    #expect(textPoint("Outer", in: blankOps) != nil)
+  }
+
+  @Test func `searchable pins its strip to the top over content shorter than the surface`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      SearchableBody(query: .constant(""), placement: .automatic, submitted: { _ in }),
+      environment: themed(.light))
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(
+      try #require(findNode("Search strip", in: tree)).info.bounds
+        == Rect(x: 0, y: 0, width: 240, height: 34))
+    #expect(
+      try #require(findNode("Content", in: tree)).info.bounds
+        == Rect(x: 92.7, y: 55.5, width: 54.6, height: 17))
+  }
+
+  @Test(arguments: [-Double.infinity, .nan, -10])
+  func `the toolbar layouts answer a proposal that is no length with a finite size`(value: Double)
+    throws
+  {
+    let graph = ViewGraph()
+    var sizes: [Size] = []
+    let surface = graph.addSurface(
+      ProposalProbe(
+        proposal: ProposedViewSize(width: value, height: value), report: { sizes.append($0) }
+      ) {
+        Text("Body").toolbar { Text("Add") }
+      }, environment: themed(.light))
+    _ = graph.render(surface: surface, in: Size(width: 200, height: 100))
+    let size = try #require(sizes.last)
+    #expect(size.width.isFinite)
+    #expect(size.width >= 0)
+    #expect(size.height.isFinite)
+    #expect(size.height >= 0)
+  }
+
+  @Test func `the toolbar layouts take an infinite proposal, the strip still 38 pt tall`() throws {
+    let infinite = ProposedViewSize(width: .infinity, height: .infinity)
+    let graph = ViewGraph()
+    var whole: [Size] = []
+    var strip: [Size] = []
+    let surface = graph.addSurface(
+      VStack {
+        ProposalProbe(proposal: infinite, report: { whole.append($0) }) {
+          Text("Body").toolbar { Text("Add") }
+        }
+        ProposalProbe(proposal: infinite, report: { strip.append($0) }) {
+          LayoutModifierView(content: Text("Add"), layout: ToolbarItemsLayout())
+        }
+      }, environment: themed(.light))
+    _ = graph.render(surface: surface, in: Size(width: 200, height: 100))
+    #expect(whole.last == Size(width: .infinity, height: .infinity))
+    #expect(strip.last == Size(width: .infinity, height: 38))
+  }
+
+  @Test(arguments: [0.0, 20, 38, 100])
+  func `a toolbar strip is no taller than the bounds it is placed in`(height: Double) throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Text("Body").toolbar { Text("Add") }, environment: themed(.light))
+    _ = graph.render(surface: surface, in: Size(width: 200, height: height))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let strip = try #require(findNode("Toolbar", in: tree)).info.bounds
+    #expect(strip.height == min(38, height))
+    #expect(strip.width == 200)
   }
 
   @Test

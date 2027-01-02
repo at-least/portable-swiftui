@@ -4,7 +4,8 @@ public import PortableSwiftUI
 // MARK: - OpenURLAction
 
 /// What opens a URL, as `EnvironmentValues.openURL` holds it: a handler that takes the URL, drops it, or leaves it to the
-/// system, which opens `http`, `https` and `mailto` URLs alone.
+/// system, which opens `http`, `https` and `mailto` URLs alone. On Windows the system opens one only for an action read
+/// from `EnvironmentValues.openURL` in a window of an `App`, which gives it the program's environment variables.
 public struct OpenURLAction: Sendable {
   public enum Result: Hashable, Sendable {
     /// The handler opened the URL itself.
@@ -17,17 +18,23 @@ public struct OpenURLAction: Sendable {
 
   private let handler: @MainActor @Sendable (URL) -> Result
   /// What opens a URL the handler leaves to the system, and says whether it did.
-  private let system: @MainActor @Sendable (URL, @escaping @MainActor (Bool) -> Void) -> Void
+  private let system: System
+  /// The environment variables `system` is given: `EnvironmentValues.openURL` fills them in from
+  /// `openURLSystemEnvironment`, so that an action of an app's own has them too.
+  var systemEnvironment: [String: String] = [:]
+
+  typealias System =
+    @MainActor @Sendable (URL, [String: String], @escaping @MainActor (Bool) -> Void) -> Void
 
   public init(handler: @escaping @MainActor @Sendable (URL) -> Result) {
-    self.init(handler: handler) { url, completion in
-      SystemURLOpener.shared.open(url, completion: completion)
+    self.init(handler: handler) { url, environment, completion in
+      SystemURLOpener.shared.open(url, environment: environment, completion: completion)
     }
   }
 
   init(
     handler: @escaping @MainActor @Sendable (URL) -> Result,
-    system: @escaping @MainActor @Sendable (URL, @escaping @MainActor (Bool) -> Void) -> Void
+    system: @escaping System
   ) {
     self.handler = handler
     self.system = system
@@ -45,7 +52,7 @@ public struct OpenURLAction: Sendable {
     switch handler(url) {
     case .handled: completion(true)
     case .discarded: completion(false)
-    case .systemAction: system(url, completion)
+    case .systemAction: system(url, systemEnvironment, completion)
     }
   }
 }
@@ -83,10 +90,12 @@ final class SystemURLOpener {
   }
 
   /// The program that opens `url` and its arguments. On Windows it is not `cmd /c start`, which reads `&`, `|` and `^`
-  /// of a URL as its own. `nil` where Windows does not say where its programs are.
-  static func command(for url: URL) -> (executable: URL, arguments: [String])? {
+  /// of a URL as its own. `nil` where `environment` does not say, as `SystemRoot`, where Windows has its programs.
+  static func command(
+    for url: URL, environment: [String: String]
+  ) -> (executable: URL, arguments: [String])? {
     #if os(Windows)
-      guard let root = processEnvironment()["SystemRoot"] else { return nil }
+      guard let root = environment["SystemRoot"] else { return nil }
       return (
         URL(filePath: "\(root)\\System32\\rundll32.exe"),
         ["url.dll,FileProtocolHandler", url.absoluteString]
@@ -96,15 +105,18 @@ final class SystemURLOpener {
     #endif
   }
 
-  func open(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
+  func open(
+    _ url: URL, environment: [String: String], completion: @escaping @MainActor (Bool) -> Void
+  ) {
     if let reason = Self.refusal(of: url) {
       report("\(String(reflecting: url.absoluteString)) was not opened: \(reason)")
       completion(false)
       return
     }
-    guard let command = Self.command(for: url) else {
+    guard let command = Self.command(for: url, environment: environment) else {
       report(
-        "\(String(reflecting: url.absoluteString)) was not opened: set SystemRoot to the Windows folder"
+        "\(String(reflecting: url.absoluteString)) was not opened: openURL was given no SystemRoot; call the action read "
+          + "from @Environment(\\.openURL) in a window of an App whose environment has SystemRoot"
       )
       completion(false)
       return
@@ -155,10 +167,26 @@ private struct OpenURLKey: EnvironmentKey {
   static let defaultValue = OpenURLAction { _ in .systemAction }
 }
 
+@MainActor
+private struct OpenURLSystemEnvironmentKey: EnvironmentKey {
+  static let defaultValue: [String: String] = [:]
+}
+
 extension EnvironmentValues {
+  /// The environment variables the system's opening of a URL reads: none where nothing put them. `AppLauncher` puts the
+  /// process's in the environment of its windows, and Windows needs `SystemRoot` among them.
+  package var openURLSystemEnvironment: [String: String] {
+    get { self[OpenURLSystemEnvironmentKey.self] }
+    set { self[OpenURLSystemEnvironmentKey.self] = newValue }
+  }
+
   /// What `Link` opens its destination with: the system where nothing put another.
   public var openURL: OpenURLAction {
-    get { self[OpenURLKey.self] }
+    get {
+      var action = self[OpenURLKey.self]
+      action.systemEnvironment = openURLSystemEnvironment
+      return action
+    }
     set { self[OpenURLKey.self] = newValue }
   }
 }

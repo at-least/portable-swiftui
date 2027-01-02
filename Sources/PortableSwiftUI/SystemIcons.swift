@@ -88,61 +88,62 @@ public enum SystemIcons: Sendable {
     case speakerSlashFill = "speaker.slash.fill"
 
     /// The commands that draw this symbol in the frame of `brush`.
-    func drawOps(with b: IconBrush) -> [DrawOp] {
+    func drawOps(with brush: IconBrush) -> [DrawOp] {
       let s = IconBrush.stroke
       switch self {
       case .magnifyingglass:
-        return b.magnifyingGlass()
+        return brush.magnifyingGlass()
       case .plus:
-        return b.cross(
+        return brush.cross(
           first: (u(0.5, 0.1), u(0.5, 0.9)), second: (u(0.1, 0.5), u(0.9, 0.5)), width: s)
       case .minus:
-        return b.bar(from: u(0.1, 0.5), to: u(0.9, 0.5), width: s)
+        return brush.bar(from: u(0.1, 0.5), to: u(0.9, 0.5), width: s)
       case .xmark:
-        return b.cross(
+        return brush.cross(
           first: (u(0.16, 0.16), u(0.84, 0.84)), second: (u(0.84, 0.16), u(0.16, 0.84)), width: s)
       case .xmarkCircleFill:
-        return b.diskKnockedOutByCross(
+        return brush.diskKnockedOutByCross(
           center: u(0.5, 0.5), diameter: 0.94, halfLength: 0.28, bandWidth: 0.13)
       case .checkmark:
-        return b.polyline([u(0.12, 0.53), u(0.38, 0.79), u(0.88, 0.24)], width: s)
+        return brush.polyline([u(0.12, 0.53), u(0.38, 0.79), u(0.88, 0.24)], width: s)
       case .checkmarkCircleFill:
-        return b.diskKnockedOutByCheckmark(
+        return brush.diskKnockedOutByCheckmark(
           center: u(0.5, 0.5), diameter: 0.94, start: u(0.27, 0.51), vertex: u(0.43, 0.68),
           end: u(0.74, 0.31), bandWidth: 0.13)
       case .chevronLeft:
-        return b.polyline([u(0.63, 0.16), u(0.3, 0.5), u(0.63, 0.84)], width: s)
+        return brush.polyline([u(0.63, 0.16), u(0.3, 0.5), u(0.63, 0.84)], width: s)
       case .chevronRight:
-        return b.polyline([u(0.37, 0.16), u(0.7, 0.5), u(0.37, 0.84)], width: s)
+        return brush.polyline([u(0.37, 0.16), u(0.7, 0.5), u(0.37, 0.84)], width: s)
       case .chevronUp:
-        return b.polyline([u(0.16, 0.63), u(0.5, 0.3), u(0.84, 0.63)], width: s)
+        return brush.polyline([u(0.16, 0.63), u(0.5, 0.3), u(0.84, 0.63)], width: s)
       case .chevronDown:
-        return b.polyline([u(0.16, 0.37), u(0.5, 0.7), u(0.84, 0.37)], width: s)
+        return brush.polyline([u(0.16, 0.37), u(0.5, 0.7), u(0.84, 0.37)], width: s)
       case .ellipsis:
-        return [u(0.17, 0.5), u(0.5, 0.5), u(0.83, 0.5)].map { b.dot(at: $0, diameter: 0.17) }
+        return [u(0.17, 0.5), u(0.5, 0.5), u(0.83, 0.5)].map { brush.dot(at: $0, diameter: 0.17) }
       case .sidebarLeft:
         return [
-          b.strokeRoundRect(x: 0.08, y: 0.14, width: 0.84, height: 0.72, radius: 0.14, lineWidth: s)
-        ] + b.squareBar(from: u(0.38, 0.14 + s), to: u(0.38, 0.86 - s), width: s)
+          brush.strokeRoundRect(
+            x: 0.08, y: 0.14, width: 0.84, height: 0.72, radius: 0.14, lineWidth: s)
+        ] + brush.squareBar(from: u(0.38, 0.14 + s), to: u(0.38, 0.86 - s), width: s)
       case .trash:
-        return b.trash()
+        return brush.trash()
       case .folder:
-        return b.strokedPath(
+        return brush.strokedPath(
           [
             u(0.49, 0.26), u(0.92, 0.26), u(0.92, 0.84), u(0.08, 0.84), u(0.08, 0.14),
             u(0.42, 0.14),
           ],
           width: s, closed: true)
       case .doc, .docText:
-        var ops = b.strokedPath(
+        var ops = brush.strokedPath(
           [u(0.24, 0.08), u(0.58, 0.08), u(0.76, 0.26), u(0.76, 0.92), u(0.24, 0.92)], width: s,
           closed: true)
-        ops += b.squareBar(from: u(0.58, 0.08 + s), to: u(0.58, 0.26 - s), width: s)
-        ops += b.squareBar(from: u(0.58 - s / 2, 0.26), to: u(0.76 - s, 0.26), width: s)
+        ops += brush.squareBar(from: u(0.58, 0.08 + s), to: u(0.58, 0.26 - s), width: s)
+        ops += brush.squareBar(from: u(0.58 - s / 2, 0.26), to: u(0.76 - s, 0.26), width: s)
         if self == .docText {
-          ops += b.bar(from: u(0.34, 0.44), to: u(0.66, 0.44), width: s)
-          ops += b.bar(from: u(0.34, 0.56), to: u(0.66, 0.56), width: s)
-          ops += b.bar(from: u(0.34, 0.68), to: u(0.6, 0.68), width: s)
+          ops += brush.bar(from: u(0.34, 0.44), to: u(0.66, 0.44), width: s)
+          ops += brush.bar(from: u(0.34, 0.56), to: u(0.66, 0.56), width: s)
+          ops += brush.bar(from: u(0.34, 0.68), to: u(0.6, 0.68), width: s)
         }
         return ops
       case .gear, .gearshape:
@@ -152,125 +153,132 @@ public enum SystemIcons: Sendable {
           let direction = u(cosine(angle), sine(angle))
           let root = u(0.5 + 0.32 * direction.x, 0.5 + 0.32 * direction.y)
           if self == .gear {
-            return b.squareBar(
+            return brush.squareBar(
               from: root, to: u(0.5 + 0.5 * direction.x, 0.5 + 0.5 * direction.y), width: 0.13)
           }
           // A round tooth runs into the ring and is cut at the ring's rim.
-          return b.clipped(
+          return brush.clipped(
             [
-              b.halfPlane(
+              brush.halfPlane(
                 at: root, perpendicularTo: direction,
                 keeping: u(0.5 + 0.6 * direction.x, 0.5 + 0.6 * direction.y))
             ],
-            b.bar(
+            brush.bar(
               from: u(0.5 + 0.29 * direction.x, 0.5 + 0.29 * direction.y),
               to: u(0.5 + 0.48 * direction.x, 0.5 + 0.48 * direction.y), width: 0.18))
         }
-        return teeth.flatMap { $0 } + [b.ring(at: u(0.5, 0.5), diameter: 0.64, width: 0.2)]
+        return teeth.flatMap { $0 } + [brush.ring(at: u(0.5, 0.5), diameter: 0.64, width: 0.2)]
       case .arrowClockwise:
-        return b.circularArrow()
+        return brush.circularArrow()
       case .arrowCounterclockwise:
-        return b.mirroredHorizontally().circularArrow()
+        return brush.mirroredHorizontally().circularArrow()
       case .squareAndArrowUp, .squareAndArrowDown:
-        var ops = b.squareWithOpenTop()
+        var ops = brush.squareWithOpenTop()
         if self == .squareAndArrowUp {
-          ops += b.arrow(through: u(0.5, 0.12), from: u(0.5, 0.64), width: s)
+          ops += brush.arrow(through: u(0.5, 0.12), from: u(0.5, 0.64), width: s)
         } else {
-          ops += b.arrow(through: u(0.5, 0.62), from: u(0.5, 0.1), width: s)
+          ops += brush.arrow(through: u(0.5, 0.62), from: u(0.5, 0.1), width: s)
         }
         return ops
       case .externaldrive:
         return [
-          b.strokeRoundRect(x: 0.04, y: 0.3, width: 0.92, height: 0.44, radius: 0.14, lineWidth: s)
-        ] + b.bar(from: u(0.7, 0.6), to: u(0.86, 0.6), width: s)
+          brush.strokeRoundRect(
+            x: 0.04, y: 0.3, width: 0.92, height: 0.44, radius: 0.14, lineWidth: s)
+        ] + brush.bar(from: u(0.7, 0.6), to: u(0.86, 0.6), width: s)
       case .clock:
-        return [b.ring(at: u(0.5, 0.5), diameter: 0.92, width: s)]
-          + b.bar(from: u(0.5, 0.5), to: u(0.5, 0.24), width: s)
-          + b.clipped(
-            [b.halfPlane(at: u(0.5 + s / 2, 0.5), perpendicularTo: u(1, 0), keeping: u(0.9, 0.5))],
-            b.bar(from: u(0.5, 0.5), to: u(0.7, 0.5), width: s))
+        return [brush.ring(at: u(0.5, 0.5), diameter: 0.92, width: s)]
+          + brush.bar(from: u(0.5, 0.5), to: u(0.5, 0.24), width: s)
+          + brush.clipped(
+            [
+              brush.halfPlane(
+                at: u(0.5 + s / 2, 0.5), perpendicularTo: u(1, 0), keeping: u(0.9, 0.5))
+            ],
+            brush.bar(from: u(0.5, 0.5), to: u(0.7, 0.5), width: s))
       case .tablecells:
         let row = 0.68 / 3
         return [
-          b.strokeRoundRect(x: 0.08, y: 0.16, width: 0.84, height: 0.68, radius: 0.1, lineWidth: s)
-        ] + b.squareBar(from: u(0.5, 0.16 + s), to: u(0.5, 0.84 - s), width: s)
+          brush.strokeRoundRect(
+            x: 0.08, y: 0.16, width: 0.84, height: 0.68, radius: 0.1, lineWidth: s)
+        ] + brush.squareBar(from: u(0.5, 0.16 + s), to: u(0.5, 0.84 - s), width: s)
           + [0.16 + row, 0.16 + row * 2].flatMap { y in
-            b.squareBar(from: u(0.08 + s, y), to: u(0.92 - s, y), width: s)
+            brush.squareBar(from: u(0.08 + s, y), to: u(0.92 - s, y), width: s)
           }
       case .terminal:
         return [
-          b.strokeRoundRect(x: 0.06, y: 0.16, width: 0.88, height: 0.68, radius: 0.1, lineWidth: s)
-        ] + b.polyline([u(0.24, 0.34), u(0.4, 0.5), u(0.24, 0.66)], width: s)
-          + b.bar(from: u(0.5, 0.66), to: u(0.74, 0.66), width: s)
+          brush.strokeRoundRect(
+            x: 0.06, y: 0.16, width: 0.88, height: 0.68, radius: 0.1, lineWidth: s)
+        ] + brush.polyline([u(0.24, 0.34), u(0.4, 0.5), u(0.24, 0.66)], width: s)
+          + brush.bar(from: u(0.5, 0.66), to: u(0.74, 0.66), width: s)
       case .hammer:
-        return b.hammer()
+        return brush.hammer()
       case .wrench:
-        return b.wrench()
+        return brush.wrench()
       case .infoCircle:
         return [
-          b.ring(at: u(0.5, 0.5), diameter: 0.92, width: s),
-          b.dot(at: u(0.5, 0.29), diameter: 0.13),
-        ] + b.bar(from: u(0.5, 0.43), to: u(0.5, 0.72), width: s)
+          brush.ring(at: u(0.5, 0.5), diameter: 0.92, width: s),
+          brush.dot(at: u(0.5, 0.29), diameter: 0.13),
+        ] + brush.bar(from: u(0.5, 0.43), to: u(0.5, 0.72), width: s)
       case .exclamationmarkTriangle:
-        return b.roundedOutline(
+        return brush.roundedOutline(
           [u(0.5, 0.08), u(0.94, 0.88), u(0.06, 0.88)], radius: 0.1, width: s)
-          + [b.dot(at: u(0.5, 0.44), diameter: 0.13)]
-          + b.bar(from: u(0.5, 0.56), to: u(0.5, 0.76), width: s)
+          + brush.bar(from: u(0.5, 0.38), to: u(0.5, 0.58), width: s)
+          + [brush.dot(at: u(0.5, 0.72), diameter: 0.13)]
       case .person:
-        return [b.dot(at: u(0.5, 0.26), diameter: 0.3)]
-          + b.clipped(
+        return [brush.dot(at: u(0.5, 0.26), diameter: 0.3)]
+          + brush.clipped(
             x: 0, y: 0, width: 1, height: 0.92,
-            [b.fillRoundRect(x: 0.16, y: 0.58, width: 0.68, height: 0.68, radius: 0.34)])
+            [brush.fillRoundRect(x: 0.16, y: 0.58, width: 0.68, height: 0.68, radius: 0.34)])
       case .lock:
-        return b.lock()
+        return brush.lock()
       case .key:
-        return [b.ring(at: u(0.26, 0.5), diameter: 0.42, width: 0.13)]
-          + b.squareBar(from: u(0.47, 0.5), to: u(0.92, 0.5), width: 0.1)
-          + b.squareBar(from: u(0.76, 0.55), to: u(0.76, 0.68), width: 0.1)
-          + b.squareBar(from: u(0.88, 0.55), to: u(0.88, 0.68), width: 0.1)
+        return [brush.ring(at: u(0.26, 0.5), diameter: 0.42, width: 0.13)]
+          + brush.squareBar(from: u(0.47, 0.5), to: u(0.92, 0.5), width: 0.1)
+          + brush.squareBar(from: u(0.76, 0.55), to: u(0.76, 0.68), width: 0.1)
+          + brush.squareBar(from: u(0.88, 0.55), to: u(0.88, 0.68), width: 0.1)
       case .eye:
-        return b.eye()
+        return brush.eye()
       case .eyeSlash:
-        return b.eye() + b.bar(from: u(0.1, 0.9), to: u(0.9, 0.1), width: s)
+        return brush.eye() + brush.bar(from: u(0.1, 0.9), to: u(0.9, 0.1), width: s)
       case .star:
-        return b.roundedOutline(Self.starVertices(outer: 0.48, inner: 0.2), radius: 0.03, width: s)
+        return brush.roundedOutline(
+          Self.starVertices(outer: 0.48, inner: 0.2), radius: 0.03, width: s)
       case .starFill:
         // The star is the pentagon of its notches and a triangle on each of the pentagon's sides.
         let points = Self.starVertices(outer: 0.48, inner: 0.2)
-        return b.polygon(stride(from: 1, to: 10, by: 2).map { points[$0] })
+        return brush.polygon(stride(from: 1, to: 10, by: 2).map { points[$0] })
           + (0..<5).flatMap { k in
-            b.polygon([points[2 * k + 1], points[(2 * k + 2) % 10], points[(2 * k + 3) % 10]])
+            brush.polygon([points[2 * k + 1], points[(2 * k + 2) % 10], points[(2 * k + 3) % 10]])
           }
       case .line3HorizontalDecreaseCircle:
-        return [b.ring(at: u(0.5, 0.5), diameter: 0.92, width: s)]
-          + b.bar(from: u(0.28, 0.37), to: u(0.72, 0.37), width: s)
-          + b.bar(from: u(0.34, 0.5), to: u(0.66, 0.5), width: s)
-          + b.bar(from: u(0.4, 0.63), to: u(0.6, 0.63), width: s)
+        return [brush.ring(at: u(0.5, 0.5), diameter: 0.92, width: s)]
+          + brush.bar(from: u(0.28, 0.37), to: u(0.72, 0.37), width: s)
+          + brush.bar(from: u(0.34, 0.5), to: u(0.66, 0.5), width: s)
+          + brush.bar(from: u(0.4, 0.63), to: u(0.6, 0.63), width: s)
       case .sliderHorizontal3:
         return [(0.25, 0.6), (0.5, 0.4), (0.75, 0.65)].flatMap { y, knob in
-          b.sliderRow(at: y, knobAt: knob, width: s)
+          brush.sliderRow(at: y, knobAt: knob, width: s)
         }
       case .playFill:
-        return b.polygon([u(0.2, 0.08), u(0.9, 0.5), u(0.2, 0.92)])
+        return brush.polygon([u(0.2, 0.08), u(0.9, 0.5), u(0.2, 0.92)])
       case .pauseFill:
         return [
-          b.fillRoundRect(x: 0.2, y: 0.1, width: 0.24, height: 0.8, radius: 0.06),
-          b.fillRoundRect(x: 0.56, y: 0.1, width: 0.24, height: 0.8, radius: 0.06),
+          brush.fillRoundRect(x: 0.2, y: 0.1, width: 0.24, height: 0.8, radius: 0.06),
+          brush.fillRoundRect(x: 0.56, y: 0.1, width: 0.24, height: 0.8, radius: 0.06),
         ]
       case .stopFill:
-        return [b.fillRoundRect(x: 0.14, y: 0.14, width: 0.72, height: 0.72, radius: 0.1)]
+        return [brush.fillRoundRect(x: 0.14, y: 0.14, width: 0.72, height: 0.72, radius: 0.1)]
       case .backwardFill, .forwardFill:
-        let brush = self == .forwardFill ? b.mirroredHorizontally() : b
-        return brush.polygon([u(0.48, 0.1), u(0.48, 0.9), u(0.06, 0.5)])
-          + brush.polygon([u(0.94, 0.1), u(0.94, 0.9), u(0.52, 0.5)])
+        let facing = self == .forwardFill ? brush.mirroredHorizontally() : brush
+        return facing.polygon([u(0.48, 0.1), u(0.48, 0.9), u(0.06, 0.5)])
+          + facing.polygon([u(0.94, 0.1), u(0.94, 0.9), u(0.52, 0.5)])
       case .speakerWave2Fill, .speakerSlashFill:
-        var ops = [b.fillRoundRect(x: 0.08, y: 0.36, width: 0.24, height: 0.28, radius: 0)]
-        ops += b.polygon([u(0.32, 0.36), u(0.58, 0.12), u(0.58, 0.88), u(0.32, 0.64)])
+        var ops = [brush.fillRoundRect(x: 0.08, y: 0.36, width: 0.24, height: 0.28, radius: 0)]
+        ops += brush.polygon([u(0.32, 0.36), u(0.58, 0.12), u(0.58, 0.88), u(0.32, 0.64)])
         if self == .speakerWave2Fill {
-          ops += b.arc(at: u(0.6, 0.5), diameter: 0.4, width: s, from: -50, span: 100)
-          ops += b.arc(at: u(0.6, 0.5), diameter: 0.72, width: s, from: -45, span: 90)
+          ops += brush.arc(at: u(0.6, 0.5), diameter: 0.4, width: s, from: -50, span: 100)
+          ops += brush.arc(at: u(0.6, 0.5), diameter: 0.72, width: s, from: -45, span: 90)
         } else {
-          ops += b.bar(from: u(0.62, 0.84), to: u(0.94, 0.16), width: s)
+          ops += brush.bar(from: u(0.62, 0.84), to: u(0.94, 0.16), width: s)
         }
         return ops
       }
@@ -286,110 +294,6 @@ public enum SystemIcons: Sendable {
       }
     }
   }
-}
-
-// MARK: - Trigonometry
-
-/// Sine, cosine, tangent and arc tangent of an angle in degrees, in Swift alone: PortableSwiftUI imports no C
-/// mathematics. Each is exact to a unit in the last place of what the libm functions give for the angles a symbol
-/// uses, and exact for the quarter turns.
-private enum Trigonometry {
-  /// The tangent of 22.5 degrees, past which the arc tangent series is given a smaller argument.
-  private static let tangentOfEighthTurn = 0.41421356237309503
-  /// The tangent of 67.5 degrees, past which the arc tangent is taken from that of the reciprocal.
-  private static let tangentOfThreeQuarterTurns = 2.414213562373095
-
-  /// Reduces `degrees` to `radians` in `[-pi / 4, pi / 4]` and the quarter turns `quarters` beyond it.
-  private static func reduce(_ degrees: Double) -> (radians: Double, quarters: Int) {
-    let radians = degrees * Double.pi / 180
-    let quarters = Int((radians * 2 / Double.pi).rounded(.toNearestOrAwayFromZero))
-    return (radians - Double(quarters) * Double.pi / 2, ((quarters % 4) + 4) % 4)
-  }
-
-  /// The sine and cosine of `radians` in `[-pi / 4, pi / 4]`, by their series through the seventeenth power, each
-  /// evaluated from its highest term down.
-  private static func sineCosine(of radians: Double) -> (sine: Double, cosine: Double) {
-    let square = radians * radians
-    var sineSeries = 1 / Double(factorial(17))
-    var cosineSeries = 1 / Double(factorial(16))
-    for order in stride(from: 8, through: 1, by: -1) {
-      sineSeries = 1 / Double(factorial(2 * order - 1)) - square * sineSeries
-      cosineSeries = 1 / Double(factorial(2 * order - 2)) - square * cosineSeries
-    }
-    return (radians * sineSeries, cosineSeries)
-  }
-
-  static func sine(_ degrees: Double) -> Double {
-    let (sine, _) = sineCosine(degrees)
-    return sine + 0
-  }
-
-  static func cosine(_ degrees: Double) -> Double {
-    let (_, cosine) = sineCosine(degrees)
-    return cosine + 0
-  }
-
-  /// The tangent of `degrees`, which lies strictly between -90 and 90.
-  static func tangent(_ degrees: Double) -> Double {
-    let (sine, cosine) = sineCosine(degrees)
-    return sine / cosine
-  }
-
-  private static func sineCosine(_ degrees: Double) -> (sine: Double, cosine: Double) {
-    let (radians, quarters) = reduce(degrees)
-    let (sine, cosine) = sineCosine(of: radians)
-    switch quarters {
-    case 1: return (cosine, -sine)
-    case 2: return (-sine, -cosine)
-    case 3: return (-cosine, sine)
-    default: return (sine, cosine)
-    }
-  }
-
-  /// The arc tangent of `y` over `x` in degrees, from -180 to 180, in the frame where y grows downwards: the angle
-  /// of the vector `(x, y)` clockwise from the right. The vector `(0, 0)` has the angle 0.
-  static func arcTangentDegrees(y: Double, x: Double) -> Double {
-    if x == 0 {
-      if y == 0 { return 0 }
-      return y > 0 ? 90 : -90
-    }
-    let ratio = y / x
-    let magnitude = arcTangentDegrees(ofMagnitude: abs(ratio))
-    let degrees = ratio < 0 ? -magnitude : magnitude
-    if x > 0 { return degrees }
-    return y >= 0 ? degrees + 180 : degrees - 180
-  }
-
-  /// The arc tangent of `magnitude` in degrees, from 0 to 90, its series given an argument no further from 0
-  /// than the tangent of an eighth of a turn.
-  private static func arcTangentDegrees(ofMagnitude magnitude: Double) -> Double {
-    if magnitude > tangentOfThreeQuarterTurns {
-      return 90 - arcTangentSeries(1 / magnitude)
-    }
-    if magnitude > tangentOfEighthTurn {
-      return 45 + arcTangentSeries((magnitude - 1) / (magnitude + 1))
-    }
-    return arcTangentSeries(magnitude)
-  }
-
-  /// The arc tangent of `argument` in degrees by its alternating series, for an argument within the tangent of an
-  /// eighth of a turn of 0, where its terms fall by a factor of six at least.
-  private static func arcTangentSeries(_ argument: Double) -> Double {
-    let square = argument * argument
-    var series = 0.0
-    var power = argument
-    for term in 0..<40 {
-      let next = power / Double(2 * term + 1)
-      series += term.isMultiple(of: 2) ? next : -next
-      if abs(next) < 1e-18 { break }
-      power *= square
-    }
-    return series * 180 / Double.pi
-  }
-}
-
-private func factorial(_ n: Int) -> Int {
-  (1...max(1, n)).reduce(1, *)
 }
 
 /// A point of the unit square a symbol is drawn in.
@@ -1036,7 +940,7 @@ struct IconBrush: Sendable {
   }
 
   /// `checkmark.circle.fill`: a disk with a check mark knocked out of it, a leg from `start` down to `vertex` and
-  /// one from `vertex` up to `end`, the bands `bandWidth` wide. The disk falls into seven pieces, each bounded by
+  /// one from `vertex` up to `end`, the bands `bandWidth` wide. The disk falls into six pieces, each bounded by
   /// the lines along the bands' edges and across their ends, given in a frame whose origin is `vertex`, whose x
   /// axis runs along the longer leg towards its end and whose y axis clockwise across it, away from the shorter leg.
   func diskKnockedOutByCheckmark(
@@ -1063,7 +967,6 @@ struct IconBrush: Sendable {
       (local(1, -1), [xLine(h), yLine(-h)]),
       (local(longLength + 0.1, 0), [xLine(longLength), yLine(-h), yLine(h)]),
       (local(1, 1), [xLine(h), yLine(h)]),
-      (local(-h / 2, h / 2), [xLine(-h), xLine(0), yLine(0), yLine(h)]),
       (local(-0.3, 0), [xLine(-h), yLine(-shortLength), yLine(h)]),
       (local(-1, 1), [xLine(h), yLine(h)]),
       (local(0, -1), [xLine(h), yLine(-shortLength)]),
@@ -1116,7 +1019,7 @@ struct IconBrush: Sendable {
     let tip = u(base.x + along.x * 0.24, base.y + along.y * 0.24)
     let cornerA = u(base.x + across.x * 0.14, base.y + across.y * 0.14)
     let cornerB = u(base.x - across.x * 0.14, base.y - across.y * 0.14)
-    return arc(at: center, diameter: diameter, width: s, from: headAngle, span: 300)
+    return arc(at: center, diameter: diameter, width: s, from: headAngle - 300, span: 300)
       + polygon([tip, cornerA, cornerB])
   }
 

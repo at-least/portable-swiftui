@@ -140,9 +140,9 @@ extension View {
   ///
   /// The content is read by value. An option is a tagged view on its own, or in a `TupleView`, a `Group`, a stack, a
   /// `ForEach`, an `if` or an `if let`, or through the modifiers around any of these, an `AnyView` included. A view with
-  /// a `body` of its own is read through its `body`, which so reads no `@State` and no `@Environment`, as it is evaluated
-  /// outside the graph. A view the graph reconciles itself, as a `Divider` or a control, holds no option and is passed
-  /// over.
+  /// a `body` of its own is read through its `body`, which is evaluated outside the graph, so one that holds a dynamic
+  /// property, as `@State` or `@Environment`, is passed over: it holds no option and no title. A view the graph
+  /// reconciles itself, as a `Divider` or a control, holds no option and is passed over.
   public func taggedOptions() -> [TaggedOption] {
     var options: [TaggedOption] = []
     collectTaggedOptions(
@@ -182,20 +182,33 @@ extension View {
   }
 }
 
+/// A view named by a title it holds, which is read in place of its `body` where it is an option or a button's label.
+@MainActor
+package protocol TitledView: View {
+  var titleView: any View { get }
+}
+
 /// The views `view` holds, as they are read by value outside the graph: its `content` where it stands aside for one,
-/// an `AnyView` included, the views a `TupleView`, an `if` or an `if let` shows, the view of each element where it is a
-/// `ForEach`, the `body` of a view of its own, and none where the graph reconciles it itself.
+/// an `AnyView` included, the views a `TupleView`, an `if` or an `if let` shows, its title where it is a `TitledView`,
+/// the view of each element where it is a `ForEach`, and the `body` of a view of its own. None where the graph
+/// reconciles it itself, and none where it holds a dynamic property, as `@Environment` or `@State`, whose `body` can
+/// not be read outside the graph.
 @MainActor
 package func optionChildren(of view: any View) -> [any View] {
   if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
   if let wrapping = view as? any AnyContentWrappingView { return [wrapping.content] }
   if let structural = view as? any StructuralContentView { return structural.shownViews }
+  if let titled = view as? any TitledView { return [titled.titleView] }
   if let enumerable = view as? any ForEachContentEnumerable {
     var views: [any View] = []
     enumerable.appendElementViews(into: &views)
     return views
   }
   if view is any GraphReconcilable || view is any CustomPrimitiveView { return [] }
+  // A `body` that may read a dynamic property, which holds nothing until the graph mounts the view, would trap here.
+  if Mirror(reflecting: view).children.contains(where: { $0.value is any DynamicProperty }) {
+    return []
+  }
   return [view.body]
 }
 

@@ -1011,7 +1011,7 @@ struct DialogPresentationTests {
         case .blurShadow(let shadowRect, let shadowRadius, let continuous, _, _, _, _) = cardShadows
           .first
       else {
-        Issue.record("expected the card's blurShadow first, found \\(alertOps)")
+        Issue.record("expected the card's blurShadow first, found \(alertOps)")
         continue
       }
       #expect(shadowRect == card, "\(theme.colorScheme)")
@@ -1022,7 +1022,7 @@ struct DialogPresentationTests {
       guard case .backdropBlur(let blurRect, let blurRadius, let sigma, let tint) = surfaceOps.first
       else {
         Issue.record(
-          "expected the material's backdropBlur after the shadows, found \\(surfaceOps.first)")
+          "expected the material's backdropBlur after the shadows, found \(surfaceOps.first)")
         continue
       }
       #expect(blurRect == card, "\(theme.colorScheme)")
@@ -1033,7 +1033,7 @@ struct DialogPresentationTests {
         case .innerBorder(let borderRect, let borderRadius, _, let lineWidth, let stops) =
           surfaceOps.last
       else {
-        Issue.record("expected the material's hairline after its blur, found \\(surfaceOps.last)")
+        Issue.record("expected the material's hairline after its blur, found \(surfaceOps.last)")
         continue
       }
       #expect(borderRect == card, "\(theme.colorScheme)")

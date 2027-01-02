@@ -454,6 +454,7 @@ extension ViewGraph {
     ancestorClip: Rect?,
     ancestorDisabled: Bool
   ) -> Node? {
+    guard node.isMounted else { return nil }
     let effectiveClip: Rect?
     if let clip = node.surfaceClip {
       if let ancestorClip {
@@ -522,9 +523,18 @@ extension ViewGraph {
     }
     let exited = entry.hoveredNodeIDs.filter { !current.contains($0) }
     guard !entered.isEmpty || !exited.isEmpty else { return }
-    entry.hoveredNodeIDs = kept
-    for id in exited.reversed() { nodesByID[id]?.hoverAction?(false) }
-    for node in entered { node.hoverAction?(true) }
+    // Each view's place among the hovered changes only as it is about to be told: one a callback before then takes away
+    // is told `false` by `unmount` where it was told `true`, and nothing where it was not.
+    for id in exited.reversed() {
+      guard let index = entry.hoveredNodeIDs.firstIndex(of: id) else { continue }
+      entry.hoveredNodeIDs.remove(at: index)
+      nodesByID[id]?.hoverAction?(false)
+    }
+    for node in entered where node.isMounted && !node.isFrozen {
+      let hoveredNow = Set(entry.hoveredNodeIDs).union([node.id])
+      entry.hoveredNodeIDs = kept.filter(hoveredNow.contains)
+      node.hoverAction?(true)
+    }
   }
 
   /// The `.onHover` nodes at or under `node` whose content draws the point `position`, the outermost first: each node
@@ -545,6 +555,7 @@ extension ViewGraph {
     ancestorDisabled: Bool,
     into hovered: inout [Node]
   ) {
+    guard node.isMounted else { return }
     let effectiveClip: Rect?
     if let clip = node.surfaceClip {
       if let ancestorClip {

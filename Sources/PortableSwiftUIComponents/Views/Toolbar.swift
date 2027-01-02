@@ -1,7 +1,7 @@
 public import PortableSwiftUI
 
-/// The dimensions of a toolbar strip on macOS 15 Sequoia: the values this wave's task gives, not ones measured in
-/// the macOS 15 Tart VM.
+/// The dimensions of a toolbar strip after macOS 15 Sequoia, chosen for this component and not measured in the
+/// macOS 15 Tart VM.
 enum ToolbarMetrics: Sendable {
   /// The height of the strip.
   static let height: Double = 38
@@ -9,6 +9,31 @@ enum ToolbarMetrics: Sendable {
   static let edgePadding: Double = 12
   /// Between two neighboring items of one group.
   static let itemSpacing: Double = 8
+}
+
+/// A hairline of `color` along the bottom of `strip`, one device pixel tall at a scale under 4, wherever the strip lies.
+///
+/// `SceneEncoder` puts both edges of a rect on device pixels, so a rect half a point tall can come out empty, and one
+/// a point tall is two pixels at 2x; the width of a border is what it keeps at one pixel. So this is the bottom side
+/// of a border around a rect that reaches a point past the other three edges, which the clip to the strip takes off.
+/// The clip's corners are rounded by a hundredth of a point, which shows nowhere: Impeller's clip to a rect with square
+/// corners lets half of the samples of the pixels beside its leading and top edges through.
+func barBottomHairline(of strip: Rect, color: Color) -> [DrawOp] {
+  [
+    .save,
+    .clipRoundedRect(strip, cornerRadius: 0.01, continuous: false),
+    .innerBorder(
+      Rect(x: strip.x - 1, y: strip.y - 1, width: strip.width + 2, height: strip.height + 1),
+      cornerRadius: 0, continuous: false, width: 0.5, stops: VerticalGradient(color).stops),
+    .restore,
+  ]
+}
+
+/// `proposed` as a length a bar can be given: `nil` where it is not a number, as where nothing is proposed, and 0
+/// where it is negative. Infinity stays, as a stack asks with it how much a view can take.
+private func barLength(_ proposed: Double?) -> Double? {
+  guard let proposed, !proposed.isNaN else { return nil }
+  return max(0, proposed)
 }
 
 /// Where a `ToolbarItem` or a `ToolbarItemGroup` is placed in the toolbar of `.toolbar`.
@@ -95,8 +120,8 @@ struct ToolbarModifier<ToolbarContent: View>: ViewModifier {
 }
 
 extension View {
-  /// Shows a 38 pt toolbar strip above this view, over `SequoiaColors.surfaceElevated` with a 0.5 pt hairline of
-  /// `SequoiaColors.separator` along its bottom edge, as wide as the view. The content holds `ToolbarItem` and
+  /// Shows a 38 pt toolbar strip above this view, over `SequoiaColors.surfaceElevated` with a hairline of
+  /// `SequoiaColors.separator`, one device pixel tall, along its bottom edge, as wide as the view. The content holds `ToolbarItem` and
   /// `ToolbarItemGroup` views, each at the placement it names: `.navigation` at the leading edge, `.principal`
   /// centered, and `.primaryAction`, `.confirmationAction`, `.cancellationAction`, `.status` and `.automatic` at
   /// the trailing edge, each group's items in the order they are declared, 12 pt from the edge of the strip and
@@ -110,7 +135,8 @@ extension View {
 }
 
 /// Lays out a view and its toolbar strip: the strip across the top `ToolbarMetrics.height` of the bounds, the
-/// view under it in the rest. The strip is the second subview, so that it is drawn over the view.
+/// view under it in the rest. The strip is the second subview, so that it is drawn over the view. Bounds shorter than
+/// the strip make it as tall as they are. A proposed length that is not a number counts as none and a negative one as 0.
 struct ToolbarLayout: Layout {
   func sizeThatFits(
     proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
@@ -118,21 +144,23 @@ struct ToolbarLayout: Layout {
     guard let content = subviews.first, let strip = subviews.last, subviews.count == 2 else {
       return Size(width: 0, height: 0)
     }
+    let width = barLength(proposal.width)
+    let height = barLength(proposal.height)
     let stripSize = strip.sizeThatFits(
-      ProposedViewSize(width: proposal.width, height: ToolbarMetrics.height))
+      ProposedViewSize(width: width, height: ToolbarMetrics.height))
     let contentSize = content.sizeThatFits(
       ProposedViewSize(
-        width: proposal.width, height: proposal.height.map { max(0, $0 - ToolbarMetrics.height) }))
+        width: width, height: height.map { max(0, $0 - ToolbarMetrics.height) }))
     return Size(
-      width: proposal.width ?? max(stripSize.width, contentSize.width),
-      height: proposal.height ?? ToolbarMetrics.height + contentSize.height)
+      width: width ?? max(stripSize.width, contentSize.width),
+      height: height ?? ToolbarMetrics.height + contentSize.height)
   }
 
   func placeSubviews(
     in bounds: Rect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
   ) {
     guard subviews.count == 2 else { return }
-    let height = ToolbarMetrics.height
+    let height = min(ToolbarMetrics.height, max(0, bounds.height))
     subviews[1].place(
       at: Point(x: bounds.x, y: bounds.y), anchor: .topLeading,
       proposal: ProposedViewSize(width: bounds.width, height: height))
@@ -142,7 +170,7 @@ struct ToolbarLayout: Layout {
   }
 }
 
-/// The toolbar strip: its items over its background, as tall as `ToolbarMetrics.height` and as wide as proposed,
+/// The toolbar strip: its items over its background, as tall as `ToolbarItemsLayout` makes it and as wide as proposed,
 /// in `SequoiaColors.labelPrimary` where an item sets no foreground style of its own.
 struct ToolbarStrip<Items: View>: View {
   var items: Items
@@ -152,7 +180,6 @@ struct ToolbarStrip<Items: View>: View {
   var body: some View {
     LayoutModifierView(content: items, layout: ToolbarItemsLayout())
       .foregroundStyle(theme.colors.labelPrimary)
-      .frame(height: ToolbarMetrics.height)
       .background { ToolbarBackground() }
   }
 }
@@ -160,7 +187,8 @@ struct ToolbarStrip<Items: View>: View {
 /// Lays out the items of a toolbar strip in their three groups: the leading ones from the leading edge, the
 /// trailing ones from the trailing edge, `ToolbarMetrics.edgePadding` from it and `ToolbarMetrics.itemSpacing`
 /// apart, each at its ideal size and centered on the strip's height; the principal ones centered on the strip,
-/// moved after the leading group where they would meet it.
+/// moved after the leading group where they would meet it. It is `ToolbarMetrics.height` tall, or the height proposed
+/// where that is less.
 struct ToolbarItemsLayout: Layout {
   func sizeThatFits(
     proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
@@ -176,7 +204,9 @@ struct ToolbarItemsLayout: Layout {
     let natural =
       groupWidth(groups.leading) + groupWidth(groups.center) + groupWidth(groups.trailing)
       + ToolbarMetrics.edgePadding * 2 + ToolbarMetrics.itemSpacing * 2
-    return Size(width: proposal.width ?? natural, height: proposal.height ?? ToolbarMetrics.height)
+    return Size(
+      width: barLength(proposal.width) ?? natural,
+      height: min(barLength(proposal.height) ?? ToolbarMetrics.height, ToolbarMetrics.height))
   }
 
   func placeSubviews(
@@ -233,7 +263,7 @@ struct ToolbarItemsLayout: Layout {
   }
 }
 
-/// The background of a toolbar strip: `SequoiaColors.surfaceElevated` over its frame, with a 0.5 pt hairline of
+/// The background of a toolbar strip: `SequoiaColors.surfaceElevated` over its frame, with a one-pixel hairline of
 /// `SequoiaColors.separator` along its bottom edge, and an accessibility group named for the strip.
 struct ToolbarBackground: CustomPrimitiveView {
   func sizeThatFits(
@@ -247,13 +277,8 @@ struct ToolbarBackground: CustomPrimitiveView {
     in frame: Rect, environment: EnvironmentValues, interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
     let theme = resolvedSequoiaTheme(in: environment)
-    return [
-      .fillRect(frame, theme.colors.surfaceElevated),
-      .innerBorder(
-        Rect(x: frame.x, y: frame.maxY - 0.5, width: frame.width, height: 0.5),
-        cornerRadius: 0, continuous: false, width: 0.5,
-        stops: VerticalGradient(theme.colors.separator).stops),
-    ]
+    return [.fillRect(frame, theme.colors.surfaceElevated)]
+      + barBottomHairline(of: frame, color: theme.colors.separator)
   }
 
   func accessibility(

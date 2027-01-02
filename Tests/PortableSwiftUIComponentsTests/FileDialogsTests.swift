@@ -1,9 +1,10 @@
 import Foundation
 import Observation
 import PortableSwiftUI
-import PortableSwiftUIComponents
 import Synchronization
 import Testing
+
+@testable import PortableSwiftUIComponents
 
 // MARK: - Helpers
 
@@ -261,8 +262,9 @@ private func settle() async {
     #expect(
       request
         == FileOpenRequest(allowedContentTypes: [.json, .folder], allowsMultipleSelection: true))
-    guard case .success(let files)? = await completed.next() else {
-      Issue.record("expected .success")
+    let filesOutcome = await completed.next()
+    guard case .success(let files)? = filesOutcome else {
+      Issue.record("expected .success, got \(String(describing: filesOutcome))")
       return
     }
     #expect(files == [file])
@@ -283,8 +285,9 @@ private func settle() async {
           flag: flag, allowedContentTypes: [.json], onCompletion: { completed.yield($0) }),
         handler: handler, flag: flag, graph: graph)
       #expect(graph.update() == [surface])
-      guard case .failure(let error)? = await completed.next() else {
-        Issue.record("expected .failure")
+      let errorOutcome = await completed.next()
+      guard case .failure(let error)? = errorOutcome else {
+        Issue.record("expected .failure, got \(String(describing: errorOutcome))")
         return
       }
       #expect(error is CancellationError == failure is CancellationError)
@@ -305,8 +308,9 @@ private func settle() async {
       ImporterHost(flag: flag, allowedContentTypes: [.json], onCompletion: { completed.yield($0) }),
       flag: flag, graph: graph)
     #expect(graph.update() == [surface])
-    guard case .failure(let error)? = await completed.next() else {
-      Issue.record("expected .failure")
+    let errorOutcome = await completed.next()
+    guard case .failure(let error)? = errorOutcome else {
+      Issue.record("expected .failure, got \(String(describing: errorOutcome))")
       return
     }
     #expect(error is FileDialogUnavailableError)
@@ -349,8 +353,9 @@ private func settle() async {
 
     // The dialog ends: one completion, and isPresented is false.
     release.finish()
-    guard case .success(let files)? = await completed.next() else {
-      Issue.record("expected .success")
+    let filesOutcome = await completed.next()
+    guard case .success(let files)? = filesOutcome else {
+      Issue.record("expected .success, got \(String(describing: filesOutcome))")
       return
     }
     #expect(files == [file])
@@ -384,8 +389,9 @@ private func settle() async {
 
       let request = await asked.next()
       #expect(request == FileSaveRequest(contentType: .plainText, defaultFilename: "notes.txt"))
-      guard case .success(let url)? = await completed.next() else {
-        Issue.record("expected .success")
+      let urlOutcome = await completed.next()
+      guard case .success(let url)? = urlOutcome else {
+        Issue.record("expected .success, got \(String(describing: urlOutcome))")
         return
       }
       #expect(url == target)
@@ -449,8 +455,9 @@ private func settle() async {
         onCompletion: { completed.yield($0) }),
       handler: handler, flag: flag, graph: graph)
     #expect(graph.update() == [surface])
-    guard case .failure(let error)? = await completed.next() else {
-      Issue.record("expected .failure")
+    let errorOutcome = await completed.next()
+    guard case .failure(let error)? = errorOutcome else {
+      Issue.record("expected .failure, got \(String(describing: errorOutcome))")
       return
     }
     #expect(error is SerializationFailed)
@@ -481,8 +488,9 @@ private func settle() async {
         handler: handler, flag: flag, graph: graph)
       #expect(graph.update() == [first])
       _ = await asked.next()
-      guard case .failure(let writeError)? = await completed.next() else {
-        Issue.record("expected .failure")
+      let writeErrorOutcome = await completed.next()
+      guard case .failure(let writeError)? = writeErrorOutcome else {
+        Issue.record("expected .failure, got \(String(describing: writeErrorOutcome))")
         return
       }
       guard case .writeFailed(let url, let reason) = writeError as? FileExportError else {
@@ -504,8 +512,9 @@ private func settle() async {
           onCompletion: { cancelled.yield($0) }),
         handler: cancelling, flag: flag, graph: graph)
       #expect(graph.update() == [second])
-      guard case .failure(let cancellation)? = await cancelled.next() else {
-        Issue.record("expected .failure")
+      let cancellationOutcome = await cancelled.next()
+      guard case .failure(let cancellation)? = cancellationOutcome else {
+        Issue.record("expected .failure, got \(String(describing: cancellationOutcome))")
         return
       }
       #expect(cancellation is CancellationError)
@@ -530,5 +539,223 @@ private func settle() async {
     #expect(asks.value == 0)
     #expect(completions == 0)
     #expect(flag.isPresented == true)
+  }
+
+  @Test @MainActor
+  func `fileExporter mounted with isPresented false asks no dialog`() async {
+    let asks = AskCounter()
+    var completions = 0
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    _ = graph.addSurface(
+      ExporterHost(
+        flag: flag, document: Note("greeting"), contentType: .plainText,
+        onCompletion: { _ in completions += 1 }
+      )
+      .environment(\.fileDialogHandler, countingSave(asks)))
+    await settle()
+    #expect(asks.value == 0)
+    #expect(completions == 0)
+  }
+
+  @Test @MainActor
+  func `a finished export opens no second save dialog when the view updates`() async {
+    let asks = AskCounter()
+    let completed = Events<Result<URL, any Error>>()
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    let surface = present(
+      ExporterHost(
+        flag: flag, document: Note("greeting"), contentType: .plainText,
+        onCompletion: { completed.yield($0) }),
+      handler: countingSave(asks), flag: flag, graph: graph)
+    #expect(graph.update() == [surface])
+    #expect(await completed.next() != nil)
+    #expect(flag.isPresented == false)
+    graph.update()
+    await settle()
+    #expect(asks.value == 1)
+  }
+
+  @Test @MainActor
+  func `a fileImporter unmounted while its dialog is open reports nothing and resets nothing`()
+    async
+  {
+    let asked = Events<Void>()
+    let returned = Events<Void>()
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    let handler = FileDialogHandler(
+      open: { _ in
+        asked.yield(())
+        for await _ in gate {}
+        returned.yield(())
+        return .success([URL(filePath: "/tmp/notes.json")])
+      },
+      save: failingSave)
+    var completions = 0
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    let surface = present(
+      ImporterHost(
+        flag: flag, allowedContentTypes: [.json], onCompletion: { _ in completions += 1 }),
+      handler: handler, flag: flag, graph: graph)
+    graph.update()
+    #expect(await asked.next() != nil)
+    graph.removeSurface(surface)
+    release.finish()
+    #expect(await returned.next() != nil)
+    await settle()
+    #expect(completions == 0)
+    #expect(flag.isPresented == true)
+  }
+
+  @Test @MainActor
+  func `a fileExporter unmounted while its dialog is open writes no file and reports nothing`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let target = directory.appending(path: "notes.txt")
+      let asked = Events<Void>()
+      let returned = Events<Void>()
+      let (gate, release) = AsyncStream.makeStream(of: Void.self)
+      let handler = FileDialogHandler(
+        open: failingOpen,
+        save: { _ in
+          asked.yield(())
+          for await _ in gate {}
+          returned.yield(())
+          return .success(target)
+        })
+      var completions = 0
+      let flag = PresentationFlag()
+      let graph = ViewGraph()
+      let surface = present(
+        ExporterHost(
+          flag: flag, document: Note("greeting"), contentType: .plainText,
+          onCompletion: { _ in completions += 1 }),
+        handler: handler, flag: flag, graph: graph)
+      graph.update()
+      #expect(await asked.next() != nil)
+      graph.removeSurface(surface)
+      release.finish()
+      #expect(await returned.next() != nil)
+      await settle()
+      #expect(completions == 0)
+      #expect(flag.isPresented == true)
+      #expect(!FileManager.default.fileExists(atPath: target.path))
+    }
+  }
+
+  @Test @MainActor
+  func `a fileImporter presented again inside onCompletion opens a new dialog`() async {
+    let asks = AskCounter()
+    let handler = FileDialogHandler(
+      open: { _ in
+        asks.increment()
+        return .success([URL(filePath: "/tmp/notes.json")])
+      },
+      save: failingSave)
+    let completed = Events<Void>()
+    var completions = 0
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    _ = present(
+      ImporterHost(
+        flag: flag, allowedContentTypes: [.json],
+        onCompletion: { _ in
+          completions += 1
+          if completions == 1 { flag.isPresented = true }
+          completed.yield(())
+        }),
+      handler: handler, flag: flag, graph: graph)
+    graph.update()
+    #expect(await completed.next() != nil)
+    graph.update()
+    #expect(await completed.next() != nil)
+    #expect(asks.value == 2)
+    #expect(completions == 2)
+    #expect(flag.isPresented == false)
+  }
+
+  @Test @MainActor
+  func `a fileExporter presented again inside onCompletion opens a new dialog`() async {
+    let asks = AskCounter()
+    let completed = Events<Void>()
+    var completions = 0
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    _ = present(
+      ExporterHost(
+        flag: flag, document: Note("greeting"), contentType: .plainText,
+        onCompletion: { _ in
+          completions += 1
+          if completions == 1 { flag.isPresented = true }
+          completed.yield(())
+        }),
+      handler: countingSave(asks), flag: flag, graph: graph)
+    graph.update()
+    #expect(await completed.next() != nil)
+    graph.update()
+    #expect(await completed.next() != nil)
+    #expect(asks.value == 2)
+    #expect(completions == 2)
+    #expect(flag.isPresented == false)
+  }
+
+  @Test @MainActor
+  func `a name ending in the type's extension is kept whatever the case of the extension`() async {
+    let asked = Events<FileSaveRequest>()
+    let handler = FileDialogHandler(
+      open: failingOpen,
+      save: { request in
+        asked.yield(request)
+        return .failure(CancellationError())
+      })
+    let type = UTType(identifier: "test.foo", preferredFilenameExtension: "FOO")
+    let flag = PresentationFlag()
+    let graph = ViewGraph()
+    _ = present(
+      ExporterHost(
+        flag: flag, document: Note(""), contentType: type, defaultFilename: "bar.foo",
+        onCompletion: { _ in }),
+      handler: handler, flag: flag, graph: graph)
+    graph.update()
+    let request = await asked.next()
+    #expect(request?.defaultFilename == "bar.foo")
+  }
+
+  @Test @MainActor func `a name ending in another extension of the type is kept`() {
+    #expect(FileExporterModifier<Note>.filename("photo.JPEG", of: .jpeg) == "photo.JPEG")
+    #expect(FileExporterModifier<Note>.filename("a.text", of: .plainText) == "a.text")
+    #expect(FileExporterModifier<Note>.filename("photo", of: .jpeg) == "photo.jpg")
+  }
+
+  @Test @MainActor
+  func `fileExporter writes through a symbolic link, which stays a link`() async throws {
+    try await withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let target = directory.appending(path: "real.txt")
+      try Data("old".utf8).write(to: target)
+      let link = directory.appending(path: "link.txt")
+      try files.createSymbolicLink(atPath: link.path, withDestinationPath: "real.txt")
+      let completed = Events<Result<URL, any Error>>()
+      let flag = PresentationFlag()
+      let graph = ViewGraph()
+      _ = present(
+        ExporterHost(
+          flag: flag, document: Note("new"), contentType: .plainText,
+          onCompletion: { completed.yield($0) }),
+        handler: FileDialogHandler(open: failingOpen, save: { _ in .success(link) }), flag: flag,
+        graph: graph)
+      graph.update()
+      let outcome = await completed.next()
+      guard case .success(let url)? = outcome else {
+        Issue.record("expected .success, got \(String(describing: outcome))")
+        return
+      }
+      #expect(url == link)
+      #expect(try files.destinationOfSymbolicLink(atPath: link.path) == "real.txt")
+      #expect(try String(contentsOf: target, encoding: .utf8) == "new")
+    }
   }
 }
