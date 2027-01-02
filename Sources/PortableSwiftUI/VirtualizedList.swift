@@ -69,6 +69,44 @@ internal struct VirtualListContainerLayout: Layout, Hashable, Sendable {
   ) {}
 }
 
+/// A row a virtualized list has mounted: its id, and which of the mounted rows of that id it is.
+internal struct MountedRowID {
+  var id: AnyHashable
+  var ordinal: Int
+
+  /// Tells apart the rows of one id among the rows to mount, whose ids `ids` gives by their index in the data,
+  /// counting no row that is not mounted: a row at the index where a row of its id was mounted keeps that row's
+  /// ordinal; any other takes, of the ordinals the rows of its id had and no row has kept, the one of the earliest
+  /// row, and where none is left, the least ordinal free. So the one row of an id keeps its ordinal wherever it
+  /// moves.
+  static func assign(
+    _ ids: [(index: Int, id: AnyHashable)], after previous: [Int: MountedRowID]
+  ) -> [Int: MountedRowID] {
+    var assigned: [Int: MountedRowID] = [:]
+    var taken: [AnyHashable: Set<Int>] = [:]
+    for (index, id) in ids {
+      guard let before = previous[index], before.id == id else { continue }
+      assigned[index] = before
+      taken[id, default: []].insert(before.ordinal)
+    }
+    var earlier: [AnyHashable: [Int]] = [:]
+    for (_, row) in previous.sorted(by: { $0.key < $1.key }) {
+      earlier[row.id, default: []].append(row.ordinal)
+    }
+    for (index, id) in ids where assigned[index] == nil {
+      var ordinal = 0
+      if let free = earlier[id]?.first(where: { taken[id]?.contains($0) != true }) {
+        ordinal = free
+      } else {
+        while taken[id]?.contains(ordinal) == true { ordinal += 1 }
+      }
+      assigned[index] = MountedRowID(id: id, ordinal: ordinal)
+      taken[id, default: []].insert(ordinal)
+    }
+    return assigned
+  }
+}
+
 /// A virtualized vertical list that mounts only the rows inside its viewport plus `overscanRows` on each side.
 ///
 /// With `rowHeight:`, every row is that tall and `VirtualListLayout` places each in O(1) time. Without it, every
@@ -78,6 +116,10 @@ internal struct VirtualListContainerLayout: Layout, Hashable, Sendable {
 ///
 /// Offscreen rows are unmounted immediately via `finalizeChildren`, discarding their `@State` and keeping mounted
 /// node count strictly bounded by O(visible + 2 * overscan).
+///
+/// A mounted row is known by its id, so one that stays mounted keeps its `@State` wherever it moves in `data`. Rows of
+/// one id are each their own row, told apart among the mounted rows alone (`MountedRowID`): nothing but their place
+/// tells them apart, so their `@State` may pass from one to another where an update moves them.
 @MainActor
 public struct VirtualizedList<
   Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View
@@ -172,22 +214,40 @@ extension VirtualizedList: GraphReconcilable {
     let collection = data
     let getID = idForElement
     let makeRow = rowContent
+    // The mounted rows are kept in the node's state storage, after the measured heights where there are any.
+    let mountedSlot = rowHeight == nil ? 1 : 0
 
     let spec = VirtualListNodeSpec(
       geometry: makeGeometry(node: node, in: graph, environment: environment),
       materializeRows: { range, listNode, targetGraph, targetEnvironment in
+        var elements: [Data.Element] = []
+        var ids: [(index: Int, id: AnyHashable)] = []
+        elements.reserveCapacity(range.count)
+        ids.reserveCapacity(range.count)
+        for rowIndex in range {
+          let elementIndex = collection.index(collection.startIndex, offsetBy: rowIndex)
+          let element = collection[elementIndex]
+          elements.append(element)
+          ids.append((rowIndex, AnyHashable(getID(element))))
+        }
+        let mounted = listNode.stateStorage(at: mountedSlot, in: targetGraph) {
+          [Int: MountedRowID]()
+        }
+        // Written to the value directly, not through set(_:), which would mark the node dirty for a rebuild.
+        mounted.value = MountedRowID.assign(ids, after: mounted.value)
+
         var activeKeys: [ChildSlotKey] = []
         var rowIndices: [Int] = []
         activeKeys.reserveCapacity(range.count)
         rowIndices.reserveCapacity(range.count)
-        for rowIndex in range {
-          let elementIndex = collection.index(collection.startIndex, offsetBy: rowIndex)
-          let element = collection[elementIndex]
-          let rawID = AnyHashable(getID(element))
-          let slotKey = ChildSlotKey.forEach(rawID, 0)
+        for (rowIndex, element) in zip(range, elements) {
+          guard let row = mounted.value[rowIndex] else {
+            fatalError(
+              "PortableSwiftUI: VirtualizedList gave no key to its row at index \(rowIndex).")
+          }
           targetGraph.reconcileChild(
             makeRow(element),
-            at: slotKey,
+            at: .forEach(row.id, row.ordinal),
             of: listNode,
             environment: targetEnvironment,
             activeKeys: &activeKeys)

@@ -768,18 +768,10 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
       onSort: onSort)
   }
 
-  /// A row of `data` with its index there, and the key the list knows it by.
+  /// A row of `data` with its index there.
   private struct IndexedRow {
-    /// What tells a row from the other rows of its id: the id with the row's index in `data`.
-    struct Key: Hashable, Sendable {
-      var id: Value.ID
-      var index: Int
-    }
-
     var index: Int
     var value: Value
-
-    var key: Key { Key(id: value.id, index: index) }
   }
 
   /// The rows of `data` for the list, each made as the list mounts it and none before: a row is read from `data` in
@@ -795,17 +787,16 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
     }
   }
 
-  /// The list of the rows, which knows a row by its id with its index in `data`, so that rows of one id are each their
-  /// own row, and the key of a row is read in constant time however far down the table it is: a list keyed by which
-  /// of the rows of an id a row is would count the rows before it, all of them, as each row is mounted. A row that
-  /// moves in `data`, as a sort moves it, is a row anew to the list, and its cells' `@State` starts over; one that
-  /// stays where it is keeps it. It is one list whatever the data, so that an id that comes to repeat, or to repeat no
-  /// more, from one update to the next leaves the list where it was scrolled and its rows as they were. Each row's
-  /// content is identified by its id alone, which `ScrollViewProxy.scrollTo` finds where the row is mounted: the
-  /// first of the rows of an id where there are several.
+  /// The list of the rows, which knows a row by its id, so that a row that moves in `data`, as a sort moves it, keeps
+  /// its cells' `@State` while it stays mounted; one that leaves the mounted rows starts over when it returns. Rows of
+  /// one id are each their own row, told apart among the mounted rows as `VirtualizedList` tells them, so that no row
+  /// before them is read. It is one list whatever the data, so that an id that comes to repeat, or to repeat no more,
+  /// from one update to the next leaves the list where it was scrolled. Each row's content is identified by its id,
+  /// which `ScrollViewProxy.scrollTo` finds where the row is mounted: the first of the rows of an id where there are
+  /// several.
   private func rowList(theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
     VirtualizedList(
-      IndexedRows(data: data), id: \.key, rowHeight: TableMetrics.rowHeight,
+      IndexedRows(data: data), id: \.value.id, rowHeight: TableMetrics.rowHeight,
       overscanRows: TableMetrics.overscanRows
     ) { item in
       row(item.value, at: item.index, theme: theme, showsAlternatingRows: showsAlternatingRows)
