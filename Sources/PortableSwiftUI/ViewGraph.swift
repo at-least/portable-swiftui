@@ -120,6 +120,12 @@ internal final class Node {
   var secondaryClickAction: (@MainActor (SecondaryClickPlaces) -> Void)?
   /// What a `HoverView` runs with whether the pointer is over what it stands aside for; `nil` where the view is none.
   var hoverAction: (@MainActor (Bool) -> Void)?
+  /// What a `.focused` modifier binds the view inside it to.
+  var focusBinding: FocusBindingSpec?
+  /// What a `.focusedValue` or `.focusedSceneValue` modifier publishes.
+  var focusedValueWrite: FocusedValueWrite?
+  /// The key press, command or shortcut modifier the node's view is.
+  var keyCommand: KeyCommandSpec?
   /// The keys of the tracks the view started by `PrimitiveAnimationContext`, in the order it first started them, until
   /// the node is unmounted: the tracks are cancelled under each of them then.
   var primitiveAnimationKeys: [String] = []
@@ -214,6 +220,9 @@ internal final class Node {
     customAccessibilityActions = []
     secondaryClickAction = nil
     hoverAction = nil
+    focusBinding = nil
+    focusedValueWrite = nil
+    keyCommand = nil
     scrollAxes = nil
     layoutObserver = nil
     coordinateSpaceName = nil
@@ -263,6 +272,11 @@ internal final class SurfaceEntry {
   var needsLayout = true
   var pointerDispatcher = PointerDispatcher()
   var focusManager: FocusManager
+  /// The writes of `FocusState` properties that no layout has moved focus by yet, one for each property.
+  var focusRequests: [FocusRequest] = []
+  /// The `.focused` bindings that focus was inside as the properties were last brought in step, by property.
+  var selectedFocusBindings: [ObjectIdentifier: FocusBindingSpec] = [:]
+  let focusedValuesStore = FocusedValuesStore()
   var animationTicker = AnimationTicker()
   var animationValues: [AnimationTrackID: Double] = [:]
   private var animationValueOrder: [AnimationTrackID] = []

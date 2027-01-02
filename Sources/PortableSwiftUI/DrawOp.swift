@@ -96,6 +96,35 @@ public struct ImageBuffer: Hashable, Sendable {
     self.height = height
     self.rgbaBytes = rgbaBytes
   }
+
+  /// A copy of the pixels that `rect`, in pixels from the top left, touches: a fraction of a pixel takes the whole of it,
+  /// and what is outside the image is left off. `nil` where `rect` has a part that is not finite, no positive width or
+  /// height, or touches no pixel of the image.
+  public func cropping(to rect: Rect) -> ImageBuffer? {
+    guard rect.x.isFinite, rect.y.isFinite, rect.width.isFinite, rect.height.isFinite,
+      rect.width > 0, rect.height > 0
+    else {
+      return nil
+    }
+    // Clamped before they are made integers, as one beyond `Int` traps.
+    let minX = max(0, rect.x.rounded(.down))
+    let minY = max(0, rect.y.rounded(.down))
+    let maxX = min(Double(width), (rect.x + rect.width).rounded(.up))
+    let maxY = min(Double(height), (rect.y + rect.height).rounded(.up))
+    guard minX < maxX, minY < maxY else { return nil }
+    let (left, right) = (Int(minX), Int(maxX))
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity((right - left) * Int(maxY - minY) * 4)
+    for row in Int(minY)..<Int(maxY) {
+      let rowStart = row * width
+      bytes += rgbaBytes[(rowStart + left) * 4..<(rowStart + right) * 4]
+    }
+    do {
+      return try ImageBuffer(width: right - left, height: Int(maxY - minY), rgbaBytes: bytes)
+    } catch {
+      fatalError("PortableSwiftUI: cropping(to:) made an image that is not one: \(error)")
+    }
+  }
 }
 
 /// One drawing command of a frame. A frame is the list of all its commands, in points, the later ones over the earlier.
