@@ -439,7 +439,7 @@ private let request = DesktopNotificationRequest(
         for await _ in gate {}
       }
     ).limitingInFlight(to: 1)
-    Task {
+    let withdrawn = Task {
       do {
         try await handler.withdraw("a")
       } catch {
@@ -454,6 +454,9 @@ private let request = DesktopNotificationRequest(
       await thrownSoon(DesktopNotificationError.self) { try await handler.deliver(request) }
         == .tooManyInFlight(limit: 1))
     release.finish()
+    await withdrawn.value
+    #expect(
+      await thrownSoon(DesktopNotificationError.self) { try await handler.deliver(request) } == nil)
 
     // A call that throws makes room as one that returns does: the second failing call is not refused as the limit.
     struct Failed: Error {}
@@ -461,5 +464,233 @@ private let request = DesktopNotificationRequest(
       .limitingInFlight(to: 1)
     #expect(await thrown(Failed.self) { try await failing.deliver(request) } != nil)
     #expect(await thrown(Failed.self) { try await failing.deliver(request) } != nil)
+  }
+}
+
+@Suite struct DesktopNotificationTextTests {
+  @Test
+  func
+    `toastXML escapes a character that a combining mark follows, and leaves out U+FFFE and U+FFFF`()
+    throws
+  {
+    let combined = DesktopNotificationRequest(
+      id: "n", title: "<\u{301}&\u{301}>\u{301}\"\u{301}'\u{301}", body: "a\u{FFFE}b\u{FFFF}c")
+    #expect(
+      try DesktopNotificationCommand.toastXML(combined)
+        == "<toast><visual><binding template=\"ToastGeneric\">"
+        + "<text>&lt;\u{301}&amp;\u{301}&gt;\u{301}&quot;\u{301}&apos;\u{301}</text>"
+        + "<text>abc</text></binding></visual></toast>")
+  }
+}
+
+/// A `gdbus` of the test's own, found on the `PATH` the handler is given: it appends the method and the last arguments
+/// of each call to `calls`, then does what `answer` says.
+private struct FakeDaemon {
+  let directory: URL
+  var environment: [String: String] { ["PATH": "\(directory.path):/usr/bin:/bin"] }
+
+  init(answer: String) async throws {
+    directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let program = directory.appending(path: "gdbus")
+    let script = """
+      #!/bin/sh
+      method=$8
+      shift 9
+      case $method in
+        *Notify) echo "Notify $2 $4" >>'\(directory.path)/calls' ;;
+        *) echo "Close $*" >>'\(directory.path)/calls' ;;
+      esac
+      \(answer)
+      """
+    // A shell of its own writes the program: a file this process has open for writing is inherited by a child another
+    // test starts meanwhile, and the program cannot be run while that child holds it ("Text file busy").
+    let writer = Process()
+    writer.executableURL = URL(filePath: "/bin/sh")
+    writer.arguments = [
+      "-c", #"printf '%s\n' "$1" >"$2" && chmod 755 "$2""#, "sh", script, program.path,
+    ]
+    let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+      writer.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+      do {
+        try writer.run()
+      } catch {
+        writer.terminationHandler = nil
+        continuation.resume(throwing: error)
+      }
+    }
+    try #require(status == 0)
+  }
+
+  var calls: [String] {
+    get throws {
+      try String(contentsOf: directory.appending(path: "calls"), encoding: .utf8)
+        .split(separator: "\n").map(String.init)
+    }
+  }
+
+  func remove() {
+    try? FileManager.default.removeItem(at: directory)
+  }
+}
+
+/// Answers each `Notify` with the number of calls made so far, as the daemon's id.
+private let numbering = """
+  case $method in *Notify) echo "(uint32 $(wc -l <"${0%/*}/calls"),)" ;; *) echo "()" ;; esac
+  """
+
+@Suite
+struct DesktopNotificationSystemTests {
+  private static let posix = FileManager.default.fileExists(atPath: "/usr/bin/env")
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"))
+  func
+    `a delivery under a shown id replaces it, and a withdraw closes the daemon's notification once`()
+    async throws
+  {
+    let daemon = try await FakeDaemon(answer: numbering)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(environment: daemon.environment)
+    let request = DesktopNotificationRequest(id: "a", title: "Title", body: "Body")
+    try await handler.deliver(request)
+    try await handler.deliver(request)
+    try await handler.withdraw("a")
+    try await handler.withdraw("a")
+    try await handler.withdraw("never-delivered")
+    #expect(
+      try daemon.calls == [
+        "Notify uint32 0 \"Title\"", "Notify uint32 1 \"Title\"", "Close uint32 2",
+      ])
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"))
+  func `the daemon's ids of the notifications delivered last are kept, and no more`() async throws {
+    let daemon = try await FakeDaemon(answer: numbering)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, remembering: 2)
+    for number in 1...5 {
+      try await handler.deliver(
+        DesktopNotificationRequest(id: "n\(number)", title: "n\(number)", body: ""))
+    }
+    for number in 1...5 {
+      try await handler.withdraw("n\(number)")
+    }
+    #expect(
+      try daemon.calls.filter { $0.hasPrefix("Close") } == ["Close uint32 4", "Close uint32 5"])
+  }
+
+  @Test(
+    .enabled(if: posix, "Linux asks gdbus"),
+    arguments: [
+      ("echo no-daemon >&2; exit 3", "gdbus ended with status 3: no-daemon"),
+      ("echo nonsense", "gdbus answered \"nonsense\" to Notify"),
+      ("exec sleep 30", "did not end within"),
+    ])
+  func `a daemon that fails, answers nonsense or does not answer is a failed delivery`(
+    answer: String, said: String
+  ) async throws {
+    let daemon = try await FakeDaemon(answer: answer)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, timeout: .seconds(1))
+    let error = try await #require(throws: DesktopNotificationError.self) {
+      try await handler.deliver(DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    }
+    #expect(error.description.hasPrefix("the notification was not delivered: "))
+    #expect(error.description.contains(said))
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"))
+  func `of what a failing daemon says no more than 4096 bytes are read`() async throws {
+    let daemon = try await FakeDaemon(answer: "head -c 1000000 /dev/zero | tr '\\0' x >&2; exit 1")
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(environment: daemon.environment)
+    let error = try await #require(throws: DesktopNotificationError.self) {
+      try await handler.deliver(DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    }
+    #expect(error.description.filter { $0 == "x" }.count == 4096)
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"))
+  func `a CloseNotification that fails is a failed withdrawal, and the id is kept for another try`()
+    async throws
+  {
+    let daemon = try await FakeDaemon(
+      answer: #"case $method in *Notify) echo "(uint32 7,)" ;; *) exit 1 ;; esac"#)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(environment: daemon.environment)
+    try await handler.deliver(DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    for _ in 1...2 {
+      let error = try await #require(throws: DesktopNotificationError.self) {
+        try await handler.withdraw("a")
+      }
+      #expect(error.description.hasPrefix("the notification was not withdrawn: "))
+    }
+    #expect(try daemon.calls.filter { $0.hasPrefix("Close") }.count == 2)
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"), .timeLimit(.minutes(1)))
+  func
+    `a withdraw made while the delivery is still running waits for it and closes what it showed`()
+    async throws
+  {
+    // Notify answers only once the test makes the file `answer`.
+    let daemon = try await FakeDaemon(
+      answer: """
+        case $method in
+          *Notify) while [ ! -e "${0%/*}/answer" ]; do sleep 0.01; done; echo "(uint32 7,)" ;;
+          *) echo "()" ;;
+        esac
+        """)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(environment: daemon.environment)
+    async let delivered: Void = handler.deliver(
+      DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    while !FileManager.default.fileExists(atPath: daemon.directory.appending(path: "calls").path) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    async let withdrawn: Void = handler.withdraw("a")
+    // Time for a withdrawal that does not wait to end with nothing closed; one that waits passes however long it takes.
+    try await Task.sleep(for: .milliseconds(300))
+    try Data().write(to: daemon.directory.appending(path: "answer"))
+    _ = try await (delivered, withdrawn)
+    #expect(try daemon.calls.last == "Close uint32 7")
+  }
+
+  @Test func `an id that names nothing is refused by deliver and by withdraw`() async {
+    let handler = DesktopNotificationHandler.system(environment: [:])
+    await #expect(throws: DesktopNotificationError.self) {
+      try await handler.deliver(DesktopNotificationRequest(id: " ", title: "T", body: ""))
+    }
+    await #expect(throws: DesktopNotificationError.self) { try await handler.withdraw("") }
+  }
+
+  @Test func `the toast commands carry the request in environment variables and not in the script`()
+    throws
+  {
+    let request = DesktopNotificationRequest(
+      id: "build", title: "'; Remove-Item x; '", body: "$env:PATH")
+    let shown = try DesktopNotificationCommand.toastShow(request, systemRoot: "C:\\Windows")
+    let removed = try DesktopNotificationCommand.toastRemove(
+      id: "build", systemRoot: "C:\\Windows")
+    #expect(shown.command.executable.path.hasSuffix("powershell.exe"))
+    #expect(
+      shown.variables["PORTABLE_SWIFTUI_TOAST_XML"]
+        == (try DesktopNotificationCommand.toastXML(request)))
+    #expect(
+      shown.variables["PORTABLE_SWIFTUI_TOAST_TAG"]
+        == removed.variables["PORTABLE_SWIFTUI_TOAST_TAG"])
+    let encoded = try #require(shown.command.arguments.last)
+    let bytes = try #require(Data(base64Encoded: encoded))
+    let script = try #require(String(data: bytes, encoding: .utf16LittleEndian))
+    #expect(script.contains("$xml.LoadXml($env:PORTABLE_SWIFTUI_TOAST_XML)"))
+    #expect(!script.contains("Remove-Item x"))
+    #expect(throws: DesktopNotificationError.self) {
+      try DesktopNotificationCommand.toastShow(
+        DesktopNotificationRequest(
+          id: "a", title: String(repeating: "x", count: 100_000), body: ""),
+        systemRoot: "C:\\Windows")
+    }
   }
 }

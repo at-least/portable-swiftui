@@ -58,6 +58,11 @@ public final class SceneStorageStore {
   /// How many bytes of JSON the store keeps at most.
   public let maxFileBytes: Int
   private var scenes: Scenes = [:]
+  private let encoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return encoder
+  }()
 
   /// A store in memory alone, which touches no file: `SceneStorageStore(fileURL:)` makes one of a file.
   public init(maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576) {
@@ -167,8 +172,6 @@ public final class SceneStorageStore {
     guard updated != scenes else { return }
     let json: Data
     do {
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
       json = try encoder.encode(updated)
     } catch {
       throw SceneStorageStoreError.saveFailed(
@@ -179,10 +182,7 @@ public final class SceneStorageStore {
     }
     if let fileURL {
       do {
-        let target = try symbolicLinkTarget(of: fileURL)
-        try FileManager.default.createDirectory(
-          at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try json.write(to: target, options: .atomic)
+        try writeStoreFile(json, to: fileURL)
       } catch {
         throw SceneStorageStoreError.saveFailed(url: fileURL, reason: "\(error)")
       }
@@ -190,29 +190,18 @@ public final class SceneStorageStore {
     scenes = updated
   }
 
-  /// What the file at `url` holds, or nothing where there is no file. The size is checked before the file is read.
+  /// What the file at `url` holds, or nothing where there is no file; a file over a limit or not of a store is refused.
   private static func load(_ url: URL, maxEntries: Int, maxFileBytes: Int) throws -> Scenes {
-    let target: URL
+    let data: Data?
     do {
-      target = try symbolicLinkTarget(of: url)
+      data = try storeFileData(at: url, maxFileBytes: maxFileBytes)
     } catch {
-      throw SceneStorageStoreError.loadFailed(
-        url: url, reason: "the link was not followed: \(error)")
+      throw SceneStorageStoreError.loadFailed(url: url, reason: error.reason)
     }
-    guard FileManager.default.fileExists(atPath: target.path) else { return [:] }
+    guard let data else { return [:] }
     let scenes: Scenes
     do {
-      guard let size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
-        throw SceneStorageStoreError.loadFailed(
-          url: url, reason: "the size of the file was not read")
-      }
-      guard size <= maxFileBytes else {
-        throw SceneStorageStoreError.loadFailed(
-          url: url, reason: "the file is \(size) bytes, over the limit of \(maxFileBytes)")
-      }
-      scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: target))
-    } catch let error as SceneStorageStoreError {
-      throw error
+      scenes = try JSONDecoder().decode(Scenes.self, from: data)
     } catch {
       throw SceneStorageStoreError.loadFailed(
         url: url, reason: "the file was not read as a JSON object of scenes: \(error)")
@@ -247,7 +236,7 @@ extension EnvironmentValues {
   }
 
   /// The scene whose values `@SceneStorage` reads and writes in this subtree: `"default"` where nothing put one.
-  /// Windows do not get one of their own by themselves.
+  /// `AppLauncher` puts the scene's `id`, or its title where it has none, so the windows of one scene share values.
   public var sceneID: String {
     get { self[SceneIDKey.self] }
     set { self[SceneIDKey.self] = newValue }

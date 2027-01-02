@@ -621,3 +621,26 @@ struct Wave5BLinkTests {
     #expect(first)
   }
 }
+
+@MainActor
+struct Wave5BLinkRedirectTests {
+  @Test func `systemAction of a URL has the system open that one in the place of the one called`()
+    throws
+  {
+    let called = try #require(URL(string: "https://example.com/called"))
+    let other = try #require(URL(string: "https://example.org/other"))
+    var opened: [URL] = []
+    var completed: [Bool] = []
+    let action = OpenURLAction(
+      handler: { _ in .systemAction(other) },
+      system: { url, _, completion in
+        opened.append(url)
+        completion(true)
+      })
+    action(called) { completed.append($0) }
+    #expect(opened == [other])
+    #expect(completed == [true])
+    #expect(OpenURLAction.Result.systemAction(other) != .systemAction)
+    #expect(OpenURLAction.Result.systemAction(other) == .systemAction(other))
+  }
+}

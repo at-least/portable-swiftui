@@ -24,14 +24,17 @@ struct FileDialogFiltersTests {
   }
 
   @Test func `an open dialog that chose no file has failed`() {
-    guard case .failure(let error) = AppLauncher.openOutcome(of: .selected([])) else {
-      Issue.record("expected .failure of an empty selection")
+    let empty = AppLauncher.openOutcome(of: .selected([]))
+    guard case .failure(let error) = empty else {
+      Issue.record("openOutcome(of: .selected([])) returned \(empty), wanted .failure")
       return
     }
     #expect(error as? FileDialogError == .invalidResponse("The open dialog chose no file."))
     let chosen = AppLauncher.openOutcome(of: .selected(["/tmp/a.json"]))
     guard case .success(let files) = chosen else {
-      Issue.record("expected .success, got \(chosen)")
+      Issue.record(
+        "openOutcome(of: .selected([\"/tmp/a.json\"])) returned \(chosen), wanted .success of that file"
+      )
       return
     }
     #expect(files == [URL(filePath: "/tmp/a.json")])

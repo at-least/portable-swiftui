@@ -17,6 +17,12 @@ enum AppStorageValue: Hashable, Sendable, Codable {
 
   init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
+    // A `null` is refused here: decoding a `String` of one throws an error that is no `typeMismatch`.
+    guard !container.decodeNil() else {
+      throw DecodingError.dataCorruptedError(
+        in: container,
+        debugDescription: "A stored value is a Bool, a number or a String, and this one is null")
+    }
     do {
       self = .bool(try container.decode(Bool.self))
       return
@@ -135,17 +141,7 @@ private struct SymbolicLinkLimitError: Error, CustomStringConvertible {
 func symbolicLinkTarget(of url: URL) throws -> URL {
   var target = url
   for _ in 0..<symbolicLinkLimit {
-    let type: FileAttributeType?
-    do {
-      type =
-        try FileManager.default.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType
-    } catch CocoaError.fileReadNoSuchFile {
-      return target
-    } catch let error as CocoaError where (error.underlying as? POSIXError)?.code == .ENOTDIR {
-      // A file stands where a folder of the path would be: there is no link, and the write says what is in its way.
-      return target
-    }
-    guard type == .typeSymbolicLink else { return target }
+    guard try itemType(at: target) == .typeSymbolicLink else { return target }
     let destination = try FileManager.default.destinationOfSymbolicLink(atPath: target.path)
     // A relative destination starts at the folder of the link. It is joined as it is written, so that the system reads
     // its "..". `NSString` takes a leading "~" for an absolute path, which in a link is a name like any other.
@@ -155,6 +151,102 @@ func symbolicLinkTarget(of url: URL) throws -> URL {
         ? destination : "\(target.deletingLastPathComponent().path)/\(destination)")
   }
   throw SymbolicLinkLimitError(url: url)
+}
+
+/// What stands at `url` itself, a link not followed, or `nil` where nothing does.
+private func itemType(at url: URL) throws -> FileAttributeType? {
+  do {
+    return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+  } catch CocoaError.fileReadNoSuchFile {
+    return nil
+  } catch let error as CocoaError where (error.underlying as? POSIXError)?.code == .ENOTDIR {
+    // A file stands where a folder of the path would be: there is no item, and a write says what is in its way.
+    return nil
+  }
+}
+
+/// A path that stands for a folder, a FIFO or another item that holds no bytes of its own to read or replace.
+private struct NotRegularFileError: Error, CustomStringConvertible {
+  var url: URL
+  var type: FileAttributeType
+
+  var description: String {
+    "\(url.path) is not a regular file (\(type.rawValue)); move it away or name another file"
+  }
+}
+
+/// `symbolicLinkTarget(of:)` where that is a regular file or nothing, and whether it is there. Anything else is refused:
+/// a rename would put a file in its place, and a read of a FIFO waits for a writer.
+func regularFileTarget(of url: URL) throws -> (url: URL, exists: Bool) {
+  let target = try symbolicLinkTarget(of: url)
+  guard let type = try itemType(at: target) else { return (target, false) }
+  guard type == .typeRegular else { throw NotRegularFileError(url: target, type: type) }
+  return (target, true)
+}
+
+/// Why the file of a store was not read.
+struct StoreFileReadError: Error {
+  var reason: String
+}
+
+/// The bytes of the file of a store at `url`, or `nil` where there is no file. One that is not a regular file or is over
+/// `maxFileBytes` is refused before it is opened.
+func storeFileData(at url: URL, maxFileBytes: Int) throws(StoreFileReadError) -> Data? {
+  let file: (url: URL, exists: Bool)
+  do {
+    file = try regularFileTarget(of: url)
+  } catch {
+    throw StoreFileReadError(reason: "\(error)")
+  }
+  guard file.exists else { return nil }
+  let fileSize: Int?
+  do {
+    fileSize = try file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+  } catch {
+    throw StoreFileReadError(reason: "the size of the file was not read: \(error)")
+  }
+  guard let size = fileSize else {
+    throw StoreFileReadError(reason: "the size of the file was not read")
+  }
+  guard size <= maxFileBytes else {
+    throw StoreFileReadError(reason: "the file is \(size) bytes, over the limit of \(maxFileBytes)")
+  }
+  do {
+    return try Data(contentsOf: file.url)
+  } catch {
+    throw StoreFileReadError(reason: "the file was not opened: \(error)")
+  }
+}
+
+/// Writes `data` whole as the file of a store at `url`, to a file beside it renamed over it, making the folder of the
+/// file where there is none.
+func writeStoreFile(_ data: Data, to url: URL) throws {
+  let target = try regularFileTarget(of: url).url
+  try FileManager.default.createDirectory(
+    at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+  try data.write(to: target, options: .atomic)
+}
+
+// MARK: - Windows environment
+
+/// The value of `name` in the environment of a Windows process, where names that differ by case alone are one name.
+package func windowsEnvironmentValue(_ name: String, in environment: [String: String]) -> String? {
+  environment[name]
+    ?? environment.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+}
+
+/// Whether `path` is an absolute path of Windows: a drive and a separator, as in `C:\`, or a UNC path.
+private func isAbsoluteWindowsPath(_ path: String) -> Bool {
+  path.range(of: #"^([A-Za-z]:[\\/]|\\\\|//)"#, options: .regularExpression) != nil
+}
+
+/// Where Windows has its programs, as `SystemRoot` of `environment` says it, or `nil` where that is not set, empty or not
+/// an absolute path: a program under a relative one would be looked for in the working directory.
+package func windowsSystemRoot(in environment: [String: String]) -> String? {
+  guard let root = windowsEnvironmentValue("SystemRoot", in: environment),
+    isAbsoluteWindowsPath(root)
+  else { return nil }
+  return root
 }
 
 // MARK: - Store
@@ -220,7 +312,7 @@ public final class AppStorageStore {
     let home = FileManager.default.homeDirectoryForCurrentUser
     #if os(Windows)
       let base =
-        Self.directory(environment["APPDATA"])
+        Self.directory(windowsEnvironmentValue("APPDATA", in: environment))
         ?? home.appending(path: "AppData/Roaming", directoryHint: .isDirectory)
     #else
       let base =
@@ -234,15 +326,13 @@ public final class AppStorageStore {
   /// path, as the XDG Base Directory Specification says to take it: a relative one would depend on the working
   /// directory.
   private static func directory(_ setting: String?) -> URL? {
+    guard let setting else { return nil }
     #if os(Windows)
-      // A drive and a separator, as in `C:\`, or a UNC path.
-      let absolute = #"^([A-Za-z]:[\\/]|\\\\|//)"#
+      let isAbsolute = isAbsoluteWindowsPath(setting)
     #else
-      let absolute = "^/"
+      let isAbsolute = setting.hasPrefix("/")
     #endif
-    guard let setting, setting.range(of: absolute, options: .regularExpression) != nil else {
-      return nil
-    }
+    guard isAbsolute else { return nil }
     return URL(filePath: setting, directoryHint: .isDirectory)
   }
 
@@ -327,16 +417,9 @@ public final class AppStorageStore {
     values = updated
   }
 
-  /// Writes `json` whole to the file `url` stands for, to a file beside it renamed over it, making the folder of the file
-  /// where there is none.
   private func persist(_ json: Data, to url: URL) throws {
     do {
-      let target = try symbolicLinkTarget(of: url)
-      let directory = target.deletingLastPathComponent()
-      if !FileManager.default.fileExists(atPath: directory.path) {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      }
-      try json.write(to: target, options: .atomic)
+      try writeStoreFile(json, to: url)
     } catch {
       throw AppStorageStoreError.saveFailed(url: url, reason: "\(error)")
     }
@@ -346,33 +429,13 @@ public final class AppStorageStore {
   private static func load(_ url: URL, maxEntries: Int, maxFileBytes: Int) throws -> [String:
     AppStorageValue]
   {
-    let target: URL
+    let data: Data?
     do {
-      target = try symbolicLinkTarget(of: url)
+      data = try storeFileData(at: url, maxFileBytes: maxFileBytes)
     } catch {
-      throw AppStorageStoreError.loadFailed(url: url, reason: "the link was not followed: \(error)")
+      throw AppStorageStoreError.loadFailed(url: url, reason: error.reason)
     }
-    guard FileManager.default.fileExists(atPath: target.path) else { return [:] }
-    let fileSize: Int?
-    do {
-      fileSize = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize
-    } catch {
-      throw AppStorageStoreError.loadFailed(
-        url: url, reason: "the size of the file was not read: \(error)")
-    }
-    guard let size = fileSize else {
-      throw AppStorageStoreError.loadFailed(url: url, reason: "the size of the file was not read")
-    }
-    guard size <= maxFileBytes else {
-      throw AppStorageStoreError.loadFailed(
-        url: url, reason: "the file is \(size) bytes, over the limit of \(maxFileBytes)")
-    }
-    let data: Data
-    do {
-      data = try Data(contentsOf: target)
-    } catch {
-      throw AppStorageStoreError.loadFailed(url: url, reason: "the file was not opened: \(error)")
-    }
+    guard let data else { return [:] }
     let values: [String: AppStorageValue]
     do {
       values = try JSONDecoder().decode([String: AppStorageValue].self, from: data)
