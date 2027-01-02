@@ -22,7 +22,9 @@ public final class ViewWindowHost {
   private let clockOrigin = ContinuousClock.now
   private var animationTask: Task<Void, Never>?
   private var isClosed = false
-  private let keptPress = KeptKeyPress()
+  private var keptPress = KeptKeyPress()
+  /// Where the pointer last was over the content; `nil` before it arrives and once it has left.
+  private var pointerLocation: Point?
   /// The session last sent to the window, or `nil` when none is started.
   private var lastTextInputSession: TextInputSession?
   /// The modifier keys down in the window, as its last `.modifiersChanged` event said them; none once the window is
@@ -63,9 +65,9 @@ public final class ViewWindowHost {
 
     window.onDraw = { [weak self] in
       guard let self else { return [] }
-      let ops = self.graph.render(
-        surface: self.surfaceID,
-        in: self.window.chromeLayout.contentRect.size)
+      let ops = Self.render(
+        self.graph, surfaceID: self.surfaceID, in: self.window.chromeLayout.contentRect.size,
+        pointerAt: self.pointerLocation, setCursor: { self.window.setCursor($0) })
       try self.textMeasurer.takeError()
       self.syncTextInput()
       return ops
@@ -100,7 +102,13 @@ public final class ViewWindowHost {
       currentModifiers = modifiers
       onModifiersChanged?(modifiers)
     }
-    if Self.dispatchEvent(
+    pointerLocation = Self.pointerLocation(after: event, held: pointerLocation)
+    // A copy, as a call an action makes into a window can hand this host another event before this returns, as Win32
+    // delivers sent messages: two `inout` accesses of the property would trap. That event finds no press kept, and
+    // what it keeps is dropped.
+    var press = keptPress
+    keptPress = KeptKeyPress()
+    let needsDisplay = Self.dispatchEvent(
       event,
       to: graph,
       surfaceID: surfaceID,
@@ -108,8 +116,9 @@ public final class ViewWindowHost {
       readClipboard: { [weak self] in self?.application.clipboard ?? "" },
       writeClipboard: { [weak self] text in self?.application.clipboard = text },
       setCursor: { [weak self] shape in self?.window.setCursor(shape) },
-      keptPress: keptPress)
-    {
+      keptPress: &press)
+    keptPress = press
+    if needsDisplay {
       window.setNeedsDisplay()
     }
     syncTextInput()
@@ -124,6 +133,39 @@ public final class ViewWindowHost {
     case .focusChanged(false): []
     default: held
     }
+  }
+
+  /// Where a host holds the pointer after `event`: at the place a pointer or scroll event names; nowhere once it has
+  /// left; and where it held it (`held`) for every other event.
+  static func pointerLocation(after event: WindowEvent, held: Point?) -> Point? {
+    switch event {
+    case .pointerMoved(let point), .pointerDragged(let point): point
+    case .pointerDown(let point, _, clickCount: _), .pointerUp(let point, _): point
+    case .scroll(deltaX: _, deltaY: _, at: let point): point
+    case .pointerExited: nil
+    default: held
+    }
+  }
+
+  /// Renders `surfaceID`, and then gives `setCursor` the shape at `location` as `syncCursor` does: the views have the
+  /// pointer styles of the state only once they are rendered.
+  static func render(
+    _ graph: ViewGraph, surfaceID: SurfaceID, in size: Size, pointerAt location: Point?,
+    setCursor: (CursorShape) -> Void
+  ) -> [DrawOp] {
+    let ops = graph.render(surface: surfaceID, in: size)
+    syncCursor(at: location, in: graph, surfaceID: surfaceID, setCursor: setCursor)
+    return ops
+  }
+
+  /// Gives `setCursor` the shape of the pointer style of the view at `location`, the arrow where there is none; nothing
+  /// where `location` is `nil`. The styles are those of the last render of `graph`.
+  static func syncCursor(
+    at location: Point?, in graph: ViewGraph, surfaceID: SurfaceID,
+    setCursor: (CursorShape) -> Void
+  ) {
+    guard let location else { return }
+    setCursor(cursorShape(for: graph.activePointerStyle(surface: surfaceID, at: location)))
   }
 
   /// Synchronizes the platform IME session and candidate-window caret rectangle with the focused text input of
@@ -152,9 +194,9 @@ public final class ViewWindowHost {
   }
 
   /// What `dispatchEvent` keeps from one event of a surface to the next.
-  final class KeptKeyPress {
-    /// Whether the last key going down typed a character and was taken, so that the text it types, which both keyboards
-    /// report after the key, is to reach no control.
+  struct KeptKeyPress {
+    /// Whether the last key going down was one whose text both keyboards report after it (it types a character, and
+    /// neither Control nor Command is held) and was taken, so that this text is to reach no control.
     var dropsText = false
   }
 
@@ -162,8 +204,9 @@ public final class ViewWindowHost {
   /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) that the focused control
   /// takes interact with `readClipboard` / `writeClipboard`; every other key going down, and every release,
   /// is routed by `ViewGraph.sendKeyPress`. The text of a key press that was taken is dropped, by `keptPress`. Returns
-  /// `true` when actions were produced or graph state changed and a redraw is needed. A move, a drag and a leave of the pointer give `setCursor` the shape of the
-  /// pointer style of the view under it, the arrow where there is none or the pointer has left.
+  /// `true` when actions were produced or graph state changed and a redraw is needed. A move, a drag, a press and a
+  /// release of the pointer give `setCursor` the shape of the pointer style of the view under it, by the last render,
+  /// the arrow where there is none; a leave gives the arrow. `ViewWindowHost` syncs it again after each render.
   @discardableResult
   static func dispatchEvent(
     _ event: WindowEvent,
@@ -173,7 +216,7 @@ public final class ViewWindowHost {
     readClipboard: () -> String = { "" },
     writeClipboard: (String) -> Void = { _ in },
     setCursor: (CursorShape) -> Void = { _ in },
-    keptPress: KeptKeyPress = KeptKeyPress()
+    keptPress: inout KeptKeyPress
   ) -> Bool {
     let dropsText = keptPress.dropsText
     switch event {
@@ -194,20 +237,21 @@ public final class ViewWindowHost {
       let actions = graph.sendPointerEvent(
         surface: surfaceID,
         .move(position: point, timestamp: timestamp))
-      // After the event, so that the style is that of the view as the event left it.
-      setCursor(cursorShape(for: graph.activePointerStyle(surface: surfaceID, at: point)))
+      syncCursor(at: point, in: graph, surfaceID: surfaceID, setCursor: setCursor)
       return !actions.isEmpty
 
     case .pointerDown(let point, let button, clickCount: _):
       let actions = graph.sendPointerEvent(
         surface: surfaceID,
         .down(button: pointerButton(button), position: point, timestamp: timestamp))
+      syncCursor(at: point, in: graph, surfaceID: surfaceID, setCursor: setCursor)
       return !actions.isEmpty
 
     case .pointerUp(let point, let button):
       let actions = graph.sendPointerEvent(
         surface: surfaceID,
         .up(button: pointerButton(button), position: point, timestamp: timestamp))
+      syncCursor(at: point, in: graph, surfaceID: surfaceID, setCursor: setCursor)
       return !actions.isEmpty
 
     case .pointerExited:
@@ -242,9 +286,12 @@ public final class ViewWindowHost {
         }
       }
       let taken = sendKeyPress(key, modifiers, phase: .down, to: graph, surfaceID: surfaceID)
-      // A key that types nothing is followed by no text of its own: the next text is another key's.
-      let types = keyPressCharacters(for: key, modifiers: modifiers).0.character.unicodeScalars
-        .allSatisfy { $0.value >= 0x20 && !(0xF700...0xF8FF).contains($0.value) }
+      // A key that types nothing, and any key with Control or Command, is followed by no text of its own: the next text
+      // is another key's.
+      let types =
+        !modifiers.contains(.control) && !modifiers.contains(.command)
+        && keyPressCharacters(for: key, modifiers: modifiers).0.character.unicodeScalars
+          .allSatisfy { $0.value >= 0x20 && !(0xF700...0xF8FF).contains($0.value) }
       keptPress.dropsText = taken && types
       return taken
 
@@ -268,6 +315,23 @@ public final class ViewWindowHost {
     case .modifiersChanged, .chromeChanged, .closeRequested:
       return false
     }
+  }
+
+  /// `dispatchEvent` for an event on its own, with no key press kept from an earlier one.
+  @discardableResult
+  static func dispatchEvent(
+    _ event: WindowEvent,
+    to graph: ViewGraph,
+    surfaceID: SurfaceID,
+    timestamp: Double,
+    readClipboard: () -> String = { "" },
+    writeClipboard: (String) -> Void = { _ in },
+    setCursor: (CursorShape) -> Void = { _ in }
+  ) -> Bool {
+    var keptPress = KeptKeyPress()
+    return dispatchEvent(
+      event, to: graph, surfaceID: surfaceID, timestamp: timestamp, readClipboard: readClipboard,
+      writeClipboard: writeClipboard, setCursor: setCursor, keptPress: &keptPress)
   }
 
   /// The shape of the system's pointer that shows `style`; the arrow for `nil`.

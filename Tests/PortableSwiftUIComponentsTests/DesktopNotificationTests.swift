@@ -529,10 +529,30 @@ private struct FakeDaemon {
     }
   }
 
+  /// Returns once a call is in `calls`; the test's time limit ends a wait for one that never comes.
+  func waitForFirstCall() async throws {
+    while !FileManager.default.fileExists(atPath: directory.appending(path: "calls").path) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
+
+  /// Lets a daemon that waits for the file `answer` go on.
+  func answer() throws {
+    try Data().write(to: directory.appending(path: "answer"))
+  }
+
   func remove() {
     try? FileManager.default.removeItem(at: directory)
   }
 }
+
+/// A `Notify` is answered only once the test calls `answer()`.
+private let held = """
+  case $method in
+    *Notify) while [ ! -e "${0%/*}/answer" ]; do sleep 0.01; done; echo "(uint32 7,)" ;;
+    *) echo "()" ;;
+  esac
+  """
 
 /// Answers each `Notify` with the number of calls made so far, as the daemon's id.
 private let numbering = """
@@ -635,27 +655,135 @@ struct DesktopNotificationSystemTests {
     `a withdraw made while the delivery is still running waits for it and closes what it showed`()
     async throws
   {
-    // Notify answers only once the test makes the file `answer`.
+    let daemon = try await FakeDaemon(answer: held)
+    defer { daemon.remove() }
+    let queued = Events<Void>()
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, whenQueued: { queued.continuation.yield(()) })
+    async let delivered: Void = handler.deliver(
+      DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    try await daemon.waitForFirstCall()
+    async let withdrawn: Void = handler.withdraw("a")
+    #expect(await queued.next() != nil)
+    try daemon.answer()
+    _ = try await (delivered, withdrawn)
+    #expect(try daemon.calls.last == "Close uint32 7")
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"), .timeLimit(.minutes(1)))
+  func
+    `a queued call that is cancelled ends at once and runs nothing, and the calls after it keep their turn`()
+    async throws
+  {
+    let daemon = try await FakeDaemon(answer: held)
+    defer { daemon.remove() }
+    let queued = Events<Void>()
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, whenQueued: { queued.continuation.yield(()) })
+    async let first: Void = handler.deliver(
+      DesktopNotificationRequest(id: "a", title: "A", body: ""))
+    try await daemon.waitForFirstCall()
+    let ended = Events<Result<Void, any Error>>()
+    let second = Task {
+      do {
+        try await handler.deliver(DesktopNotificationRequest(id: "b", title: "B", body: ""))
+        ended.continuation.yield(.success(()))
+      } catch {
+        ended.continuation.yield(.failure(error))
+      }
+    }
+    #expect(await queued.next() != nil)
+    async let third: Void = handler.withdraw("a")
+    #expect(await queued.next() != nil)
+    second.cancel()
+    // The first delivery is still held, so only a call that stopped waiting for it ends here.
+    let outcome = await ended.next()
+    guard case .failure(let error)? = outcome else {
+      Issue.record("the cancelled delivery: expected a failure, got \(String(describing: outcome))")
+      try daemon.answer()
+      _ = try await (first, third)
+      return
+    }
+    #expect(error is CancellationError)
+    try daemon.answer()
+    _ = try await (first, third)
+    #expect(try daemon.calls == ["Notify uint32 0 \"A\"", "Close uint32 7"])
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"), .timeLimit(.minutes(1)))
+  func `a running call that is cancelled kills its program and the next call runs`() async throws {
     let daemon = try await FakeDaemon(
       answer: """
         case $method in
-          *Notify) while [ ! -e "${0%/*}/answer" ]; do sleep 0.01; done; echo "(uint32 7,)" ;;
+          *Notify) [ -e "${0%/*}/answer" ] || exec sleep 40; echo "(uint32 7,)" ;;
           *) echo "()" ;;
         esac
         """)
     defer { daemon.remove() }
-    let handler = DesktopNotificationHandler.system(environment: daemon.environment)
-    async let delivered: Void = handler.deliver(
-      DesktopNotificationRequest(id: "a", title: "T", body: ""))
-    while !FileManager.default.fileExists(atPath: daemon.directory.appending(path: "calls").path) {
-      try await Task.sleep(for: .milliseconds(10))
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, timeout: .seconds(30))
+    let ended = Events<Result<Void, any Error>>()
+    let running = Task {
+      do {
+        try await handler.deliver(DesktopNotificationRequest(id: "a", title: "A", body: ""))
+        ended.continuation.yield(.success(()))
+      } catch {
+        ended.continuation.yield(.failure(error))
+      }
     }
-    async let withdrawn: Void = handler.withdraw("a")
-    // Time for a withdrawal that does not wait to end with nothing closed; one that waits passes however long it takes.
-    try await Task.sleep(for: .milliseconds(300))
-    try Data().write(to: daemon.directory.appending(path: "answer"))
-    _ = try await (delivered, withdrawn)
-    #expect(try daemon.calls.last == "Close uint32 7")
+    try await daemon.waitForFirstCall()
+    running.cancel()
+    let outcome = await ended.next()
+    guard case .failure(let error)? = outcome else {
+      Issue.record("the cancelled delivery: expected a failure, got \(String(describing: outcome))")
+      return
+    }
+    #expect(error is CancellationError)
+    try daemon.answer()
+    try await handler.deliver(DesktopNotificationRequest(id: "b", title: "B", body: ""))
+    #expect(try daemon.calls == ["Notify uint32 0 \"A\"", "Notify uint32 0 \"B\""])
+  }
+
+  @Test(
+    .enabled(if: !posix, "Windows asks PowerShell under SystemRoot"),
+    arguments: [
+      ([:], "which is not set"),
+      (["SystemRoot": "Windows"], "which is \"Windows\""),
+    ] as [([String: String], String)])
+  func
+    `a SystemRoot that is not an absolute path fails delivery and withdrawal, and says what it is`(
+      environment: [String: String], found: String
+    ) async throws
+  {
+    let handler = DesktopNotificationHandler.system(environment: environment)
+    let delivery = try await #require(throws: DesktopNotificationError.self) {
+      try await handler.deliver(request)
+    }
+    guard case .deliveryFailed(let notDelivered) = delivery else {
+      Issue.record("expected .deliveryFailed, got \(delivery)")
+      return
+    }
+    #expect(notDelivered.contains(found))
+    let withdrawal = try await #require(throws: DesktopNotificationError.self) {
+      try await handler.withdraw("a")
+    }
+    guard case .withdrawalFailed(let notWithdrawn) = withdrawal else {
+      Issue.record("expected .withdrawalFailed, got \(withdrawal)")
+      return
+    }
+    #expect(notWithdrawn.contains(found))
+  }
+
+  @Test(.enabled(if: posix, "Linux asks gdbus"), arguments: [0, -1])
+  func `remembering no id keeps none, and a withdraw closes nothing`(remembering: Int) async throws
+  {
+    let daemon = try await FakeDaemon(answer: numbering)
+    defer { daemon.remove() }
+    let handler = DesktopNotificationHandler.system(
+      environment: daemon.environment, remembering: remembering)
+    try await handler.deliver(DesktopNotificationRequest(id: "a", title: "T", body: ""))
+    try await handler.withdraw("a")
+    #expect(try daemon.calls == ["Notify uint32 0 \"T\""])
   }
 
   @Test func `an id that names nothing is refused by deliver and by withdraw`() async {

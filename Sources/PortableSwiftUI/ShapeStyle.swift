@@ -217,8 +217,8 @@ extension ShapeStyleFill: GraphReconcilable {
   }
 }
 
-/// A shape stroked with the color a `ShapeStyle` resolves to in the environment of the view, as `StrokedShape` is with
-/// its `Color`.
+/// A shape stroked with the color a `ShapeStyle` resolves to in the environment of the view: centered on the shape's
+/// edge, or inside its frame where `isBorder` is true.
 @MainActor
 struct ShapeStyleStroke<Sh: Shape, S: ShapeStyle>: View {
   var shape: Sh
@@ -233,9 +233,17 @@ struct ShapeStyleStroke<Sh: Shape, S: ShapeStyle>: View {
 
 extension ShapeStyleStroke: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
-    StrokedShape(
-      shape: shape, color: style.resolveColor(in: environment), lineWidth: lineWidth,
-      isBorder: isBorder
-    ).reconcile(node: node, in: graph, environment: environment)
+    let shape = self.shape
+    let color = style.resolveColor(in: environment)
+    let width = lineWidth
+    let isBorder = self.isBorder
+    node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
+    node.paintSpec = .leaf { frame in
+      if isBorder {
+        return shape.strokeBorderDrawOps(in: frame, color: color, lineWidth: width)
+      }
+      return shape.strokeDrawOps(in: frame, color: color, lineWidth: width)
+    }
+    graph.finalizeChildren(of: node, activeKeys: [])
   }
 }

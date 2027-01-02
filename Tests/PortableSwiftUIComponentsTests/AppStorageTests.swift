@@ -550,10 +550,43 @@ private func fileType(at url: URL) throws -> FileAttributeType? {
       let files = FileManager.default
       let url = directory.appending(path: "preferences.json")
       try Data("{}".utf8).write(to: url)
-      try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      // Neither the mode of a temporary file (0o600) nor that of a new one under the usual umask (0o644).
+      try files.setAttributes([.posixPermissions: 0o640], ofItemAtPath: url.path)
       try AppStorageStore(fileURL: url).set(1, forKey: "count")
       let mode = try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-      #expect(mode == 0o600)
+      #expect(mode == 0o640)
+    }
+  }
+}
+
+@Suite struct BoundedStoreReadTests {
+  private static let proc = "/proc/cpuinfo"
+
+  @Test(
+    .enabled(
+      if: FileManager.default.fileExists(atPath: proc), "Linux has regular files of size zero"))
+  @MainActor
+  func `a file that says it is empty is read no further than the limit`() throws {
+    let url = URL(filePath: Self.proc)
+    let preferences = try #require(throws: AppStorageStoreError.self) {
+      try AppStorageStore(fileURL: url, maxFileBytes: 64)
+    }
+    #expect(preferences.description.contains("over the limit of 64"))
+    let scenes = try #require(throws: SceneStorageStoreError.self) {
+      try SceneStorageStore(fileURL: url, maxFileBytes: 64)
+    }
+    #expect(scenes.description.contains("over the limit of 64"))
+  }
+
+  @Test(arguments: [7, 100_007, Int.max])
+  @MainActor
+  func `a file of the limit or under it is read whole`(limit: Int) async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "preferences.json")
+      // Longer than one chunk of the read where the limit lets it be.
+      let padding = String(repeating: " ", count: limit == 100_007 ? 100_000 : 0)
+      try Data(#"{"n":2}\#(padding)"#.utf8).write(to: url)
+      #expect(try AppStorageStore(fileURL: url, maxFileBytes: limit).int(forKey: "n") == 2)
     }
   }
 }
@@ -623,6 +656,53 @@ private func fileType(at url: URL) throws -> FileAttributeType? {
       }
       #expect("\(error)".contains("not a regular file"))
       #expect(try fileType(at: url) != .typeRegular)
+    }
+  }
+
+  @Test func `of several spellings of a Windows variable the first in order is taken`() {
+    // Every spelling of "APPDATA" but that one, so that a lookup in the dictionary's own order would seldom pick right.
+    let spellings = (1..<64).map { mask in
+      String(
+        "APPDATA".prefix(6).enumerated().map { index, letter in
+          mask & (1 << index) == 0 ? letter : Character(letter.lowercased())
+        }) + "A"
+    }
+    let environment = Dictionary(uniqueKeysWithValues: spellings.map { ($0, $0) })
+    #expect(windowsEnvironmentValue("APPDATA", in: environment) == spellings.min())
+  }
+
+  @Test(
+    .enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/env"), "the mode is a POSIX one"))
+  @MainActor
+  func `a fileExporter's write keeps the permissions of the file it replaces`() async throws {
+    try await withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let url = directory.appending(path: "export.txt")
+      try Data("old".utf8).write(to: url)
+      try files.setAttributes([.posixPermissions: 0o640], ofItemAtPath: url.path)
+      let handler = FileDialogHandler(
+        open: { _ in .failure(CancellationError()) }, save: { _ in .success(url) })
+      let (outcomes, continuation) = AsyncStream.makeStream(of: Result<URL, any Error>.self)
+      var isPresented = true
+      let graph = ViewGraph()
+      _ = graph.addSurface(
+        Color.clear
+          .fileExporter(
+            isPresented: Binding(get: { isPresented }, set: { isPresented = $0 }),
+            document: ExportedBytes(), contentType: .plainText,
+            onCompletion: { continuation.yield($0) }
+          )
+          .environment(\.fileDialogHandler, handler))
+      graph.update()
+      var iterator = outcomes.makeAsyncIterator()
+      let outcome = await iterator.next()
+      guard case .success? = outcome else {
+        Issue.record("fileExporter reported \(String(describing: outcome)), wanted .success")
+        return
+      }
+      #expect(try Data(contentsOf: url) == Data("new".utf8))
+      let mode = try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+      #expect(mode == 0o640)
     }
   }
 

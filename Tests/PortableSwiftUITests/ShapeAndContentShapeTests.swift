@@ -59,4 +59,23 @@ struct ShapeAndContentShapeTests {
       ops(square.strokeBorder(.tint, lineWidth: 2).frame(width: 20, height: 20).tint(.purple))
         == [.strokeRoundedRect(inset, cornerRadius: 0, lineWidth: 2, .purple)])
   }
+
+  @Test func `a shape's primary and secondary are the ink around it`() {
+    let frame = Rect(x: 90, y: 90, width: 20, height: 20)
+    let inset = Rect(x: 91, y: 91, width: 18, height: 18)
+    let square = Rectangle()
+    let secondary = Color.red.opacity(0.5 / Color.primary.alpha)
+    #expect(
+      ops(square.fill(.primary).frame(width: 20, height: 20).foregroundStyle(.red))
+        == [.fillRect(frame, .red)])
+    #expect(
+      ops(
+        square.stroke(.secondary, lineWidth: 2).frame(width: 20, height: 20).foregroundStyle(.red))
+        == [.strokeRoundedRect(frame, cornerRadius: 0, lineWidth: 2, secondary)])
+    #expect(
+      ops(
+        square.strokeBorder(.secondary, lineWidth: 2).frame(width: 20, height: 20)
+          .foregroundStyle(.red))
+        == [.strokeRoundedRect(inset, cornerRadius: 0, lineWidth: 2, secondary)])
+  }
 }
