@@ -1,0 +1,47 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53284143560
+-- Linux
+package: components failed after 11s: all it printed: /home/runner/.cache/one-gate/failures/gate-3476_15787bbae7175b-7425e13c/portable-swiftui-2027-01-02-103704-C350.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+ll it printed: /home/runner/.cache/one-gate/failures/gate-3476_15787bbae7175b-7425e13c/portable-swiftui-2027-01-02-103704-C350.txt
+(1233 of the 1259 lines printed are left out, 0 of them marked as a failure's)
+✘ Test "a fileExporter presented again inside onCompletion opens a new dialog" recorded an issue at FileDialogsTests.swift:699:5: Expectation failed: await completed.next() != nil
+↳ await completed.next() != nil → <not evaluated>
+✘ Test "a fileImporter presented again inside onCompletion opens a new dialog" recorded an issue at FileDialogsTests.swift:674:5: Expectation failed: await completed.next() != nil
+↳ await completed.next() != nil → <not evaluated>
+✘ Test "fileExporter suggests Untitled and adds the type's extension, keeping a name that ends in it" recorded an issue at FileDialogsTests.swift:440:7: Expectation failed: again == FileSaveRequest(contentType: .json, defaultFilename: "Report.JSON")
+↳ again == FileSaveRequest(contentType: .json, defaultFilename: "Report.JSON") → false
+↳   again → nil
+↳   FileSaveRequest(contentType: .json, defaultFilename: "Report.JSON") → FileSaveRequest(contentType: PortableSwiftUIComponents.UTType(identifier: "public.json", preferredFilenameExtension: Optional("json")), defaultFilename: "Report.JSON")
+↳     contentType → UTType(identifier: "public.json", preferredFilenameExtension: Optional("json"))
+↳       identifier → "public.json"
+↳       preferredFilenameExtension → "json"
+↳         some → "json"
+↳     defaultFilename → "Report.JSON"
+✘ Test "a fileExporter presented again inside onCompletion opens a new dialog" failed after 6.315 seconds with 1 issue.
+✘ Test "a fileImporter presented again inside onCompletion opens a new dialog" failed after 6.314 seconds with 1 issue.
+✘ Test "fileExporter suggests Untitled and adds the type's extension, keeping a name that ends in it" failed after 6.320 seconds with 1 issue.
+✔ Test "a fileImporter unmounted while its dialog is open reports nothing and resets nothing" passed after 6.331 seconds.
+✔ Test "a fileExporter unmounted while its dialog is open writes no file and reports nothing" passed after 6.331 seconds.
+✘ Suite FileDialogsTests failed after 6.353 seconds with 3 issues.
+✔ Test "a queued call that is cancelled ends at once and runs nothing, and the calls after it keep their turn" passed after 6.332 seconds.
+✔ Suite DesktopNotificationSystemTests passed after 6.362 seconds.
+✔ Test "the exit status is told, and a program over the limit is refused" passed after 6.477 seconds.
+✔ Suite Wave5BLinkTests passed after 6.500 seconds.
+✘ Test run with 521 tests in 45 suites failed after 6.502 seconds with 3 issues.
+Note: Some test targets reported failures:
+  - PortableSwiftUIComponentsTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, PortableSwiftUIComponentsTests 521
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 51 tests ran, as swift test list lists them
+package: swiftui passed (2s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (56s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes: 308 tests ran, as swift test list lists them, 3 of them skipped: Stage0ProbeTests.FontTests/directWriteFindsSegoeUIAndRefusesMissingWeight() (the reason given: DirectWrite resolves Segoe UI on Windows); Stage0ProbeTests.Win32ImeIntegrationTests/`the window procedure handles IME messages and tracks the caret area`(), Stage0ProbeTests.Win32ImeIntegrationTests/`the input cont
+package: stage-0-probes passed (80s)
+gate: failed at package/components
+gate: its times are noted on 9d9ae2265c32, refs/notes/gate-times/linux: one-gate times compares them
