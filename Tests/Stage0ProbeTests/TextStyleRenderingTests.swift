@@ -116,15 +116,10 @@ struct TextStyleRenderingTests {
   }
 
   @Test func lineSpacingMovesTheDrawnLinesApart() throws {
-    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     func rows(_ spacing: Double) throws -> [Int] {
-      let image = try renderer.image(
-        of: [
-          .text(
-            "H\nH", style(lineSpacing: spacing), at: PortableSwiftUI.Point(x: 0, y: 0), width: 60)
-        ],
-        size: PortableSwiftUI.Size(width: 64, height: 96), scale: 1)
-      return (0..<96).filter { y in (0..<64).contains { x in image[x, y].alpha > 0 } }
+      let op = DrawOp.text(
+        "H\nH", style(lineSpacing: spacing), at: PortableSwiftUI.Point(x: 0, y: 0), width: 60)
+      return try inkedRows([op], height: 96, scale: 1)
     }
     let plain = try rows(0)
     let spaced = try rows(20)
@@ -161,12 +156,10 @@ struct TextStyleRenderingTests {
   }
 
   @Test func theMonospacedDesignDrawsTheSystemFontWithLettersAllAsWide() throws {
-    // A registry of its own, as the design registers the machine's monospaced family in it.
-    let fonts = try TestFonts.registryWithInter()
+    let (fonts, families) = try FontRegistry.withSystemFallbacks()
     func width(_ text: String, design: Font.Design) throws -> Double {
       try TextLayout(
-        text, style: style(families: TestFonts.interFamilies, design: design), width: 1_000,
-        fonts: fonts
+        text, style: style(families: families, design: design), width: 1_000, fonts: fonts
       ).width
     }
     #expect(try width("iiii", design: .default) < width("MMMM", design: .default))
@@ -176,8 +169,170 @@ struct TextStyleRenderingTests {
     #expect(try width("iiii", design: .rounded) == width("iiii", design: .default))
   }
 
+  /// A layout looks no font up on the machine: what a design draws with was registered with the registry, or is refused.
+  @Test func aDesignThatTheRegistryHasNoFamilyForIsRefused() throws {
+    let fonts = try TestFonts.registryWithInter()
+    for design in [Font.Design.monospaced, .serif] {
+      #expect(throws: FontError.unregisteredDesign(design), "\(design)") {
+        try TextLayout(
+          "iiii", style: style(families: TestFonts.interFamilies, design: design), width: 1_000,
+          fonts: fonts)
+      }
+    }
+  }
+
+  @Test func theMeasuredCapHeightIsThatOfTheFamilyTheDesignDraws() throws {
+    let (fonts, families) = try FontRegistry.withSystemFallbacks()
+    #if os(Windows)
+      let (monospaced, serif) = ("Consolas", "Georgia")
+    #else
+      let (monospaced, serif) = ("Noto Sans Mono CJK TC", "Noto Serif CJK TC")
+    #endif
+    let measurer = ImpellerTextMeasurer(fonts: fonts)
+    for (design, family) in [(Font.Design.monospaced, monospaced), (.serif, serif)] {
+      let metrics = measurer.measureMetrics(
+        "Hx", style: style(families: families, design: design), proposedWidth: nil)
+      try measurer.takeError()
+      #expect(metrics.capHeight == fonts.capHeightRatio(of: family) * 20, "\(family)")
+    }
+  }
+
   @Test func aFamilyThatIsNotTheSystemFontKeepsItsOwnFaceInEveryDesign() throws {
     let plain = try layout("iiii MMMM", style())
     #expect(try layout("iiii MMMM", style(design: .monospaced)).width == plain.width)
+  }
+
+  /// The rows of an image that `ops` inked.
+  private func inkedRows(_ ops: [DrawOp], height: Double, scale: Double) throws -> [Int] {
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
+      of: ops, size: PortableSwiftUI.Size(width: 64, height: height), scale: scale)
+    return (0..<image.height).filter { y in
+      (0..<image.width).contains { x in image[x, y].alpha > 0 }
+    }
+  }
+
+  @Test func aTextLimitedToNoLinesHasNoTextAndDrawsNothing() throws {
+    for limit in [0, -1] {
+      let none = try layout(words, style(lineLimit: limit), width: 100)
+      #expect(none.text == "", "\(limit)")
+      #expect(none.lineCount == 0, "\(limit)")
+      #expect(none.height == 0, "\(limit)")
+      #expect(try none.position(nearest: PortableSwiftUI.Point(x: 50, y: 5)) == .start, "\(limit)")
+      let op = DrawOp.text(
+        words, style(lineLimit: limit), at: PortableSwiftUI.Point(x: 0, y: 0), width: 60)
+      #expect(try inkedRows([op], height: 96, scale: 1) == [], "\(limit)")
+    }
+  }
+
+  /// A character that no test font has is refused wherever it is shaped, which a text of no line is not.
+  @Test func aTextLimitedToNoLinesIsNotShaped() throws {
+    for limit in [0, -1] {
+      #expect(try layout("馬", style(lineLimit: limit)).text == "", "\(limit)")
+    }
+  }
+
+  @Test func negativeLineSpacingIsNone() throws {
+    let plain = try layout("AB\nCD", style())
+    let negative = try layout("AB\nCD", style(lineSpacing: -5))
+    #expect(negative.height == plain.height)
+    #expect(
+      negative.caretRect(at: TextPosition(endOf: "AB\nCD"))
+        == plain.caretRect(at: TextPosition(endOf: "AB\nCD")))
+  }
+
+  /// A last line whose top is beyond 100,000 points is drawn, as the last of 40 lines of 2,000-point type is.
+  @Test func theLastOfSpacedLinesIsDrawnHoweverFarDownItIs() throws {
+    let text = String(repeating: "H\n", count: 39) + "H"
+    var large = style(lineSpacing: 1)
+    large.size = 2_000
+    let laid = try layout(text, large, width: 10_000)
+    let caret = laid.caretRect(at: TextPosition(endOf: text))
+    #expect(caret.y > 100_000)
+    // The image lies on the stem of the last H.
+    let op = DrawOp.text(
+      text, large, at: PortableSwiftUI.Point(x: -230, y: 32 - caret.y - caret.height / 2),
+      width: 10_000)
+    #expect(try !inkedRows([op], height: 64, scale: 1).isEmpty)
+  }
+
+  /// Each line is cut out where Impeller draws it, which is not at the sum of the heights of the lines before it: with
+  /// marks stacked high above the second line, every row of the unspaced text is found again, moved by the spacing of the
+  /// lines above it.
+  @Test func spacedLinesAreCutWhereTheUnspacedTextHasThem() throws {
+    let text = "H\nH" + String(repeating: "\u{301}", count: 12) + "\nH"
+    let (scale, spacing) = (8.0, 5.0)
+    let plain = try layout(text, style())
+    // The tops of the second and third line where they are drawn.
+    let cuts = try [2, text.utf16.count - 1].map { offset in
+      plain.caretRect(at: try TextPosition(UTF16Offset(offset), in: text)).y
+    }
+    func rows(_ spacing: Double) throws -> [Int] {
+      let op = DrawOp.text(
+        text, style(lineSpacing: spacing), at: PortableSwiftUI.Point(x: 0, y: 0), width: 60)
+      return try inkedRows([op], height: 112, scale: scale)
+    }
+    // A row that a cut runs through is partly in both lines.
+    func isOnCut(_ row: Int, moved: Double) -> Bool {
+      cuts.enumerated().contains { index, cut in
+        let at = (cut + Double(index) * moved) * scale
+        return abs(Double(row) + 0.5 - at) < 1 || abs(Double(row) + 0.5 - at - moved * scale) < 1
+      }
+    }
+    let expected = try rows(0).map { row in
+      let above = cuts.count { (Double(row) + 0.5) / scale >= $0 }
+      return row + Int(Double(above) * spacing * scale)
+    }
+    let spaced = try rows(spacing)
+    #expect(
+      spaced.filter { !isOnCut($0, moved: spacing) }
+        == expected.filter { !isOnCut($0, moved: spacing) })
+  }
+
+  @Test func aSpacedMiddleLineIsDrawnSelectedAndHitWhereItWasMovedTo() throws {
+    let text = "AB\nCD\nEF"
+    let plain = try layout(text, style())
+    let spaced = try layout(text, style(lineSpacing: 10))
+    let all = TextRange(.start, TextPosition(endOf: text))
+    let (before, after) = (plain.selectionRects(for: all), spaced.selectionRects(for: all))
+    #expect(before.count == 3)
+    #expect(after.map(\.y) == before.enumerated().map { $0.element.y + Double($0.offset) * 10 })
+    #expect(after.map(\.height) == before.map(\.height))
+    // In the gap below each of the first two lines, the line above answers.
+    for (line, offset) in [(0, 2), (1, 5)] {
+      let gap = after[line].y + after[line].height + 5
+      let hit = try spaced.position(nearest: PortableSwiftUI.Point(x: 500, y: gap))
+      #expect(hit.utf16.value == offset, "line \(line)")
+    }
+  }
+
+  @Test func monospacedDigitsAmongLettersKeepTheLetters() throws {
+    let fonts = try TestFonts.registryWithInter()
+    func width(_ text: String, monospaced: Bool) throws -> Double {
+      try TextLayout(
+        text, style: style(families: TestFonts.interFamilies, monospacedDigit: monospaced),
+        width: 1_000, fonts: fonts
+      ).width
+    }
+    let around = try width("x", monospaced: false) + width("y", monospaced: false)
+    let digit = try width("0", monospaced: true)
+    for text in ["x1y", "xy1", "1xy"] {
+      let difference = try width(text, monospaced: true) - around - digit
+      #expect(abs(difference) < 0.5, "\(text)")
+    }
+  }
+
+  /// Emoji of two and of eleven UTF-16 code units are cut between characters, whichever end is kept.
+  @Test func truncationKeepsEmojiWhole() throws {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+    let text = String(repeating: "\u{1F600}" + family + "中", count: 8)
+    let whole: Set<Character> = ["\u{1F600}", Character(family), "中", "…", "\n"]
+    for limit in [1, 2] {
+      for mode in [Text.TruncationMode.head, .middle, .tail] {
+        let cut = try layout(text, style(lineLimit: limit, truncation: mode), width: 100)
+        #expect(cut.lineCount == limit, "\(mode) \(limit)")
+        #expect(cut.text.contains("…"), "\(mode) \(limit)")
+        #expect(cut.text.allSatisfy(whole.contains), "\(mode) \(limit): \(cut.text)")
+      }
+    }
   }
 }

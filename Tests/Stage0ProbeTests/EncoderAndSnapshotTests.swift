@@ -391,6 +391,26 @@ struct EncoderAndSnapshotTests {
     }
   }
 
+  @Test func `PixelSnapshot refuses a baseline that is no PNG it can decode`() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "portable-swiftui-corrupt-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let image = PixelImage(width: 2, height: 2, bytes: [UInt8](repeating: 255, count: 16))
+    let baseline = root.appending(path: "patch.png", directoryHint: .notDirectory)
+    // Cut off in the middle of its header.
+    try Data(image.pngData().prefix(20)).write(to: baseline)
+
+    let error = #expect(throws: PixelSnapshotError.self) {
+      try PixelSnapshot.verify(image, named: "patch", in: root, environment: [:])
+    }
+    guard case .invalidPNG(let path, _) = error else {
+      Issue.record("verify gave \(String(describing: error)), not invalidPNG")
+      return
+    }
+    #expect(path == baseline.path)
+  }
+
   /// P2: Sequoia composite card frame-time budget on software Vulkan (`lavapipe`).
   ///
   /// Upfront budget (written before measurement): median warm frame <= 200.0 ms at 320x220 @ 1x on CPU `lavapipe`

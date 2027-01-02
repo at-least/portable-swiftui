@@ -543,10 +543,14 @@ private func expectInvalidDeflate(_ data: Data, sourceLocation: SourceLocation =
 private func expectNotARegularFile(_ url: URL, sourceLocation: SourceLocation = #_sourceLocation) {
   do {
     _ = try ImageLoader.loadPNG(contentsOf: url)
-    Issue.record("\(url.path) was loaded", sourceLocation: sourceLocation)
+    Issue.record(
+      "loadPNG(contentsOf: \(url.path)) gave an image, not fileReadFailed(_, \"not a regular file\")",
+      sourceLocation: sourceLocation)
   } catch {
     guard case .fileReadFailed(_, "not a regular file") = error else {
-      Issue.record("\(url.path) gave \(error)", sourceLocation: sourceLocation)
+      Issue.record(
+        "loadPNG(contentsOf: \(url.path)) gave \(error), not fileReadFailed(_, \"not a regular file\")",
+        sourceLocation: sourceLocation)
       return
     }
   }

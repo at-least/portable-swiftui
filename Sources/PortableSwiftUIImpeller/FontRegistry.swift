@@ -6,6 +6,8 @@ public enum FontError: Error, Equatable, Sendable, CustomStringConvertible {
   case unregisteredFamily(String, registered: [String])
   /// `scalars` are the code points of the character, as "U+54C8".
   case missingGlyph(scalars: [String], families: [String])
+  /// The system font was asked for in a design that the registry was given no family for.
+  case unregisteredDesign(Font.Design)
   /// The system answered with another family or with none.
   case notOnThisSystem(family: String, weight: PortableSwiftUI.FontWeight, found: String?)
 
@@ -17,6 +19,9 @@ public enum FontError: Error, Equatable, Sendable, CustomStringConvertible {
     case .missingGlyph(let scalars, let families):
       "none of the font families \(families) has a glyph for \(scalars.joined(separator: " ")); name a family that has "
         + "it, or for a test add the character to scripts/make-test-fonts.sh and run it"
+    case .unregisteredDesign(let design):
+      "no family is registered for the \(design) design of the system font; call registerSystemDesignFamilies() on "
+        + "this FontRegistry before laying out text"
     case .notOnThisSystem(let family, let weight, let found):
       "the system has no font family \"\(family)\" of weight \(weight.rawValue); it offered \(found ?? "nothing")"
     }
@@ -50,6 +55,8 @@ public final class FontRegistry {
   private var coverage: [String: [Face]] = [:]
   /// The cap height of each family as a fraction of the font size, from the first of its faces that says one in `OS/2`.
   private var capHeightRatios: [String: Double] = [:]
+  /// The families that the system font is drawn in for the designs that have their own, once they are registered.
+  private var designFamilies: (monospaced: String, serif: String)?
   /// One of each face, as a `FontFile` stays mapped for ever.
   private var files: [FaceKey: FontFile] = [:]
 
@@ -104,8 +111,35 @@ public final class FontRegistry {
     }
   }
 
+  /// Registers the machine's monospaced and serif families, which the system font, a style whose first family is
+  /// `interFamily`, is drawn in for those designs. A machine without one of them is refused.
+  public func registerSystemDesignFamilies() throws {
+    #if os(Windows)
+      let (monospaced, serif) = ("Consolas", "Georgia")
+    #else
+      let (monospaced, serif) = ("Noto Sans Mono CJK TC", "Noto Serif CJK TC")
+    #endif
+    try registerSystemFamily(monospaced, weights: [.regular, .bold])
+    try registerSystemFamily(serif, weights: [.regular, .bold])
+    designFamilies = (monospaced, serif)
+  }
+
+  /// The families of `style` with the one its `design` asks for before them. The machine has no rounded family, so
+  /// `.rounded` adds none, and neither does any design of a first family other than `interFamily`.
+  func families(for style: TextStyle) throws(FontError) -> [String] {
+    switch style.design {
+    case .monospaced, .serif: break
+    case .default, .rounded: return style.families
+    }
+    guard style.families.first == Self.interFamily else { return style.families }
+    guard let designFamilies else { throw .unregisteredDesign(style.design) }
+    let family = style.design == .serif ? designFamilies.serif : designFamilies.monospaced
+    return [family] + style.families
+  }
+
   /// The fonts an app draws with, and their families in the order a character is looked up in: the bundled Inter for
-  /// Latin text, then the machine's own for what it lacks. A machine without one of them is refused.
+  /// Latin text, then the machine's own for what it lacks; and those of the system font's designs
+  /// (`registerSystemDesignFamilies()`). A machine without one of them is refused.
   package static func withSystemFallbacks() throws -> (registry: FontRegistry, families: [String]) {
     #if os(Windows)
       let (text, emoji) = ("Segoe UI", "Segoe UI Emoji")
@@ -116,6 +150,7 @@ public final class FontRegistry {
     try registry.registerBundledInter()
     try registry.registerSystemFamily(text, weights: [.regular, .bold])
     try registry.registerSystemFamily(emoji, weights: [.regular])
+    try registry.registerSystemDesignFamilies()
     return (registry, [interFamily, text, emoji])
   }
 

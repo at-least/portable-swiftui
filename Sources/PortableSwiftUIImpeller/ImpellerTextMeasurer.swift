@@ -24,7 +24,8 @@ public final class ImpellerTextMeasurer: TextMeasurer {
   }
 
   /// The text's size, where its first line's baseline is drawn (`TextLayout.firstBaseline`), and the cap height of
-  /// its style's first family, which stands for the whole line where a Latin family is followed by others.
+  /// the first family it is drawn in, which is that of its style's `design` where there is one, and stands for the whole
+  /// line where a Latin family is followed by others.
   public func measureMetrics(_ text: String, style: TextStyle, proposedWidth: Double?)
     -> TextMetrics
   {
@@ -33,9 +34,12 @@ public final class ImpellerTextMeasurer: TextMeasurer {
     if let cached = cache[key] {
       return cached
     }
-    let capHeight = fonts.capHeightRatio(of: style.families.first ?? "") * style.size
+    // Of the style's own first family where the design's cannot be had, which the layout then refuses.
+    var capHeight = fonts.capHeightRatio(of: style.families.first ?? "") * style.size
 
     do {
+      let drawn = try fonts.families(for: style)
+      capHeight = fonts.capHeightRatio(of: drawn.first ?? "") * style.size
       let layout = try TextLayout(text, style: style, width: wrapWidth, fonts: fonts)
       // Round width up to whole points so SceneEncoder never re-wraps from float precision drift.
       let measured = Size(width: layout.width.rounded(.up), height: layout.height)

@@ -9,8 +9,8 @@ public import PortableSwiftUI
 ///   kept, where `truncationMode` says. For `.tail` that line ends with it, at a line break of the text at the latest; for
 ///   `.head` and `.middle` the line holds the end, or both ends, of all that is left, its line breaks drawn as spaces.
 /// - `design` draws the system font, which is a style whose first family is `FontRegistry.interFamily`, in the
-///   machine's monospaced or serif family, which is registered in the `FontRegistry` when first asked for. The machine
-///   has no rounded family, so `.rounded` draws as `.default` does, and so does any design of another first family.
+///   monospaced or serif family that the `FontRegistry` has for it (`registerSystemDesignFamilies()`), and is refused
+///   where it has none. `.rounded` draws as `.default` does, and so does any design of another first family.
 ///
 /// The caret and the selection rects are computed here from grapheme cluster bounds and line metrics, each line's box
 /// placed by where Impeller draws that line's baseline, which is not the `baseline` of its metrics (`LineMetrics`).
@@ -29,10 +29,11 @@ public final class TextLayout {
 
   public init(_ text: String, style: TextStyle, width: Double, fonts: FontRegistry) throws {
     var style = style
-    style.families = try Self.families(of: style, fonts: fonts)
+    style.families = try fonts.families(for: style)
     let limit = style.lineLimit.map { max(0, $0) }
-    var shown = text
-    var paragraph = try Self.paragraph(text, style: style, width: width, fonts: fonts)
+    // Of a text limited to no line nothing is shown, so nothing is shaped.
+    var shown = limit == 0 ? "" : text
+    var paragraph = try Self.paragraph(shown, style: style, width: width, fonts: fonts)
     // Not by Impeller's own limit and ellipsis, which it leaves out where the cut falls at a line break, and which it
     // puts at the end alone.
     if let limit, limit > 0, paragraph.lineCount > limit {
@@ -73,11 +74,14 @@ public final class TextLayout {
       return
     }
     // The paragraph once for each line, moved down by the spacing above it and clipped to the line's own band. The
-    // first and the last band reach far out, for what a glyph draws past its line.
+    // first and the last band reach far out, for what a glyph draws past its line. One band ends where the next begins,
+    // which is where the next line is drawn (`drawnTop`).
     let far: Float = 100_000
-    for (index, top) in lineTops.enumerated() {
-      let from = index == 0 ? -far : Float(top)
-      let to = index == lines.count - 1 ? far : Float(top + lines[index].height)
+    for index in lines.indices {
+      let from = index == 0 ? -far : Float(drawnTop(ofLine: index))
+      let to =
+        index == lines.count - 1
+        ? Float(drawnTop(ofLine: index)) + far : Float(drawnTop(ofLine: index + 1))
       builder.save()
       builder.translate(x: point.x, y: point.y + Float(Double(index) * lineSpacing))
       builder.clip(to: Impeller.Rect(x: -far, y: from, width: 2 * far, height: to - from))
@@ -175,40 +179,20 @@ public final class TextLayout {
     PortableSwiftUI.Rect(x: x, y: caretTop(ofLine: index), width: 0, height: lines[index].height)
   }
 
-  /// The top of the caret and of a selection on the line of `index`: the line's own top, `ascent` above where the line's
-  /// baseline is drawn (`LineMetrics`). The line's `top` by its metrics, `baseline` less `ascent`, is another place: for
-  /// Inter 0.65 pt above this at 11 pt, and 0.9 pt below it at 17 pt.
+  /// The top of the caret and of a selection on the line of `index`.
   private func caretTop(ofLine index: Int) -> Double {
+    drawnTop(ofLine: index) + Double(index) * lineSpacing
+  }
+
+  /// The top of the line of `index` where the paragraph draws it: `ascent` above where the line's baseline is drawn
+  /// (`LineMetrics`). The line's `top` by its metrics, `baseline` less `ascent`, is another place: for Inter 0.65 pt
+  /// above this at 11 pt, and 0.9 pt below it at 17 pt.
+  private func drawnTop(ofLine index: Int) -> Double {
     let ascent = lines[index].ascent
-    return lineTops[index] + Double(index) * lineSpacing + ascent.rounded() - ascent
+    return lineTops[index] + ascent.rounded() - ascent
   }
 
   // MARK: - Layout
-
-  /// The families of `style` with the one its `design` asks for before them.
-  private static func families(of style: TextStyle, fonts: FontRegistry) throws -> [String] {
-    #if os(Windows)
-      let (monospaced, serif) = ("Consolas", "Georgia")
-    #else
-      let (monospaced, serif) = ("Noto Sans Mono CJK TC", "Noto Serif CJK TC")
-    #endif
-    let family: String
-    switch style.design {
-    case .monospaced: family = monospaced
-    case .serif: family = serif
-    case .default, .rounded: return style.families
-    }
-    guard style.families.first == FontRegistry.interFamily else { return style.families }
-    let weights: [PortableSwiftUI.FontWeight] = [.regular, .bold]
-    do {
-      _ = try fonts.runs("", families: [family], weight: .regular)
-    } catch .unregisteredFamily {
-      // Both faces are found before either is registered, so that a machine without one is refused every time.
-      for weight in weights { _ = try SystemFonts.face(family: family, weight: weight) }
-      try fonts.registerSystemFamily(family, weights: weights)
-    }
-    return [family] + style.families
-  }
 
   /// `text` shaped and wrapped in `width`, in `maxLines` at most.
   private static func paragraph(
