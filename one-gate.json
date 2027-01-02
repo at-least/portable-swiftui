@@ -128,7 +128,7 @@
           "check": "wayland-protocols-in-sync",
           "why": "generated CWaylandProtocols headers and sources must match the system wayland-protocols XML definitions",
           "run": ["scripts/generate-wayland-protocols.sh", "--check"],
-          "reads": ["scripts/generate-wayland-protocols.sh", "Sources/CWaylandProtocols"],
+          "reads": ["scripts/generate-wayland-protocols.sh", "scripts/protocols", "Sources/CWaylandProtocols"],
           "fix": "run scripts/generate-wayland-protocols.sh and commit the updated Sources/CWaylandProtocols files"
         },
         {
@@ -195,8 +195,8 @@
         },
         {
           "step": "stage-0-probes",
-          "why": "PLAN.md, section 2 and Stage 1W: each probe has its budget in its test",
-          "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"] },
+          "why": "PLAN.md, section 2 and Stage 1W: each probe has its budget in its test, which suites run beside one another overrun",
+          "swift-test": { "package": ".", "targets": ["Stage0ProbeTests"], "one-at-a-time": true },
           "environment": { "PKG_CONFIG_PATH": "{folder}/impeller", "VK_LOADER_DRIVERS_SELECT": "lvp_icd*" },
           "reads": ["Package.swift", "Sources", "scripts/fetch-impeller.sh"],
           "reads-its-sources": true,

@@ -157,8 +157,8 @@ extension View {
   ///
   /// The modifier counts where it is the view inserted, or is inside it with nothing but groups, bodies and modifiers
   /// that lay nothing out between: one inside a stack, or inside a `.padding` or a `.frame`, comes and goes with that
-  /// as it is, so write it after those. A view that is there when its surface is first shown and a row of a `List`,
-  /// which scrolling too mounts and unmounts, run no transition.
+  /// as it is, so write it after those. A view that is there when its surface is first shown and a row of a
+  /// `VirtualizedList`, which scrolling too mounts and unmounts, run no transition.
   ///
   /// The views around one that is going are laid out as if it were gone. It is drawn in the frame it last had, behind
   /// what else the view holding it draws, so where an `if` had it, at that `if`'s place among the views around it,
