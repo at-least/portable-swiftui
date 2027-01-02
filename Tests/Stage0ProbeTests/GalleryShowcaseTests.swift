@@ -142,9 +142,9 @@ private let rootLabels = [
   "Picker", "Menu", "Label", "Link", "ContentUnavailableView",
 ]
 
-/// `GalleryShowcaseRootView`, the `--showcase` page of `PortableSwiftUIGallery`, in a `ViewGraph` of this target's
-/// `FixedWidthTextMeasurer`, which asks nothing of a renderer: that it mounts, lays out, draws and is reachable in
-/// both themes, and that its controls do what they say.
+/// `GalleryShowcaseRootView`, the `--showcase` page of `PortableSwiftUIGallery`, in a `ViewGraph` over `FixedWidthTextMeasurer`,
+/// which asks nothing of a renderer: that it mounts, lays out, draws and is reachable in both themes, and that its
+/// controls do what they say.
 @MainActor
 struct GalleryShowcaseTests {
   private func mounted(_ scheme: ColorScheme) -> (graph: ViewGraph, surface: SurfaceID) {
