@@ -42,6 +42,16 @@ public struct UTType: Hashable, Sendable {
   public static let sqlite = UTType(
     identifier: "org.sqlite.database", preferredFilenameExtension: "sqlite")
 
+  /// The extensions a file of the type may have, as a dialog filters by them: `preferredFilenameExtension`, and those
+  /// `init(filenameExtension:)` knows the type by; none for a type that is known by none and prefers none.
+  package var allFilenameExtensions: [String] {
+    var extensions = preferredFilenameExtension.map { [$0] } ?? []
+    for entry in Self.filenameExtensions where entry.type == self {
+      extensions += entry.extensions.filter { !extensions.contains($0) }
+    }
+    return extensions
+  }
+
   /// The extensions `init(filenameExtension:)` knows each known type by; the first of a type is its
   /// `preferredFilenameExtension`, and a type without one is known by none.
   static let filenameExtensions: [(type: UTType, extensions: [String])] = [
@@ -107,7 +117,7 @@ public struct FileOpenRequest: Sendable, Hashable {
 }
 
 /// What a `.fileExporter` asks `FileDialogHandler.save`: the type of the file to write, and the `defaultFilename` it
-/// is suggested under, which ends in the extension of the type where the type has one.
+/// is suggested under, which ends in one of the type's extensions where the type has any.
 public struct FileSaveRequest: Sendable, Hashable {
   public var contentType: UTType
   public var defaultFilename: String
@@ -181,11 +191,23 @@ extension EnvironmentValues {
 
 // MARK: - Modifiers
 
-/// Whether the dialog of a `.fileImporter` or a `.fileExporter` is open, kept in the `@State` of the modifier's node.
-/// A plain object, not observed state: a write of it changes nothing a view shows, so the graph is not told.
+/// Whether the dialog of a `.fileImporter` or a `.fileExporter` is open, and whether the view that presents it is gone,
+/// kept in the `@State` of the modifier's node. A plain object, not observed state: a write of it changes nothing a view
+/// shows, so the graph is not told.
+///
+/// The cancellation of the task that opened the dialog does not say that the view is gone: a change of `isPresented`
+/// while the dialog is open cancels it too, and that dialog's result is still to be reported.
 @MainActor
 private final class FileDialogSlot {
   var isOpen = false
+  var isUnmounted = false
+}
+
+/// What restarts the task of a dialog: whether one is asked for, and how many have ended, so that `onCompletion` asking
+/// for the next one before the view has updated restarts it too.
+private struct FileDialogTaskID: Equatable {
+  var isRequested: Bool
+  var ended: Int
 }
 
 /// The `.fileImporter` modifier: while its task runs, it asks the handler to open a dialog and reports what came of it.
@@ -197,16 +219,21 @@ struct FileImporterModifier: ViewModifier {
 
   @Environment(\.fileDialogHandler) private var handler: FileDialogHandler
   @State private var dialog = FileDialogSlot()
+  @State private var ended = 0
 
   func body(content: Content) -> some View {
-    content.task(id: isPresented.wrappedValue) {
-      guard !Task.isCancelled, isPresented.wrappedValue, !dialog.isOpen else { return }
-      dialog.isOpen = true
-      defer { dialog.isOpen = false }
+    let slot = dialog
+    return content.task(id: FileDialogTaskID(isRequested: isPresented.wrappedValue, ended: ended)) {
+      guard !Task.isCancelled, isPresented.wrappedValue, !slot.isOpen else { return }
+      slot.isOpen = true
       let result = await handler.open(request)
+      slot.isOpen = false
+      guard !slot.isUnmounted else { return }
       isPresented.wrappedValue = false
+      ended += 1
       onCompletion(result)
     }
+    .onDisappear { slot.isUnmounted = true }
   }
 }
 
@@ -222,55 +249,63 @@ struct FileExporterModifier<Document: FileDocument>: ViewModifier {
 
   @Environment(\.fileDialogHandler) private var handler: FileDialogHandler
   @State private var dialog = FileDialogSlot()
+  @State private var ended = 0
 
   func body(content: Content) -> some View {
-    content.task(id: isPresented.wrappedValue && document != nil) {
-      guard !Task.isCancelled, let document, !dialog.isOpen else { return }
-      dialog.isOpen = true
-      defer { dialog.isOpen = false }
+    let slot = dialog
+    let id = FileDialogTaskID(
+      isRequested: isPresented.wrappedValue && document != nil, ended: ended)
+    return content.task(id: id) {
+      guard !Task.isCancelled, isPresented.wrappedValue, let document, !slot.isOpen else { return }
+      slot.isOpen = true
       let request = FileSaveRequest(
         contentType: contentType, defaultFilename: Self.filename(defaultFilename, of: contentType))
       let data: Data
       do {
         data = try document.serialize()
       } catch {
-        isPresented.wrappedValue = false
-        onCompletion(.failure(error))
+        slot.isOpen = false
+        finish(.failure(error))
         return
       }
       let result = await handler.save(request)
-      let outcome: Result<URL, any Error>
-      switch result {
-      case .success(let url):
-        do {
-          try Self.write(data, to: url)
-          outcome = .success(url)
-        } catch {
-          outcome = .failure(error)
-        }
-      case .failure(let error):
-        outcome = .failure(error)
-      }
-      isPresented.wrappedValue = false
-      onCompletion(outcome)
+      slot.isOpen = false
+      guard !slot.isUnmounted else { return }
+      finish(
+        result.flatMap { url in
+          Result {
+            try Self.write(data, to: url)
+            return url
+          }
+        })
     }
+    .onDisappear { slot.isUnmounted = true }
   }
 
-  /// `defaultFilename`, or "Untitled" where it is nil or empty, with the extension of `contentType` added where the
-  /// type has one and the name does not end in it.
+  /// Sets `isPresented` to false and reports `outcome`, in that order, so that `onCompletion` may present again.
+  private func finish(_ outcome: Result<URL, any Error>) {
+    isPresented.wrappedValue = false
+    ended += 1
+    onCompletion(outcome)
+  }
+
+  /// `defaultFilename`, or "Untitled" where it is nil or empty, with the preferred extension of `contentType` added
+  /// where the type has one and the name ends in none of the type's extensions.
   static func filename(_ defaultFilename: String?, of contentType: UTType) -> String {
     let name = defaultFilename.flatMap { $0.isEmpty ? nil : $0 } ?? "Untitled"
     guard let fileExtension = contentType.preferredFilenameExtension,
-      !name.lowercased().hasSuffix(".\(fileExtension)")
+      !contentType.allFilenameExtensions.contains(where: {
+        name.lowercased().hasSuffix(".\($0.lowercased())")
+      })
     else { return name }
     return "\(name).\(fileExtension)"
   }
 
-  /// Writes `data` to `url` whole: to a file beside it that is renamed over it, so that `url` is either the file it
-  /// was or the whole of the new one.
+  /// Writes `data` whole to the file `url` stands for, a symbolic link staying one: to a file beside it that is renamed
+  /// over it, so that it is either the file it was or the whole of the new one.
   static func write(_ data: Data, to url: URL) throws {
     do {
-      try data.write(to: url, options: .atomic)
+      try data.write(to: symbolicLinkTarget(of: url), options: .atomic)
     } catch {
       throw FileExportError.writeFailed(url: url, reason: "\(error)")
     }
@@ -285,7 +320,8 @@ extension View {
   ///
   /// The dialog is presented by `EnvironmentValues.fileDialogHandler`, the platform's in the windows of an `App`, and
   /// one that fails with `FileDialogUnavailableError` where nothing put one. While the dialog is open, another request
-  /// to present is merged into it: one dialog opens and `onCompletion` runs once.
+  /// to present is merged into it: one dialog opens and `onCompletion` runs once. Where the view is gone by the time
+  /// the dialog ends, nothing is set and `onCompletion` does not run.
   public func fileImporter(
     isPresented: Binding<Bool>,
     allowedContentTypes: [UTType],
@@ -310,7 +346,8 @@ extension View {
   ///
   /// The dialog is presented by `EnvironmentValues.fileDialogHandler`, the platform's in the windows of an `App`, and
   /// one that fails with `FileDialogUnavailableError` where nothing put one. While the dialog is open, another request
-  /// to present is merged into it: one dialog opens and `onCompletion` runs once.
+  /// to present is merged into it: one dialog opens and `onCompletion` runs once. Where the view is gone by the time
+  /// the dialog ends, nothing is written or set and `onCompletion` does not run.
   public func fileExporter<D: FileDocument>(
     isPresented: Binding<Bool>,
     document: D?,

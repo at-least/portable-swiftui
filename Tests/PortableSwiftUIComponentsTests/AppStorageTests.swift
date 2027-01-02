@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PortableSwiftUI
 import PortableSwiftUIComponents
 import Testing
@@ -196,7 +197,7 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
     `a new key past maxEntries is refused and changes nothing, while a key the store has is written`()
     throws
   {
-    let store = AppStorageStore(inMemory: true, maxEntries: 2)
+    let store = AppStorageStore(maxEntries: 2)
     try store.set(1, forKey: "a")
     try store.set(2, forKey: "b")
     #expect(throws: AppStorageStoreError.entryLimitExceeded(limit: 2)) {
@@ -215,7 +216,7 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
   func `a store whose JSON would pass maxFileBytes is refused, in memory and in a file alike`()
     async throws
   {
-    let memory = AppStorageStore(inMemory: true, maxFileBytes: 64)
+    let memory = AppStorageStore(maxFileBytes: 64)
     let memoryError = try #require(throws: AppStorageStoreError.self) {
       try memory.set(String(repeating: "x", count: 100), forKey: "long")
     }
@@ -266,7 +267,8 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
   @Test @MainActor
   func `defaultConfigURL is under the configuration directory the environment names`() {
     let named = AppStorageStore.defaultConfigURL(
-      appName: "Demo", environment: ["XDG_CONFIG_HOME": "/base/config", "APPDATA": "/base/config"])
+      appName: "Demo",
+      environment: ["XDG_CONFIG_HOME": "/base/config", "APPDATA": "C:\\base\\config"])
     #expect(named.lastPathComponent == "preferences.json")
     #expect(named.deletingLastPathComponent().lastPathComponent == "Demo")
     #expect(named.deletingLastPathComponent().deletingLastPathComponent().path.hasSuffix("config"))
@@ -276,8 +278,11 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
     #expect(empty.path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.path))
     #expect(empty.deletingLastPathComponent().lastPathComponent == "Demo")
 
-    let unnamed = AppStorageStore.defaultConfigURL()
-    #expect(unnamed.deletingLastPathComponent().lastPathComponent == "portable-swiftui")
+    // A directory that is absolute on both systems is taken.
+    let base = FileManager.default.temporaryDirectory.path
+    let absolute = AppStorageStore.defaultConfigURL(
+      appName: "Demo", environment: ["XDG_CONFIG_HOME": base, "APPDATA": base])
+    #expect(absolute == URL(filePath: base).appending(path: "Demo/preferences.json"))
   }
 
   @Test @MainActor func `the environment's default store is one store in memory for the process`() {
@@ -360,6 +365,125 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
       let nextLaunch = try AppStorageStore(fileURL: fileURL)
       #expect(nextLaunch.int(forKey: "count") == 12)
       #expect(nextLaunch.string(forKey: "name") == "Bo")
+    }
+  }
+
+  @Test @MainActor
+  func `a store of a symbolic link writes its target and the link stays, a dangling one too`()
+    async throws
+  {
+    try await withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let real = directory.appending(path: "real.json")
+      try Data(#"{"a": 1}"#.utf8).write(to: real)
+      let link = directory.appending(path: "link.json")
+      try files.createSymbolicLink(atPath: link.path, withDestinationPath: "real.json")
+      try AppStorageStore(fileURL: link).set(2, forKey: "a")
+      #expect(try files.destinationOfSymbolicLink(atPath: link.path) == "real.json")
+      #expect(try AppStorageStore(fileURL: real).int(forKey: "a") == 2)
+
+      let dangling = directory.appending(path: "dangling.json")
+      try files.createSymbolicLink(atPath: dangling.path, withDestinationPath: "made/new.json")
+      try AppStorageStore(fileURL: dangling).set(3, forKey: "a")
+      #expect(try files.destinationOfSymbolicLink(atPath: dangling.path) == "made/new.json")
+      let made = directory.appending(path: "made/new.json")
+      #expect(try AppStorageStore(fileURL: made).int(forKey: "a") == 3)
+    }
+  }
+
+  @Test @MainActor
+  func `a link to a name that starts with a tilde is read beside the link`() async throws {
+    try await withTemporaryDirectory { directory in
+      let link = directory.appending(path: "link.json")
+      try FileManager.default.createSymbolicLink(
+        atPath: link.path, withDestinationPath: "~kept.json")
+      try AppStorageStore(fileURL: link).set(1, forKey: "a")
+      let beside = directory.appending(path: "~kept.json")
+      #expect(FileManager.default.fileExists(atPath: beside.path))
+    }
+  }
+
+  @Test @MainActor
+  func `a loop of symbolic links is refused when the store is made`() async throws {
+    try await withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let first = directory.appending(path: "first.json")
+      let second = directory.appending(path: "second.json")
+      try files.createSymbolicLink(atPath: first.path, withDestinationPath: "second.json")
+      try files.createSymbolicLink(atPath: second.path, withDestinationPath: "first.json")
+      let error = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: first)
+      }
+      #expect(error.description.contains("symbolic links"))
+      #expect(try files.destinationOfSymbolicLink(atPath: first.path) == "second.json")
+    }
+  }
+
+  @Test @MainActor
+  func `the size limit of a file holds through a symbolic link`() async throws {
+    try await withTemporaryDirectory { directory in
+      let real = directory.appending(path: "real.json")
+      try Data(repeating: 0x20, count: 100).write(to: real)
+      let link = directory.appending(path: "link.json")
+      try FileManager.default.createSymbolicLink(
+        atPath: link.path, withDestinationPath: "real.json")
+      let error = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: link, maxFileBytes: 64)
+      }
+      #expect(error.description.contains("100 bytes, over the limit of 64"))
+    }
+  }
+
+  @Test @MainActor
+  func `a whole Double set again after a reload writes nothing and tells nobody`() async throws {
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "preferences.json")
+      let written = Data(#"{"n":2}"#.utf8)
+      try written.write(to: fileURL)
+      let store = try AppStorageStore(fileURL: fileURL)
+      try await confirmation(expectedCount: 0) { told in
+        withObservationTracking {
+          _ = store.double(forKey: "n")
+        } onChange: {
+          told()
+        }
+        try store.set(2.0, forKey: "n")
+        try store.set(2, forKey: "n")
+      }
+      #expect(try Data(contentsOf: fileURL) == written)
+    }
+  }
+
+  @Test @MainActor func `a relative configuration directory is ignored`() {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let url = AppStorageStore.defaultConfigURL(
+      appName: "Demo",
+      environment: ["XDG_CONFIG_HOME": "relative/config", "APPDATA": "relative/config"])
+    #expect(url.path.hasPrefix(home))
+    #expect(!url.path.contains("relative"))
+  }
+
+  @Test @MainActor
+  func `a number out of range is refused with what the decoder says of it`() async throws {
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "preferences.json")
+      try Data(#"{"n":1e400}"#.utf8).write(to: fileURL)
+      let error = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: fileURL)
+      }
+      #expect(error.description.contains("1e400"))
+    }
+  }
+
+  @Test @MainActor
+  func `a fraction and a whole number past Int's range are read back as Doubles`() async throws {
+    try await withTemporaryDirectory { directory in
+      let fileURL = directory.appending(path: "preferences.json")
+      try Data(#"{"a":1.5,"b":99999999999999999999}"#.utf8).write(to: fileURL)
+      let store = try AppStorageStore(fileURL: fileURL)
+      #expect(store.double(forKey: "a") == 1.5)
+      #expect(store.double(forKey: "b") == 1e20)
+      #expect(store.int(forKey: "b") == nil)
     }
   }
 }

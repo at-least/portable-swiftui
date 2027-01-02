@@ -111,15 +111,39 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
     .foregroundStyle(theme.colors.labelPrimary)
   }
 
-  /// Whether a header was given: one of `EmptyView` is none, and is laid out as nothing, so it takes no gap.
+  /// Whether a header was given: an `EmptyView`, or an `if` that shows nothing, is none, and is laid out as nothing,
+  /// so it takes no gap.
   private var hasHeader: Bool {
-    Parent.self != EmptyView.self
+    !showsNoView(header)
   }
 
-  /// Whether a footer was given: one of `EmptyView` is none, and is laid out as nothing, so it takes no gap.
+  /// Whether a footer was given, as `hasHeader` says of a header.
   private var hasFooter: Bool {
-    Footer.self != EmptyView.self
+    !showsNoView(footer)
   }
+}
+
+/// A `Group`, which is a `ContentWrappingView` as the modifier views are, told apart from them.
+private protocol GroupOfViews {}
+
+extension Group: GroupOfViews {}
+
+/// Whether `view` is known by value to show no view: an `EmptyView`, or only such views in an `if`, a `Group`, a
+/// `ForEach` or an `AnyView`. A view under a modifier counts as shown, as the modifier may act or take room, and so
+/// does a view of its own, whose `body` is not read.
+@MainActor
+private func showsNoView(_ view: any View) -> Bool {
+  if view is EmptyView { return true }
+  if let enumerable = view as? any ForEachContentEnumerable {
+    var views: [any View] = []
+    enumerable.appendElementViews(into: &views)
+    return views.allSatisfy(showsNoView)
+  }
+  guard
+    view is any StructuralContentView || view is any AnyContentWrappingView
+      || view is any GroupOfViews
+  else { return false }
+  return wrappingChildren(of: view).allSatisfy(showsNoView)
 }
 
 extension Section where Parent == EmptyView, Footer == EmptyView {

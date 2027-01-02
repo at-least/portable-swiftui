@@ -11,20 +11,19 @@ public enum SearchFieldPlacement: Hashable, Sendable {
   case sidebar
 }
 
-/// The distances a search strip is drawn with: the values this wave's task gives, not ones measured in the macOS
-/// 15 Tart VM.
+/// The distances a search strip is drawn with, after macOS 15 Sequoia: chosen for this component and not measured
+/// in the macOS 15 Tart VM.
 enum SearchableMetrics: Sendable {
   /// The height of the strip of the `.toolbar` placement, a toolbar's.
   static let toolbarHeight: Double = 38
   /// Around the field in the strip of the `.automatic` and `.sidebar` placements.
   static let horizontalPadding: Double = 10
   static let verticalPadding: Double = 6
-  /// The width of the hairline along the bottom of the strip.
-  static let separatorWidth: Double = 0.5
 }
 
 /// The modifier behind `.searchable`: a strip with a `SearchField` of the query `text` and the `prompt` above the
-/// content, over the strip's background with a hairline along its bottom edge.
+/// content, over the strip's background with a hairline along its bottom edge. It takes the height it is proposed,
+/// so that the strip is at the top however short the content is.
 @MainActor
 struct SearchableModifier: ViewModifier {
   var text: Binding<String>
@@ -36,6 +35,7 @@ struct SearchableModifier: ViewModifier {
       strip
       content
     }
+    .frame(maxHeight: .infinity, alignment: .top)
   }
 
   /// The strip: the field 10 pt from its sides and 6 pt from its top and bottom over the strip's background, which
@@ -57,8 +57,8 @@ struct SearchableModifier: ViewModifier {
 
 extension View {
   /// Shows a `SearchField` of the query `text`, with `prompt` in place of the query while it is empty, in a strip
-  /// above this view, as wide as the view, with a 0.5 pt hairline of `SequoiaColors.separator` along the strip's
-  /// bottom edge. The field is the `SearchField` elsewhere: it keeps its clear button, submits on Return and clears
+  /// above this view, as wide as the view, with a hairline of `SequoiaColors.separator`, one device pixel tall, along
+  /// the strip's bottom edge. The strip is at the top of the height this view is proposed, which it takes all of. The field is the `SearchField` elsewhere: it keeps its clear button, submits on Return and clears
   /// on Escape.
   ///
   /// `placement` names the strip's look: `.automatic` and `.sidebar` a strip of the window background with the
@@ -89,15 +89,7 @@ struct SearchStripBackground: CustomPrimitiveView {
   ) -> [DrawOp] {
     let theme = resolvedSequoiaTheme(in: environment)
     let fill = placement == .toolbar ? theme.colors.surfaceElevated : theme.colors.windowBackground
-    return [
-      .fillRect(frame, fill),
-      .innerBorder(
-        Rect(
-          x: frame.x, y: frame.maxY - SearchableMetrics.separatorWidth, width: frame.width,
-          height: SearchableMetrics.separatorWidth),
-        cornerRadius: 0, continuous: false, width: SearchableMetrics.separatorWidth,
-        stops: VerticalGradient(theme.colors.separator).stops),
-    ]
+    return [.fillRect(frame, fill)] + barBottomHairline(of: frame, color: theme.colors.separator)
   }
 
   func accessibility(
