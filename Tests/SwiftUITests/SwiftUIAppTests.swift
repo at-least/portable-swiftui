@@ -136,6 +136,28 @@ private struct Styled: View {
   }
 }
 
+@Observable
+@MainActor
+private final class Grip {
+  var isHovered = false
+  var isHeld = false
+}
+
+/// A view whose pointer style follows what its own hover and press have set.
+private struct Grabbable: View {
+  var grip: Grip
+
+  var body: some View {
+    Color.red.frame(width: 100, height: 100)
+      .pointerStyle(grip.isHeld ? .grabActive : grip.isHovered ? .grabIdle : nil)
+      .onHover { grip.isHovered = $0 }
+      .gesture(
+        DragGesture(minimumDistance: 0)
+          .onChanged { _ in grip.isHeld = true }
+          .onEnded { _ in grip.isHeld = false })
+  }
+}
+
 private let shapes: [(PointerStyle.Kind, CursorShape)] = [
   (.default, .default), (.link, .pointer), (.horizontalText, .text), (.grabIdle, .grab),
   (.grabActive, .grabbing), (.columnResize, .columnResize), (.rowResize, .rowResize),
@@ -152,20 +174,61 @@ struct SwiftUIAppTests {
     #expect(ViewWindowHost.cursorShape(for: nil) == .default)
   }
 
-  @Test func aPointerThatMovesDragsOrLeavesSetsTheCursorOfTheViewUnderIt() {
+  @Test func aPointerThatMovesDragsPressesOrLeavesSetsTheCursorOfTheViewUnderIt() {
     let graph = ViewGraph()
     let surface = graph.addSurface(Styled(style: .link))
     _ = graph.render(surface: surface, in: Size(width: 200, height: 200))
     var cursors: [CursorShape] = []
     let events: [WindowEvent] = [
       .pointerMoved(Point(x: 100, y: 100)), .pointerMoved(Point(x: 10, y: 10)),
-      .pointerDragged(Point(x: 100, y: 100)), .pointerExited,
+      .pointerDragged(Point(x: 100, y: 100)),
+      .pointerDown(Point(x: 10, y: 10), button: .primary, clickCount: 1),
+      .pointerUp(Point(x: 100, y: 100), button: .primary), .pointerExited,
     ]
     for event in events {
       ViewWindowHost.dispatchEvent(
         event, to: graph, surfaceID: surface, timestamp: 0, setCursor: { cursors.append($0) })
     }
-    #expect(cursors == [.pointer, .default, .pointer, .default])
+    #expect(cursors == [.pointer, .default, .pointer, .default, .pointer, .default])
+  }
+
+  @Test func theCursorFollowsAStyleThatAHoverAndAPressChange() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(Grabbable(grip: Grip()))
+    let size = Size(width: 200, height: 200)
+    _ = graph.render(surface: surface, in: size)
+    let point = Point(x: 100, y: 100)
+    let events: [WindowEvent] = [
+      .pointerMoved(point), .pointerDown(point, button: .primary, clickCount: 1),
+      .pointerUp(point, button: .primary), .pointerExited,
+    ]
+    var location: Point?
+    var cursor = CursorShape.default
+    var shown: [CursorShape] = []
+    for event in events {
+      location = ViewWindowHost.pointerLocation(after: event, held: location)
+      ViewWindowHost.dispatchEvent(
+        event, to: graph, surfaceID: surface, timestamp: 0, setCursor: { cursor = $0 })
+      // The frame that a host draws after the event.
+      _ = ViewWindowHost.render(
+        graph, surfaceID: surface, in: size, pointerAt: location, setCursor: { cursor = $0 })
+      shown.append(cursor)
+    }
+    #expect(shown == [.grab, .grabbing, .grab, .default])
+  }
+
+  @Test func aHostHoldsThePointerWhereTheLastEventPutItUntilItLeaves() {
+    let held = Point(x: 1, y: 2)
+    let next = Point(x: 3, y: 4)
+    let events: [(WindowEvent, Point?)] = [
+      (.pointerMoved(next), next), (.pointerDragged(next), next),
+      (.pointerDown(next, button: .primary, clickCount: 1), next),
+      (.pointerUp(next, button: .primary), next), (.scroll(deltaX: 0, deltaY: 1, at: next), next),
+      (.pointerExited, nil), (.geometryChanged, held),
+    ]
+    for (event, location) in events {
+      #expect(ViewWindowHost.pointerLocation(after: event, held: held) == location)
+    }
   }
 
   @Test func eachWindowIsGivenTheAppsStoresAndNotificationsAndItsOwnSceneID() async throws {
