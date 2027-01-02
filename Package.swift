@@ -130,7 +130,7 @@ let package = Package(
       name: "PortableSwiftUITests", dependencies: ["PortableSwiftUI"], swiftSettings: strict),
     .testTarget(
       name: "PortableSwiftUIComponentsTests",
-      dependencies: ["PortableSwiftUIComponents", "PortableSwiftUI"],
+      dependencies: ["PortableSwiftUIComponents", "PortableSwiftUI", "PortableSwiftUIGallery"],
       swiftSettings: strict),
     .testTarget(
       name: "SwiftUITests",
