@@ -1,4 +1,5 @@
 import PortableSwiftUI
+import PortableSwiftUIComponents
 import PortableSwiftUIImpeller
 import PortableSwiftUIPlatform
 import TestSupport
@@ -82,35 +83,45 @@ struct PixelSnappingTests {
   }
 
   /// What is wrong with `image` along the middle row and the middle column of `rect` in the window, where the pixels
-  /// outside it should be clear and the pixels inside it `ink`, each at its snapped place: nothing where all are.
+  /// outside it should be `outside` and the pixels inside it `ink`, each at its snapped place: nothing where all are.
   /// `ink` tells a pixel of the fill: of one color throughout, or opaque whatever its color, as a gradient's is.
   private func solidRectProblems(
-    _ image: PixelImage, rect: Rect, scale: Double, ink: (Pixel) -> Bool = { $0 == Self.ink }
+    _ image: PixelImage, rect: Rect, scale: Double, outside: Pixel = Self.clear,
+    ink: (Pixel) -> Bool = { $0 == Self.ink }
   ) -> [String] {
     let (left, top) = (pixel(rect.x, scale), pixel(rect.y, scale))
     let (right, bottom) = (pixel(rect.maxX, scale), pixel(rect.maxY, scale))
     let row = Int(((rect.y + rect.height / 2) * scale).rounded())
     let column = Int(((rect.x + rect.width / 2) * scale).rounded())
     var problems: [String] = []
-    for x in 0..<left where image[x, row] != Self.clear {
+    for x in 0..<left where image[x, row] != outside {
       problems.append("column \(x), before the rect, is \(image[x, row])")
     }
     for x in left..<right where !ink(image[x, row]) {
       problems.append("column \(x), in the rect, is \(image[x, row])")
     }
-    for x in right..<image.width where image[x, row] != Self.clear {
+    for x in right..<image.width where image[x, row] != outside {
       problems.append("column \(x), after the rect, is \(image[x, row])")
     }
-    for y in 0..<top where image[column, y] != Self.clear {
+    for y in 0..<top where image[column, y] != outside {
       problems.append("row \(y), before the rect, is \(image[column, y])")
     }
     for y in top..<bottom where !ink(image[column, y]) {
       problems.append("row \(y), in the rect, is \(image[column, y])")
     }
-    for y in bottom..<image.height where image[column, y] != Self.clear {
+    for y in bottom..<image.height where image[column, y] != outside {
       problems.append("row \(y), after the rect, is \(image[column, y])")
     }
     return problems
+  }
+
+  /// Whether `pixel` is `color`: opaque, and each channel within the two two-hundred-and-fifty-fifths that Impeller
+  /// dithers a gradient by, as the fill of a track is drawn from a gradient of one color.
+  private func isFill(_ pixel: Pixel, _ color: Pixel) -> Bool {
+    guard pixel.alpha == 255 else { return false }
+    return abs(Int(pixel.red) - Int(color.red)) <= 2
+      && abs(Int(pixel.green) - Int(color.green)) <= 2
+      && abs(Int(pixel.blue) - Int(color.blue)) <= 2
   }
 
   /// Opaque, and black to within the two two-hundred-and-fifty-fifths that Impeller dithers a gradient by: what is
@@ -402,6 +413,176 @@ struct PixelSnappingTests {
         image, rect: example.place, scale: scale, ink: { $0.alpha == 255 })
     }
     #expect(problems == [])
+  }
+
+  /// A rounded clip in a space moved to a fractional place has the edges of what it lets through on the pixels of its
+  /// place in the window at every scale, as a fill has: along the middle row and the middle column of the rect the
+  /// pixels outside are clear and those inside are ink, for round corners, straight or squircle. A clip of no corner
+  /// radius, Impeller's rectangular clip, has its right and bottom edges there too, at a quarter of a point off a pixel
+  /// in the frame; beyond its left and top edges it lets half a device pixel of what is drawn through, wherever the
+  /// rect lies, which is the clip's own and not its place's.
+  @Test(arguments: Scale.all)
+  func aRoundedClipIsSnappedToThePixelsOfItsPlace(scale example: Scale) throws {
+    let scale = example.scale
+    let local = Rect(x: 10.3, y: 10.6, width: 40.65, height: 30.4)
+    let place = Rect(x: 15.6, y: 17.85, width: 40.65, height: 30.4)
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let corners: [(cornerRadius: Double, continuous: Bool)] = [(0, false), (8, false), (8, true)]
+    for corner in corners {
+      let name =
+        "a clip of corner radius \(corner.cornerRadius), \(corner.continuous ? "squircle" : "straight")"
+      let image = try renderer.image(
+        of: [
+          .save, .translate(x: 5.3, y: 7.25),
+          .clipRoundedRect(
+            local, cornerRadius: corner.cornerRadius, continuous: corner.continuous),
+          .fill(Self.black),
+          .restore,
+        ], size: Self.page, scale: scale)
+      let row = Int(((place.y + place.height / 2) * scale).rounded())
+      let column = Int(((place.x + place.width / 2) * scale).rounded())
+      let right = pixel(place.maxX, scale)
+      let bottom = pixel(place.maxY, scale)
+      #expect(image[right - 1, row] == Self.ink, "\(name)")
+      #expect(image[right, row] == Self.clear, "\(name)")
+      #expect(image[column, bottom - 1] == Self.ink, "\(name)")
+      #expect(image[column, bottom] == Self.clear, "\(name)")
+      if corner.cornerRadius > 0 {
+        #expect(solidRectProblems(image, rect: place, scale: scale) == [], "\(name)")
+      }
+    }
+  }
+
+  /// A clip in a space turned by a rotation stays at its points, as a fill does: its edges lie between pixels, which
+  /// the multisampling covers in part.
+  @Test(arguments: Scale.all)
+  func aClipInARotatedSpaceKeepsItsPoints(scale example: Scale) throws {
+    let scale = example.scale
+    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+      of: [
+        .save, .translate(x: 48, y: 0), .rotate(degrees: 90),
+        .clipRoundedRect(
+          Rect(x: 10.3, y: 10.6, width: 20, height: 20), cornerRadius: 0, continuous: false),
+        .fill(Self.black),
+        .restore,
+      ], size: Self.page, scale: scale)
+    #expect(alphas(image).partlyCovered > 0)
+  }
+
+  /// A backdrop blur in a space moved to a fractional place has the edges of its material on the pixels of its place in
+  /// the window at every scale, as a fill has: its clip, its layer and its tint are the one snapped rect, so along the
+  /// middle row and the middle column of the rect the pixels outside are the page's paper and those inside the tint's
+  /// color; of no corner radius, no pixel of the page is a blend of the two.
+  @Test(arguments: Scale.all)
+  func aBackdropBlurIsSnappedToThePixelsOfItsPlace(scale example: Scale) throws {
+    let scale = example.scale
+    let local = Rect(x: 10.3, y: 10.6, width: 40.4, height: 30.7)
+    let place = Rect(x: 15.6, y: 17.85, width: 40.4, height: 30.7)
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    for cornerRadius in [0.0, 8.0] {
+      let name = "a material of corner radius \(cornerRadius)"
+      let image = try renderer.image(
+        of: [
+          .fill(Self.white),
+          .save, .translate(x: 5.3, y: 7.25),
+          .backdropBlur(local, cornerRadius: cornerRadius, sigma: 3, tint: Self.black),
+          .restore,
+        ], size: Self.page, scale: scale)
+      #expect(
+        solidRectProblems(image, rect: place, scale: scale, outside: Self.paper) == [], "\(name)")
+      if cornerRadius == 0 {
+        var colors = Set<Pixel>()
+        for y in 0..<image.height {
+          for x in 0..<image.width { colors.insert(image[x, y]) }
+        }
+        #expect(colors == [Self.paper, Self.ink], "\(name)")
+      }
+    }
+  }
+
+  /// The filled part of a slider's track and of a progress bar fills every row of the track, from the track's top pixel
+  /// to the one before its bottom, in a frame at a fractional place, at every scale and of either size: the track, the
+  /// filled part and the rounded clip the bar draws it in are each drawn as `SceneEncoder` snaps them, on the same
+  /// whole device pixels as the hairline inside the track, so no row of the filled part is a blend of the fill and of
+  /// what is under it, as its last row was where the clip stayed at its points while the fill was on pixels. The bar is
+  /// drawn in four frames a quarter of a point apart, as the edges of one frame's clip, left at its points, miss the
+  /// snapped fill at some scale; the four together are cut at every scale. The unfilled part of the bar, beyond the
+  /// filled part's rounded end, is the track between its hairlines.
+  @Test(arguments: Scale.all)
+  func aFilledTrackFillsEveryRowOfItsTrack(scale example: Scale) throws {
+    let scale = example.scale
+    let theme = SequoiaTheme.light
+    let fill = Pixel(0x0A, 0x82, 0xFF, 255)
+    let unfilled = Pixel(0xE8, 0xE8, 0xE8, 255)
+    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    var problems: [String] = []
+    for size in ControlSize.allCases {
+      let metrics = theme.metrics(for: size)
+      let name = "\(size)"
+
+      // A slider 100 pt wide, its knob at the middle: a column 8 pt from the left end of its filled part is in the
+      // straight part of the track and far from the knob's shadow.
+      let sliderFrame = Rect(x: 10.3, y: 10.6, width: 100, height: metrics.sliderHeight)
+      let sliderOps = SequoiaSliderRenderer().render(
+        label: "Volume", value: 0.5, size: size, frame: sliderFrame, theme: theme
+      ).drawOps
+      let sliderImage = try renderer.image(
+        of: sliderOps, size: Size(width: 120, height: 56), scale: scale)
+      let sliderTrack = Rect(
+        x: sliderFrame.x, y: sliderFrame.y + (sliderFrame.height - metrics.sliderTrackHeight) * 0.5,
+        width: sliderFrame.width, height: metrics.sliderTrackHeight)
+      let sliderLeft = pixel(sliderTrack.x, scale)
+      let filledColumn = sliderLeft + Int((8 * scale).rounded())
+      for row in rowsOf(sliderTrack, scale: scale) {
+        let pixel = sliderImage[filledColumn, row.number]
+        if !isFill(pixel, fill) { problems.append("\(name) slider: row \(row.number) is \(pixel)") }
+      }
+
+      // A progress bar 40.4 pt wide, half filled: a column 8 pt from its left end is in the straight part of the filled
+      // part, and one 8 pt beyond its rounded end in the unfilled track.
+      for frameY in [10.6, 10.85, 11.1, 11.35] {
+        let barFrame = Rect(x: 10.3, y: frameY, width: 40.4, height: metrics.progressHeight)
+        let barOps = SequoiaProgressRenderer().render(
+          label: "Download", value: .determinate(0.5), size: size, frame: barFrame, theme: theme
+        ).drawOps
+        let barImage = try renderer.image(of: barOps, size: Self.page, scale: scale)
+        let barTrack = Rect(
+          x: barFrame.x, y: barFrame.y + (barFrame.height - metrics.progressTrackHeight) * 0.5,
+          width: barFrame.width, height: metrics.progressTrackHeight)
+        let left = pixel(barTrack.x, scale)
+        let end = pixel(barTrack.x + barTrack.width * 0.5, scale)
+        let place = "\(name) bar at y \(frameY)"
+        let filledColumn = left + Int((8 * scale).rounded())
+        let unfilledColumn = end + Int((8 * scale).rounded())
+        for row in rowsOf(barTrack, scale: scale) {
+          let y = row.number
+          if !isFill(barImage[filledColumn, y], fill) {
+            problems.append("\(place): row \(y) of the filled part is \(barImage[filledColumn, y])")
+          }
+          // The filled part covers the hairline; the unfilled track shows it along its top and bottom.
+          if row.isOnHairline == false {
+            let trackPixel = barImage[unfilledColumn, y]
+            if !isFill(trackPixel, unfilled) {
+              problems.append("\(place): row \(y) of the unfilled part is \(trackPixel)")
+            }
+          }
+        }
+      }
+    }
+    #expect(problems == [])
+  }
+
+  /// The rows of a track of whole device pixels, from its top pixel to the one before its bottom, each with whether it
+  /// is one of the hairline's rows along the top or the bottom of the track, a pixel wide.
+  private func rowsOf(_ track: Rect, scale: Double) -> [(number: Int, isOnHairline: Bool)] {
+    let top = pixel(track.y, scale)
+    let bottom = pixel(track.maxY, scale)
+    let hairline = max(1, Int((0.5 * scale).rounded(.down)))
+    var rows: [(number: Int, isOnHairline: Bool)] = []
+    for y in top..<bottom {
+      rows.append((y, y < top + hairline || y >= bottom - hairline))
+    }
+    return rows
   }
 
   /// A fill in a space turned by a rotation is drawn at its points, its edges between pixels with the multisampling's

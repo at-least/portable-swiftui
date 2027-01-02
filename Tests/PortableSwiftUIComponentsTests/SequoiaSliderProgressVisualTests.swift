@@ -312,11 +312,12 @@ import Testing
   }
 
   /// Every part of a track, and a knob, is a gradient of one color in a rounded rectangle that is not
-  /// `continuous`, like the hairline inside the track: `SceneEncoder` puts the edges of a `fillLinearGradient` and of
-  /// an `innerBorder` on the same whole device pixels, where a `fillRoundedRect` is drawn at its points and so comes
-  /// apart from the hairline at a fractional scale and in a `.small` slider, whose track starts a quarter of a point
-  /// down. The filled part shares the top and bottom edges of the track and its radius, in a frame at a fractional
-  /// place, at every size and in both appearances; nothing in a slider or a bar is a flat `fillRoundedRect`.
+  /// `continuous`, like the hairline inside the track: `SceneEncoder` puts the edges of a `fillLinearGradient`, of
+  /// an `innerBorder` and of the `clipRoundedRect` a bar's filled part is drawn in on the same whole device pixels,
+  /// where a `fillRoundedRect` is drawn at its points and so comes apart from the hairline at a fractional scale and
+  /// in a `.small` slider, whose track starts a quarter of a point down. The filled part shares the top and bottom
+  /// edges of the track and its radius, in a frame at a fractional place, at every size and in both appearances;
+  /// nothing in a slider or a bar is a flat `fillRoundedRect`. `PixelSnappingTests` holds the pixels they draw.
   @Test(arguments: ControlSize.allCases)
   func `every part of a track is a one-color gradient on the pixels of the hairline inside it`(
     size: ControlSize

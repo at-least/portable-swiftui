@@ -85,12 +85,14 @@ private enum PixelSnapping {
 
 /// Turns a frame's commands into what Impeller draws.
 ///
-/// A `fillSquircle`, `fillLinearGradient` or `innerBorder` rect whose space is turned by no rotation and that no
-/// `scale` has collapsed along an axis has each of its four edges put on the nearest whole device pixel, wherever a
-/// `translate` or `scale` has moved it, and there an `innerBorder` is a whole number of device pixels wide, at least
-/// one: so a hairline of half a point is one pixel wide at 1x and 2x, and the edge of a fill and the border drawn over
-/// it are the same pixel. An `innerBorder` of no width, of a negative one or of one that is not a finite number draws
-/// nothing. Everything else is drawn at its points: the other commands, and these three in a space turned or collapsed.
+/// A `fillSquircle`, `fillLinearGradient`, `innerBorder`, `clipRoundedRect` or `backdropBlur` rect whose space is
+/// turned by no rotation and that no `scale` has collapsed along an axis has each of its four edges put on the nearest
+/// whole device pixel, wherever a `translate` or `scale` has moved it; there an `innerBorder` is a whole number of
+/// device pixels wide, at least one, and its width stays in points in a space turned or collapsed. So a hairline of
+/// half a point is one pixel wide at 1x and 2x, and the edge of a fill, of the clip drawn around it and of the border
+/// drawn over it are the same pixel. An `innerBorder` of no width, of a negative one or of one that is not a finite
+/// number draws nothing. Everything else is drawn at its points: the other commands, and these five in a space turned
+/// or collapsed.
 @MainActor
 public final class SceneEncoder {
   private let fonts: FontRegistry
@@ -154,6 +156,8 @@ public final class SceneEncoder {
     case .clip(let rect):
       builder.clip(to: Impeller.Rect(rect))
     case .clipRoundedRect(let rect, let cornerRadius, let continuous):
+      // Snapped like a fill, so that what is drawn inside the clip ends on the pixels the fill beside it ends on.
+      let rect = Self.snapped(rect, in: space, scale: scale)
       try clipRounded(rect, cornerRadius: cornerRadius, continuous: continuous, into: builder)
     case .saveLayer(let bounds, let opacity):
       // A layer keeps the space as a `save` does, so the `restore` that ends it takes back the space it was opened
@@ -163,6 +167,9 @@ public final class SceneEncoder {
       let paint = try Paint(Impeller.Color(red: 1, green: 1, blue: 1, alpha: alpha))
       builder.saveLayer(bounds: Impeller.Rect(bounds), paint: paint, backdrop: nil)
     case .backdropBlur(let rect, let cornerRadius, let sigma, let tint):
+      // The clip, the layer's bounds and the tint are the one snapped rect, so that the material ends on the pixels of
+      // the hairline drawn inside it.
+      let rect = Self.snapped(rect, in: space, scale: scale)
       builder.save()
       try clipRounded(rect, cornerRadius: cornerRadius, continuous: true, into: builder)
       let filter: ImageFilter? =
