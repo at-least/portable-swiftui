@@ -40,14 +40,14 @@ public struct GeometryProxy: Equatable, Sendable {
   /// Zero: no surface this library draws to has an area content is kept out of.
   public var safeAreaInsets: EdgeInsets
   private let globalFrame: Rect
-  /// The origin, on the surface, of each named space around the view, the nearest one of each name.
-  private let namedOrigins: [CoordinateSpaceName: Point]
+  /// Each named space around the view, the nearest one of each name.
+  private let namedSpaces: [CoordinateSpaceName: PlacedSpace]
 
-  init(size: Size, globalFrame: Rect, namedOrigins: [CoordinateSpaceName: Point]) {
+  fileprivate init(size: Size, globalFrame: Rect, namedSpaces: [CoordinateSpaceName: PlacedSpace]) {
     self.size = size
     self.safeAreaInsets = .zero
     self.globalFrame = globalFrame
-    self.namedOrigins = namedOrigins
+    self.namedSpaces = namedSpaces
   }
 
   /// The frame of the view in `coordinateSpace`. A name no view around it carries gives the global frame.
@@ -58,30 +58,52 @@ public struct GeometryProxy: Equatable, Sendable {
     case .global:
       return globalFrame
     case .namedSpace(let name):
-      guard let origin = namedOrigins[name] else { return globalFrame }
-      return Rect(
-        x: globalFrame.x - origin.x, y: globalFrame.y - origin.y,
-        width: globalFrame.width, height: globalFrame.height)
+      guard let space = namedSpaces[name] else { return globalFrame }
+      return space.frame(drawnAt: globalFrame)
     }
+  }
+}
+
+/// Where the surface draws a named space: the point it draws the space's origin at, and how much it scales it by.
+private struct PlacedSpace: Equatable, Sendable {
+  var origin: Point
+  var scaleX: Double
+  var scaleY: Double
+
+  /// The rectangle of this space that the surface draws at `rect`. An axis scaled by 0 draws every point at one place,
+  /// and is taken as not scaled.
+  func frame(drawnAt rect: Rect) -> Rect {
+    let x = (rect.x - origin.x) / (scaleX == 0 ? 1 : scaleX)
+    let y = (rect.y - origin.y) / (scaleY == 0 ? 1 : scaleY)
+    let width = rect.width / (scaleX == 0 ? 1 : scaleX)
+    let height = rect.height / (scaleY == 0 ? 1 : scaleY)
+    // A negative scale draws the leading edge of the space at the trailing edge of `rect`.
+    return Rect(
+      x: x + min(0, width), y: y + min(0, height), width: abs(width), height: abs(height))
   }
 }
 
 extension ViewGraph {
   /// The geometry of `node` as the last layout left it.
   internal func geometryProxy(of node: Node) -> GeometryProxy {
-    var namedOrigins: [CoordinateSpaceName: Point] = [:]
-    var ancestor = node.parent
-    while let current = ancestor {
-      if let name = current.coordinateSpaceName, namedOrigins[name] == nil {
-        let frame = current.surfaceFrame
-        namedOrigins[name] = Point(x: frame.x, y: frame.y)
+    var namedSpaces: [CoordinateSpaceName: PlacedSpace] = [:]
+    var inner = node
+    // A presentation ends the look: what it presents is in no space of what is around the view presenting it.
+    while let current = inner.parent, current.presentedChild !== inner {
+      if let name = current.coordinateSpaceName, namedSpaces[name] == nil {
+        let transform = current.surfaceTransform
+        let corner = transform.applied(
+          to: Rect(x: current.frame.x, y: current.frame.y, width: 0, height: 0))
+        namedSpaces[name] = PlacedSpace(
+          origin: Point(x: corner.x, y: corner.y),
+          scaleX: transform.scaleX, scaleY: transform.scaleY)
       }
-      ancestor = current.parent
+      inner = current
     }
     return GeometryProxy(
       size: Size(width: node.frame.width, height: node.frame.height),
       globalFrame: node.surfaceFrame,
-      namedOrigins: namedOrigins)
+      namedSpaces: namedSpaces)
   }
 }
 

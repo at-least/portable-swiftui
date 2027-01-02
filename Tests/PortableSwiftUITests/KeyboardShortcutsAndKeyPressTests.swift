@@ -391,4 +391,46 @@ struct KeyboardShortcutsAndKeyPressTests {
     #expect(press(graph, surface, "n"))
     #expect(log.events == ["letter", "row backspace", "chord"])
   }
+
+  @Test func `Command-Tab and Control-Tab that no shortcut takes leave focus where it is`() {
+    let log = KeyLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        KeyPad(name: "one", log: log)
+        KeyPad(name: "two", log: log)
+      })
+    _ = settle(graph, surface)
+    for modifiers: EventModifiers in [.command, .control, [.control, .shift]] {
+      #expect(!press(graph, surface, .tab, modifiers))
+      #expect(graph.focusedID(for: surface) == nil)
+    }
+    graph.sendKey(surface: surface, .tab)
+    let focused = graph.focusedID(for: surface)
+    #expect(!press(graph, surface, .tab, .control))
+    #expect(graph.focusedID(for: surface) == focused)
+  }
+
+  @Test func `a shortcut runs a tap gesture of one click on its view`() {
+    let log = KeyLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        Text("place").onTapGesture(count: 1, coordinateSpace: .local) { _ in
+          log.events.append("place")
+        }
+        .keyboardShortcut("p")
+        Text("gesture").gesture(TapGesture().onEnded { _ in log.events.append("gesture") })
+          .keyboardShortcut("g")
+        Text("twice").onTapGesture(count: 2, coordinateSpace: .local) { _ in
+          log.events.append("twice")
+        }
+        .keyboardShortcut("t")
+      })
+    _ = settle(graph, surface)
+    #expect(press(graph, surface, "p"))
+    #expect(press(graph, surface, "g"))
+    #expect(!press(graph, surface, "t"))
+    #expect(log.events == ["place", "gesture"])
+  }
 }

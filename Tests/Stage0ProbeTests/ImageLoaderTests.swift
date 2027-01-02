@@ -1,28 +1,25 @@
 import Foundation
 import PortableSwiftUI
-import PortableSwiftUIImpeller
 import TestSupport
 import Testing
 
+@testable import PortableSwiftUIImpeller
+
 struct ImageLoaderTests {
-  @Test func aPixelImagesPNGDecodesToItsStraightColors() throws {
+  @Test func aPixelImagesPNGDecodesToThePixelsItWasWrittenFrom() throws {
     // Large enough for more than one stored block of 65,535 bytes.
     let (width, height) = (200, 100)
     var premultiplied: [UInt8] = []
-    var straight: [UInt8] = []
     for index in 0..<(width * height) {
       let alpha = [0, 255, 128, 51, 1][index % 5]
       let colors = [index % 256, (index / 3) % 256, 255].map { $0 * alpha / 255 }
       premultiplied += colors.map { UInt8($0) } + [UInt8(alpha)]
-      straight +=
-        colors.map { UInt8(alpha == 0 ? 0 : min(255, ($0 * 255 + alpha / 2) / alpha)) }
-        + [UInt8(alpha)]
     }
     let png = PixelImage(width: width, height: height, bytes: premultiplied).pngData()
     let decoded = try ImageLoader.decodePNG(png)
     #expect(decoded.width == width)
     #expect(decoded.height == height)
-    #expect(decoded.rgbaBytes == straight)
+    #expect(decoded.rgbaBytes == premultiplied)
   }
 
   @Test func theGoldenPNGsDecodeToThePixelsThatWriteThemAgain() throws {
@@ -32,21 +29,85 @@ struct ImageLoaderTests {
         at: directory, includingPropertiesForKeys: nil)
       for file in files where file.pathExtension == "png" {
         let decoded = try ImageLoader.loadPNG(contentsOf: file)
-        var premultiplied = decoded.rgbaBytes
-        for start in stride(from: 0, to: premultiplied.count, by: 4) {
-          for channel in start..<(start + 3) {
-            premultiplied[channel] = UInt8(
-              (Int(premultiplied[channel]) * Int(premultiplied[start + 3]) + 127) / 255)
-          }
-        }
         let written = PixelImage(
-          width: decoded.width, height: decoded.height, bytes: premultiplied
+          width: decoded.width, height: decoded.height, bytes: decoded.rgbaBytes
         ).pngData()
         #expect(try written == Data(contentsOf: file), "\(file.lastPathComponent)")
         count += 1
       }
     }
     #expect(count == 12)
+  }
+
+  @Test func theColorsOfADecodedPixelAreMultipliedByItsAlpha() throws {
+    let png = PNG.file(idat: PNG.stored([0, 200, 100, 50, 128]))
+    #expect(try ImageLoader.decodePNG(png).rgbaBytes == [100, 50, 25, 128])
+    let clear = PNG.file(idat: PNG.stored([0, 200, 100, 50, 0]))
+    #expect(try ImageLoader.decodePNG(clear).rgbaBytes == [0, 0, 0, 0])
+  }
+
+  @MainActor
+  @Test func aDecodedTranslucentPixelIsDrawnOverWhatLiesUnderItByItsAlpha() throws {
+    // White at an alpha of a half over black is half white, not white.
+    let buffer = try ImageLoader.decodePNG(PNG.file(idat: PNG.stored([0, 255, 255, 255, 128])))
+    let rect = Rect(x: 0, y: 0, width: 8, height: 8)
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
+      of: [
+        .fillRect(rect, Color(red: 0, green: 0, blue: 0)), .image(buffer, in: rect),
+      ], size: Size(width: 8, height: 8), scale: 1)
+    let pixel = image[4, 4]
+    #expect((127...129).contains(pixel.red), "\(pixel)")
+    #expect(pixel.alpha == 255)
+  }
+
+  /// A header may declare far more than its image data holds, so the room for the scanlines grows with what the
+  /// stream gives.
+  @Test func theInflatedBytesTakeNoRoomBeforeTheStreamGivesThem() throws {
+    let stream = PNG.stored([0, 1, 2, 3, 4])
+    var inflater = Inflater(input: stream, position: 2, maxBytes: 128 << 20)
+    #expect(inflater.output.capacity < 1 << 20)
+    try inflater.run()
+    #expect(inflater.output == [0, 1, 2, 3, 4])
+    #expect(inflater.output.capacity < 1 << 20)
+  }
+
+  @Test func theRoomForInflatedBytesNeverPassesTheCap() throws {
+    var bits = BitWriter()
+    bits.write(1, count: 1)
+    bits.write(1, count: 2)
+    bits.writeCode(0b0011_0000, count: 8)
+    // 400 copies of 258 bytes from one byte back: 103,201 bytes in all.
+    for _ in 0..<400 {
+      bits.writeCode(0b1100_0101, count: 8)
+      bits.writeCode(0, count: 5)
+    }
+    bits.writeCode(0, count: 7)
+    var inflater = Inflater(input: bits.bytes, position: 0, maxBytes: 103_201)
+    try inflater.run()
+    #expect(inflater.output.count == 103_201)
+    // The allocator may round a request up, by far less than a doubling past the cap would.
+    #expect(inflater.output.capacity < 103_201 + 8_192)
+  }
+
+  /// PNG's specification has a decoder ignore the bits of a tRNS sample above the image's bit depth.
+  @Test func theBitsOfATRNSSampleAboveTheBitDepthAreIgnored() throws {
+    let png = PNG.assemble([
+      PNG.header(width: 1, height: 1, colorType: 0), PNG.chunk("tRNS", [1, 7]),
+      PNG.chunk("IDAT", PNG.stored([0, 7])), PNG.chunk("IEND", []),
+    ])
+    #expect(try ImageLoader.decodePNG(png).rgbaBytes == [0, 0, 0, 0])
+  }
+
+  @Test func aBaselineThatAnotherEncoderCompressedIsRead() throws {
+    let data = try pngBytes(Fixture.rgb)
+    let decoded = try ImageLoader.decodePNG(data)
+    try withTemporaryDirectory { directory in
+      try data.write(to: directory.appending(path: "rgb.png", directoryHint: .notDirectory))
+      let status = try PixelSnapshot.verify(
+        PixelImage(width: decoded.width, height: decoded.height, bytes: decoded.rgbaBytes),
+        named: "rgb", in: directory, tolerance: .exact, environment: [:])
+      #expect(status == .matched(maxChannelDelta: 0, differingPixels: 0, totalPixels: 130))
+    }
   }
 
   @Test func fixedHuffmanBlocksWithAllFiveScanlineFiltersDecode() throws {
@@ -294,12 +355,12 @@ struct ImageLoaderTests {
   }
 
   @Test func aFileLargerThanTheLimitIsRefused() throws {
-    let png = PNG.file(idat: PNG.stored([0, 1, 2, 3, 4]))
+    let png = PNG.file(idat: PNG.stored([0, 1, 2, 3, 255]))
     try withTemporaryDirectory { directory in
       let file = directory.appending(path: "one.png", directoryHint: .notDirectory)
       try png.write(to: file)
       let loaded = try ImageLoader.loadPNG(contentsOf: file, maxFileBytes: png.count)
-      #expect(loaded.rgbaBytes == [1, 2, 3, 4])
+      #expect(loaded.rgbaBytes == [1, 2, 3, 255])
       #expect {
         try ImageLoader.loadPNG(contentsOf: file, maxFileBytes: png.count - 1)
       } throws: { error in
@@ -327,15 +388,45 @@ struct ImageLoaderTests {
   @Test(
     .enabled(if: Machine.isLinux, "Windows lets only a privileged process make a symbolic link"))
   func aSymbolicLinkIsFollowedToItsTargetsSize() throws {
-    let png = PNG.file(idat: PNG.stored([0, 1, 2, 3, 4]))
+    let png = PNG.file(idat: PNG.stored([0, 1, 2, 3, 255]))
     try withTemporaryDirectory { directory in
       let file = directory.appending(path: "one.png", directoryHint: .notDirectory)
       let link = directory.appending(path: "link.png", directoryHint: .notDirectory)
       try png.write(to: file)
       try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
-      #expect(try ImageLoader.loadPNG(contentsOf: link).rgbaBytes == [1, 2, 3, 4])
+      #expect(try ImageLoader.loadPNG(contentsOf: link).rgbaBytes == [1, 2, 3, 255])
       #expect(throws: ImageLoaderError.self) {
         try ImageLoader.loadPNG(contentsOf: link, maxFileBytes: png.count - 1)
+      }
+    }
+  }
+
+  @Test(
+    .enabled(if: Machine.isLinux, "/dev/zero is a Linux device"))
+  func aDeviceThatNeverEndsIsRefused() {
+    expectNotARegularFile(URL(filePath: "/dev/zero"))
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "a named pipe made by mkfifo is Linux's"))
+  func aNamedPipeIsRefusedWithoutWaitingForAWriter() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pipe = directory.appending(path: "pipe.png", directoryHint: .notDirectory)
+    _ = try await Command("/usr/bin/mkfifo", [pipe.path]).output(within: .seconds(10))
+    expectNotARegularFile(pipe)
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "POSIX permissions do not keep a file from Windows"))
+  func aFileThatMayNotBeReadIsRefused() throws {
+    try withTemporaryDirectory { directory in
+      let file = directory.appending(path: "locked.png", directoryHint: .notDirectory)
+      try PNG.file(idat: PNG.stored([0, 1, 2, 3, 4])).write(to: file)
+      try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+      #expect {
+        try ImageLoader.loadPNG(contentsOf: file)
+      } throws: { error in
+        guard case ImageLoaderError.fileReadFailed = error else { return false }
+        return true
       }
     }
   }
@@ -364,9 +455,9 @@ struct ImageLoaderTests {
   @Test func aTransparentNeighborDoesNotDarkenTheColor() throws {
     let buffer = try ImageBuffer(width: 2, height: 1, rgbaBytes: [255, 0, 0, 255, 0, 0, 0, 0])
     let mixed = try ImageLoader.resize(buffer, toWidth: 1, height: 1)
-    #expect(mixed.rgbaBytes == [255, 0, 0, 128])
+    #expect(mixed.rgbaBytes == [128, 0, 0, 128])
     let wider = try ImageLoader.resize(buffer, toWidth: 4, height: 1)
-    #expect(wider.rgbaBytes == [255, 0, 0, 255, 255, 0, 0, 191, 255, 0, 0, 64, 0, 0, 0, 0])
+    #expect(wider.rgbaBytes == [255, 0, 0, 255, 191, 0, 0, 191, 64, 0, 0, 64, 0, 0, 0, 0])
   }
 
   @Test func invalidResizeSizesAreRefused() throws {
@@ -411,7 +502,12 @@ private func picture(
 ) throws -> ImageBuffer {
   var bytes: [UInt8] = []
   for y in 0..<height {
-    for x in 0..<width { bytes += pixel(x, y) }
+    for x in 0..<width {
+      // The patterns hold straight colors, as the files do, and the loader's are premultiplied.
+      let straight = pixel(x, y)
+      let alpha = Int(straight[3])
+      bytes += straight[0..<3].map { UInt8((Int($0) * alpha + 127) / 255) } + [straight[3]]
+    }
   }
   return try ImageBuffer(width: width, height: height, rgbaBytes: bytes)
 }
@@ -444,10 +540,27 @@ private func expectInvalidDeflate(_ data: Data, sourceLocation: SourceLocation =
   }
 }
 
-private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
+private func expectNotARegularFile(_ url: URL, sourceLocation: SourceLocation = #_sourceLocation) {
+  do {
+    _ = try ImageLoader.loadPNG(contentsOf: url)
+    Issue.record("\(url.path) was loaded", sourceLocation: sourceLocation)
+  } catch {
+    guard case .fileReadFailed(_, "not a regular file") = error else {
+      Issue.record("\(url.path) gave \(error)", sourceLocation: sourceLocation)
+      return
+    }
+  }
+}
+
+private func temporaryDirectory() throws -> URL {
   let directory = FileManager.default.temporaryDirectory.appending(
     path: "portable-swiftui-image-\(UUID().uuidString)", directoryHint: .isDirectory)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  return directory
+}
+
+private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
+  let directory = try temporaryDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   try body(directory)
 }

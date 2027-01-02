@@ -453,6 +453,106 @@ struct Wave5ACoreModifiersTests {
     #expect(styles.map(\.size) == [20, 11, 13, 13, 20])
   }
 
+  @Test func `monospaced around a text keeps a design its font names that has no fixed width`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack {
+        Text("a").font(.system(size: 14, design: .serif))
+        Text("b").font(.system(size: 14, design: .rounded))
+        Text("c").font(.system(size: 14, design: .monospaced))
+        Text("d")
+      }
+      .monospaced()
+    )
+    let designs = textOps(graph.render(surface: surface, in: canvas)).map(\.style.design)
+    #expect(designs == [.serif, .rounded, .monospaced, .monospaced])
+  }
+
+  @Test func `a line a lineLimit drops gives the text no width`() {
+    var style = TextStyle(
+      families: [], size: 10, weight: .regular, color: .primary, letterSpacing: 0)
+    style.lineLimit = 1
+    let measurer = FixedWidthTextMeasurer()
+    #expect(
+      measurer.measure("a\nbbbbbbbbbbbb", style: style, proposedWidth: nil)
+        == Size(width: 6, height: 13))
+    #expect(
+      measurer.measure("aa bbbbbbbb", style: style, proposedWidth: 60)
+        == Size(width: 12, height: 13))
+    style.lineLimit = 3
+    style.reservesLineLimitSpace = true
+    #expect(
+      measurer.measure("a\nbbbbbbbbbbbb", style: style, proposedWidth: nil)
+        == Size(width: 72, height: 39))
+  }
+
+  @Test func `combine names an element by the labels under the unnamed ones too`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack {
+        Text("One").onTapGesture {}
+        VStack {
+          Text("Two")
+          Text("Three")
+        }
+        .accessibilityElement(children: .contain)
+      }
+      .accessibilityElement(children: .combine)
+    )
+    _ = graph.render(surface: surface, in: canvas)
+    #expect(
+      graph.accessibilityTree(for: surface)?.children.map(\.info.label) == ["One, Two, Three"])
+  }
+
+  @Test func `a custom action stays listed under accessibility modifiers past a layout modifier`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Text("One").accessibilityAction(named: "First") {}.padding(8)
+        .accessibilityAction(named: "Second") {}.accessibilityIdentifier("id")
+    )
+    _ = graph.render(surface: surface, in: canvas)
+    #expect(
+      graph.accessibilityTree(for: surface)?.children.map(\.info.customActions) == [
+        ["First", "Second"]
+      ])
+  }
+
+  @Test(arguments: [false, true])
+  func `two accessibilityAction modifiers of one name list it once`(padded: Bool) {
+    let graph = ViewGraph()
+    let inner = Text("One").accessibilityAction(named: "Rename") {}
+    let surface =
+      padded
+      ? graph.addSurface(inner.padding(8).accessibilityAction(named: "Rename") {})
+      : graph.addSurface(inner.accessibilityAction(named: "Rename") {})
+    _ = graph.render(surface: surface, in: canvas)
+    #expect(
+      graph.accessibilityTree(for: surface)?.children.map(\.info.customActions) == [["Rename"]])
+  }
+
+  @Test func `a trait taken inside a layout modifier is not added back outside it`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Text("One").accessibilityRemoveTraits(.isSelected).padding(8)
+        .accessibilityAddTraits([.isHeader, .isSelected]).padding(8)
+        .accessibilityAddTraits(.isSelected)
+    )
+    let group = graph.addSurface(
+      VStack {
+        Text("One")
+        Text("Two")
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityRemoveTraits(.isSelected)
+      .padding(8)
+      .accessibilityAddTraits(.isSelected)
+    )
+    _ = graph.render(surface: surface, in: canvas)
+    _ = graph.render(surface: group, in: canvas)
+    #expect(graph.accessibilityTree(for: surface)?.children.map(\.info.traits) == [[.isHeader]])
+    #expect(graph.accessibilityTree(for: group)?.children.map(\.info.traits) == [[]])
+  }
+
   @Test func `textSelection and tint are read from the environment`() throws {
     let graph = ViewGraph()
     let surface = graph.addSurface(
