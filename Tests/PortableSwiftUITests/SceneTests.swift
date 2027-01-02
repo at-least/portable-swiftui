@@ -72,10 +72,24 @@ private final class Model {
 private final class Handle {
   var count: Binding<Int>?
   var model: Model?
+  var inserted: Binding<Bool>?
+  var title: Binding<String>?
 
   func take(_ count: Binding<Int>, _ model: Model) {
     self.count = count
     self.model = model
+  }
+
+  func takeCount(_ count: Binding<Int>) {
+    self.count = count
+  }
+
+  func takeInserted(_ inserted: Binding<Bool>) {
+    self.inserted = inserted
+  }
+
+  func takeTitle(_ title: Binding<String>) {
+    self.title = title
   }
 }
 
@@ -106,11 +120,17 @@ private func labels(_ graph: ViewGraph, _ surface: SurfaceID) -> [String] {
   return graph.accessibilityTree(for: surface).map(collect) ?? []
 }
 
+/// What `view` shows, mounted in a graph of its own.
+@MainActor
+private func shown(_ view: any View) -> [String] {
+  let graph = ViewGraph()
+  return labels(graph, graph.addSurface(AnyView(erasing: view)))
+}
+
 /// What the root view of `window` shows, mounted in a graph of its own.
 @MainActor
 private func shown(_ window: WindowSceneDescriptor) -> [String] {
-  let graph = ViewGraph()
-  return labels(graph, graph.addSurface(window.makeView()))
+  shown(window.makeView())
 }
 
 private struct AllScenesApp: App {
@@ -159,6 +179,100 @@ private struct OpenerView: View {
 @MainActor
 private final class Requests {
   var all: [OpenWindowRequest] = []
+}
+
+/// Two windows and, between them, an extra by each of the four initializers of `MenuBarExtra`.
+private struct ExtrasApp: App {
+  var body: some Scene {
+    WindowGroup("Main") { Named(name: "main") }
+    MenuBarExtra("Sync", systemImage: "arrow.clockwise") { Named(name: "sync") }
+    Window("About", id: "about") { Named(name: "about") }
+    MenuBarExtra("Clock", systemImage: "clock", isInserted: .constant(true)) {
+      Named(name: "clock")
+    }
+    MenuBarExtra {
+      Named(name: "tools")
+    } label: {
+      Text("Tools")
+    }
+    MenuBarExtra(isInserted: .constant(false)) {
+      Named(name: "notes")
+    } label: {
+      Image(systemName: "note.text")
+    }
+  }
+}
+
+private struct OnlyAnExtraApp: App {
+  var body: some Scene {
+    MenuBarExtra("Sync", systemImage: "arrow.clockwise") { Named(name: "sync") }
+  }
+}
+
+/// An extra by each way a style is named: none, on the extra itself, around a `Scene` of one's own, and on one
+/// inside that scene, which wins over the one around it. A window among them is left a window.
+private struct StyledExtras: Scene {
+  var body: some Scene {
+    MenuBarExtra("Inner menu", systemImage: "arrow.clockwise") { Named(name: "inner menu") }
+      .menuBarExtraStyle(.menu)
+    MenuBarExtra("Outer window", systemImage: "arrow.clockwise") { Named(name: "outer window") }
+    WindowGroup("Unstyled") { Named(name: "unstyled") }
+      .menuBarExtraStyle(.window)
+  }
+}
+
+private struct StyledExtrasApp: App {
+  var body: some Scene {
+    MenuBarExtra("Plain", systemImage: "arrow.clockwise") { Named(name: "plain") }
+    MenuBarExtra("Window", systemImage: "arrow.clockwise") { Named(name: "window") }
+      .menuBarExtraStyle(.window)
+    StyledExtras()
+      .menuBarExtraStyle(.window)
+  }
+}
+
+private struct InsertedApp: App {
+  @State private var inserted = false
+  var handle = Handle()
+
+  var body: some Scene {
+    let _ = handle.takeInserted($inserted)
+    MenuBarExtra("Sync", systemImage: "arrow.clockwise", isInserted: $inserted) {
+      Named(name: "sync")
+    }
+    MenuBarExtra("Clock", systemImage: "clock") { Named(name: "clock") }
+  }
+}
+
+private struct StatefulExtras: Scene {
+  @State private var title = "From the scene's state"
+  var handle = Handle()
+
+  var body: some Scene {
+    let _ = handle.takeTitle($title)
+    MenuBarExtra {
+      Named(name: title)
+    } label: {
+      Text(title)
+    }
+  }
+}
+
+private struct StatefulExtrasApp: App {
+  @State private var count = 1
+  var handle = Handle()
+  var extras = StatefulExtras()
+
+  var body: some Scene {
+    let _ = handle.takeCount($count)
+    MenuBarExtra("Count", systemImage: "arrow.clockwise") { Named(name: "extra \(count)") }
+    MenuBarExtra(isInserted: .constant(true)) {
+      Named(name: "inserted \(count)")
+    } label: {
+      Text("count \(count)")
+    }
+    extras
+  }
 }
 
 // MARK: - Tests
@@ -307,5 +421,96 @@ struct SceneTests {
     #expect(
       requests.all.map(\.valueType)
         == [nil, ObjectIdentifier(Int.self), ObjectIdentifier(String.self)])
+  }
+
+  // MARK: Menu bar extras
+
+  @Test func eachMenuBarExtraInitializerResolvesItsTitleSymbolLabelContentAndInsertion() {
+    let extras = resolveMenuBarExtras(from: ExtrasApp())
+    #expect(extras.count == 4)
+    #expect(extras.map(\.title) == ["Sync", "Clock", nil, nil])
+    #expect(extras.map(\.systemImage) == ["arrow.clockwise", "clock", nil, nil])
+    #expect(extras.map(\.style) == [.menu, .menu, .menu, .menu])
+    #expect(extras.map { $0.isInserted?.wrappedValue } == [nil, true, nil, false])
+    #expect(extras.flatMap { shown($0.makeContent()) } == ["sync", "clock", "tools", "notes"])
+    #expect(
+      extras.flatMap { shown($0.makeLabel()) } == [
+        "arrow.clockwise", "clock", "Tools", "note.text",
+      ])
+  }
+
+  @Test func aTitleWithASymbolMakesAnImageTheLabelOfTheExtra() {
+    // The type the two initializers that name a symbol build, `Label == Image` as in SwiftUI.
+    let always: MenuBarExtra<Image, Named> =
+      MenuBarExtra("Sync", systemImage: "arrow.clockwise") { Named(name: "sync") }
+    let inserted: MenuBarExtra<Image, Named> =
+      MenuBarExtra("Sync", systemImage: "arrow.clockwise", isInserted: .constant(true)) {
+        Named(name: "sync")
+      }
+    #expect(
+      resolveMenuBarExtras(from: always).flatMap { shown($0.makeLabel()) } == ["arrow.clockwise"])
+    #expect(
+      resolveMenuBarExtras(from: inserted).flatMap { shown($0.makeLabel()) } == ["arrow.clockwise"])
+  }
+
+  @Test func aMenuBarExtraIsOfTheMenuStyleUntilOneIsNamedAndTheNearestOneWins() {
+    let extras = resolveMenuBarExtras(from: StyledExtrasApp())
+    #expect(extras.map(\.title) == ["Plain", "Window", "Inner menu", "Outer window"])
+    #expect(extras.map(\.style) == [.menu, .window, .menu, .window])
+    // Of its own, the scene names no style around its extras: the one on the extra alone stands.
+    let own = resolveMenuBarExtras(from: StyledExtras())
+    #expect(own.map(\.title) == ["Inner menu", "Outer window"])
+    #expect(own.map(\.style) == [.menu, .menu])
+    // A `.menuBarExtraStyle` around a window leaves it a window of the app.
+    #expect(resolveWindowScenes(from: StyledExtrasApp()).flatMap(shown) == ["unstyled"])
+  }
+
+  @Test func isInsertedSaysWhetherTheExtraIsInTheMenuBarAndFollowsItsBinding() {
+    let app = InsertedApp()
+    let extras = resolveMenuBarExtras(from: app)
+    #expect(extras.map(\.title) == ["Sync", "Clock"])
+    #expect(extras.map { $0.isInserted?.wrappedValue } == [false, nil])
+
+    app.handle.inserted?.wrappedValue = true
+    #expect(extras.map { $0.isInserted?.wrappedValue } == [true, nil])
+  }
+
+  @Test func theStateOfAnAppAndOfASceneIsBoundInsideAMenuBarExtraAndRebuildsIt() {
+    let app = StatefulExtrasApp()
+    let extras = resolveMenuBarExtras(from: app)
+    #expect(extras.map(\.title) == ["Count", nil, nil])
+    // A graph for the content of each and for the label of each of a label of its own, as on the screen.
+    let views =
+      extras.map { AnyView(erasing: $0.makeContent()) }
+      + extras.dropFirst().map { AnyView(erasing: $0.makeLabel()) }
+    let graphs = views.map { _ in ViewGraph() }
+    let surfaces = zip(graphs, views).map { graph, view in graph.addSurface(view) }
+    func all() -> [String] { zip(graphs, surfaces).flatMap { labels($0, $1) } }
+    #expect(
+      all() == [
+        "extra 1", "inserted 1", "From the scene's state", "count 1", "From the scene's state",
+      ])
+
+    app.handle.count?.wrappedValue = 2
+    for graph in graphs { _ = graph.update() }
+    #expect(
+      all() == [
+        "extra 2", "inserted 2", "From the scene's state", "count 2", "From the scene's state",
+      ])
+
+    app.extras.handle.title?.wrappedValue = "Changed"
+    for graph in graphs { _ = graph.update() }
+    #expect(all() == ["extra 2", "inserted 2", "Changed", "count 2", "Changed"])
+  }
+
+  @Test func aMenuBarExtraOpensNoWindow() {
+    let all = resolveScenes(from: ExtrasApp())
+    #expect(all.windows.map(\.title) == ["Main", "About"])
+    #expect(all.menuBarExtras.map(\.title) == ["Sync", "Clock", nil, nil])
+    #expect(resolveWindowScenes(from: ExtrasApp()).flatMap(shown) == ["main", "about"])
+
+    #expect(resolveWindowScenes(from: OnlyAnExtraApp()).isEmpty)
+    #expect(resolveScenes(from: OnlyAnExtraApp()).windows.isEmpty)
+    #expect(resolveMenuBarExtras(from: OnlyAnExtraApp()).map(\.title) == ["Sync"])
   }
 }
