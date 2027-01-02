@@ -43,7 +43,6 @@ public final class Window {
     var lastPointerPosition = PortableSwiftUI.Point(x: 0, y: 0)
     var isDraggingContent = false
     var isTrackingMouseLeave = false
-    var currentCursorShape: CursorShape = .default
     private var textInputActive = false
     var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
     /// What the window keeps of itself while it is fullscreen: its style and placement to put back.
@@ -55,6 +54,13 @@ public final class Window {
     var showCommandOnceShown = UInt32(SW_SHOW)
     unowned let application: Application
   #endif
+
+  /// The shape the window last asked for, kept while its cursor is hidden.
+  package private(set) var currentCursorShape: CursorShape = .default
+  /// Whether the pointer shows no cursor while it is over this window.
+  public private(set) var isCursorHidden = false
+  /// Whether `Application.makeWindow` was asked for a window that blends; it says what a surface without alpha shows.
+  public let isTransparent: Bool
 
   private var context: Context?
   private var encoder: SceneEncoder?
@@ -90,11 +96,13 @@ public final class Window {
       application: Application,
       title: String,
       size: PortableSwiftUI.Size,
+      isTransparent: Bool,
       context: Context,
       encoder: SceneEncoder,
       wake: @escaping () -> Void
     ) throws {
       self.application = application
+      self.isTransparent = isTransparent
       self.context = context
       self.encoder = encoder
       self.wake = wake
@@ -183,11 +191,13 @@ public final class Window {
       application: Application,
       title: String,
       size: PortableSwiftUI.Size,
+      isTransparent: Bool,
       context: Context,
       encoder: SceneEncoder,
       wake: @escaping () -> Void
     ) throws {
       self.application = application
+      self.isTransparent = isTransparent
       self.context = context
       self.encoder = encoder
       self.wake = wake
@@ -262,7 +272,8 @@ public final class Window {
         let vkSurface = unsafe try win32CreateVulkanSurface(
           context: context, hinstance: module, hwnd: created)
         swapchain = unsafe try VulkanSwapchain(
-          context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels))
+          context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels),
+          isTransparent: isTransparent)
         _ = unsafe ShowWindow(created, SW_SHOW)
       } catch {
         close()
@@ -391,13 +402,33 @@ public final class Window {
 
   public func setCursor(_ shape: CursorShape) {
     #if os(Linux)
-      application.setPointerCursor(shape)
+      currentCursorShape = shape
+      application.updatePointerCursor(for: self)
     #elseif os(Windows)
       guard shape != currentCursorShape else { return }
       currentCursorShape = shape
+      guard !isCursorHidden else { return }
       _ = unsafe SetCursor(win32LoadCursor(for: shape))
     #endif
   }
+
+  /// Hides the cursor while the pointer is over this window (`true`), or shows it again in the shape the window last
+  /// asked for (`false`). Windows hides it over the client area alone: the titlebar and the resize edges keep theirs.
+  /// Wayland: a compositor with no `wp_cursor_shape_v1` keeps its cursor shown.
+  public func setCursorHidden(_ hidden: Bool) {
+    guard hidden != isCursorHidden else { return }
+    isCursorHidden = hidden
+    #if os(Linux)
+      application.updatePointerCursor(for: self)
+    #elseif os(Windows)
+      if let hwnd = unsafe hwnd {
+        unsafe refreshWin32Cursor(hwnd: hwnd)
+      }
+    #endif
+  }
+
+  /// `VkSwapchainCreateInfoKHR.compositeAlpha` of the swapchain the window is shown from; nil before the first.
+  package var swapchainCompositeAlpha: UInt32? { swapchain?.compositeAlpha }
 
   /// Enables text input for this window and positions the IME candidate window at `caret` (in content coordinates).
   /// The session is one of a single input of normal purpose that gives no surrounding text; a `ViewWindowHost` sends
@@ -671,7 +702,8 @@ public final class Window {
       let vkSurface = unsafe try createVulkanWaylandSurface(
         context: context, display: display, surface: surface)
       swapchain = unsafe try VulkanSwapchain(
-        context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels))
+        context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels),
+        isTransparent: isTransparent)
     }
 
     @unsafe

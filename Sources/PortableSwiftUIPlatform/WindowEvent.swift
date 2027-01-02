@@ -70,7 +70,7 @@ public enum PointerButton: Hashable, Sendable {
   case middle
 }
 
-public enum CursorShape: Hashable, Sendable {
+public enum CursorShape: Hashable, Sendable, CaseIterable {
   case `default`
   case text
   case pointer
@@ -85,6 +85,51 @@ public enum CursorShape: Hashable, Sendable {
   case resizeSE
   case resizeSW
   case notAllowed
+  /// Over the divider of two columns.
+  case columnResize
+  /// Over the divider of two rows.
+  case rowResize
+  case crosshair
+
+  /// The shape's value in `wp_cursor_shape_device_v1.shape`, which the protocol fixes. A plain number, so that both
+  /// systems test it.
+  var waylandShapeValue: UInt32 {
+    switch self {
+    case .default: 1
+    case .pointer: 4
+    case .crosshair: 8
+    case .text: 9
+    case .notAllowed: 15
+    case .grab: 16
+    case .grabbing: 17
+    case .resizeE: 18
+    case .resizeN: 19
+    case .resizeNE: 20
+    case .resizeNW: 21
+    case .resizeS: 22
+    case .resizeSE: 23
+    case .resizeSW: 24
+    case .resizeW: 25
+    case .columnResize: 30
+    case .rowResize: 31
+    }
+  }
+
+  /// The identifier of the system cursor that `LoadCursorW` takes for the shape. Win32 has no open or closed hand, so
+  /// `.grab` and `.grabbing` are the arrow.
+  var win32ResourceID: UInt16 {
+    switch self {
+    case .default, .grab, .grabbing: 32512  // IDC_ARROW
+    case .text: 32513  // IDC_IBEAM
+    case .crosshair: 32515  // IDC_CROSS
+    case .resizeNW, .resizeSE: 32642  // IDC_SIZENWSE
+    case .resizeNE, .resizeSW: 32643  // IDC_SIZENESW
+    case .resizeE, .resizeW, .columnResize: 32644  // IDC_SIZEWE
+    case .resizeN, .resizeS, .rowResize: 32645  // IDC_SIZENS
+    case .notAllowed: 32648  // IDC_NO
+    case .pointer: 32649  // IDC_HAND
+    }
+  }
 }
 
 public enum WindowResizeEdge: Hashable, Sendable, CaseIterable {

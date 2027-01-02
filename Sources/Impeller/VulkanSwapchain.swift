@@ -29,10 +29,19 @@ public final class VulkanSwapchain {
   /// The size of the images that the window is shown from; nil before the first.
   public var imageSize: PixelSize? { unsafe VulkanInterposer.windows[surface]?.swapchainExtent }
 
-  /// Takes over the `VkSurfaceKHR`, made from the context's own instance, and destroys it with itself.
+  /// The `VkSwapchainCreateInfoKHR.compositeAlpha` of that swapchain; nil before the first.
+  public var compositeAlpha: UInt32? {
+    unsafe VulkanInterposer.windows[surface]?.swapchainCompositeAlpha
+  }
+
+  /// Takes over the `VkSurfaceKHR`, made from the context's own instance, and destroys it with itself. Where
+  /// `isTransparent`, the swapchain blends by its images' alpha, if the surface can.
   @unsafe
-  public init(context: Context, surface: OpaquePointer, size: PixelSize) throws(ImpellerError) {
-    unsafe VulkanInterposer.windows[surface] = VulkanInterposer.Window(size: size)
+  public init(
+    context: Context, surface: OpaquePointer, size: PixelSize, isTransparent: Bool = false
+  ) throws(ImpellerError) {
+    unsafe VulkanInterposer.windows[surface] = VulkanInterposer.Window(
+      size: size, isTransparent: isTransparent)
     guard
       let pointer = unsafe ImpellerVulkanSwapchainCreateNew(
         context.pointer, UnsafeMutableRawPointer(surface))

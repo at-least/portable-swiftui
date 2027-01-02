@@ -107,18 +107,7 @@
 
   @unsafe
   func win32LoadCursor(for shape: CursorShape) -> HCURSOR? {
-    let id: WORD =
-      switch shape {
-      case .default, .grab, .grabbing: 32512  // IDC_ARROW
-      case .text: 32513  // IDC_IBEAM
-      case .pointer: 32649  // IDC_HAND
-      case .resizeN, .resizeS: 32645  // IDC_SIZENS
-      case .resizeE, .resizeW: 32644  // IDC_SIZEWE
-      case .resizeNE, .resizeSW: 32643  // IDC_SIZENESW
-      case .resizeNW, .resizeSE: 32642  // IDC_SIZENWSE
-      case .notAllowed: 32648  // IDC_NO
-      }
-    return unsafe LoadCursorW(nil, win32MakeIntResource(id))
+    unsafe LoadCursorW(nil, win32MakeIntResource(shape.win32ResourceID))
   }
 
   /// Matches the C layout of `VkWin32SurfaceCreateInfoKHR` so `CVulkan` never has to include `<windows.h>` inside a
@@ -314,7 +303,7 @@
 
       case UINT(WM_SETCURSOR):
         if win32LowWord(lParam) == WORD(Win32HitTestMapping.htClient) {
-          _ = unsafe SetCursor(win32LoadCursor(for: currentCursorShape))
+          _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: currentCursorShape))
           return 1
         }
         return nil
@@ -485,6 +474,29 @@
       default:
         return nil
       }
+    }
+
+    /// Shows or hides the cursor at once where the pointer is over this window's client area, as `WM_SETCURSOR` comes
+    /// with the next move of the pointer alone.
+    @unsafe
+    func refreshWin32Cursor(hwnd: HWND) {
+      var point = POINT()
+      guard unsafe GetCursorPos(&point) else {
+        recordWin32Failure("GetCursorPos")
+        return
+      }
+      guard unsafe WindowFromPoint(point) == hwnd else { return }
+      guard unsafe ScreenToClient(hwnd, &point) else {
+        recordWin32Failure("ScreenToClient")
+        return
+      }
+      let scale = max(geometry.pixelsPerPoint, 0.25)
+      let logical = PortableSwiftUI.Point(x: Double(point.x) / scale, y: Double(point.y) / scale)
+      guard
+        Win32HitTestMapping.hitTestCode(at: logical, in: chromeLayout)
+          == Win32HitTestMapping.htClient
+      else { return }
+      _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: currentCursorShape))
     }
 
     @unsafe

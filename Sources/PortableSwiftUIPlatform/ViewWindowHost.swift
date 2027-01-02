@@ -377,9 +377,10 @@ extension Application {
     size: Size,
     fontFamilies: [String] = [],
     stopOnClose: Bool = true,
+    isTransparent: Bool = false,
     rootView: Content
   ) throws -> ViewWindowHost {
-    let window = try makeWindow(title: title, size: size)
+    let window = try makeWindow(title: title, size: size, isTransparent: isTransparent)
     window.titleFontFamilies = fontFamilies
     let host = ViewWindowHost(
       application: self,
