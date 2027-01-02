@@ -76,7 +76,11 @@ extension ViewGraph {
     }
     if rebuilds { return true }
 
+    // What an `onChange` or `onAppear` changed after the last `update()` built the tree is not built yet: what is
+    // published now is from before it, so the pass that builds it starts another round.
+    let hasUnbuilt = !dirtyNodeIDs.isEmpty
     let focusWaits = settleFocus(in: entry, mayRebuild: mayRebuild)
+    if hasUnbuilt { entry.focusedValuesStore.openRound() }
 
     var movedScroll = false
     var waitsForUpdate = false
@@ -109,7 +113,8 @@ extension ViewGraph {
     // What an action changes is published anew: a `Binding` it switches to is told, though this layout told one before.
     if !actions.isEmpty { entry.focusedValuesStore.openRound() }
     takeObservedChanges()
-    return movedScroll || waitsForUpdate || focusWaits || (!actions.isEmpty && entry.needsLayout)
+    return movedScroll || waitsForUpdate || focusWaits
+      || ((hasUnbuilt || !actions.isEmpty) && entry.needsLayout)
   }
 
   /// Every node at and under `node` that is not leaving, what a node presents included, each after those under it.
