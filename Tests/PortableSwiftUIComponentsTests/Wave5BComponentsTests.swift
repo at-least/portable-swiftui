@@ -386,6 +386,20 @@ struct Wave5BSceneStorageTests {
     #expect(scene.bindings.ratio.wrappedValue == 0.5)
   }
 
+  @Test(
+    .enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/env"), "the mode is a POSIX one"))
+  func `a write keeps the permissions of the file it replaces`() throws {
+    try withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let url = directory.appending(path: "scenes.json")
+      try Data("{}".utf8).write(to: url)
+      try files.setAttributes([.posixPermissions: 0o640], ofItemAtPath: url.path)
+      try SceneStorageStore(fileURL: url).set(1, forKey: "count", inScene: "a")
+      let mode = try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+      #expect(mode == 0o640)
+    }
+  }
+
   @Test func `a store of a symbolic link writes its target and the link stays`() throws {
     try withTemporaryDirectory { directory in
       let files = FileManager.default
