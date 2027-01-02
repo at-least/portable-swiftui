@@ -64,6 +64,8 @@ private enum SwitchCause: CaseIterable {
   case preferenceChange
   case changeOfGeometryRead
   case appearanceAfterGeometryRead
+  case changeAfterGeometryChange
+  case appearanceAfterGeometryChange
 }
 
 private struct WidthKey: PreferenceKey {
@@ -88,6 +90,16 @@ private struct LaterSwitchingPublisher: View {
       TextHolder(handles: handles)
       switcher
     }
+  }
+
+  /// Sets `model.disabled` once the layout finds the surface wide, for an action of the update after it to see.
+  private var widening: some View {
+    Color.red.frame(height: 10)
+      .onGeometryChange(
+        for: Bool.self, of: { $0.size.width > 300 },
+        action: { isWide in
+          if isWide { model.disabled = true }
+        })
   }
 
   @ViewBuilder private var switcher: some View {
@@ -121,6 +133,14 @@ private struct LaterSwitchingPublisher: View {
         }
       }
       .frame(height: 10)
+    case .changeAfterGeometryChange:
+      widening
+        .onChange(of: model.disabled) { model.hidden = true }
+    case .appearanceAfterGeometryChange:
+      widening
+      if model.disabled {
+        Color.red.frame(height: 10).onAppear { model.hidden = true }
+      }
     }
   }
 }
@@ -897,7 +917,27 @@ struct FocusStateAndValuesTests {
     _ = settle(graph, surface)
     try #require(!model.hidden)
     let wide = Size(width: 400, height: 300)
-    for _ in 0..<4 { _ = graph.render(surface: surface, in: wide) }
+    _ = graph.render(surface: surface, in: wide)
+    try #require(model.hidden)
+    try #require(handles.text).wrappedValue = "written"
+    #expect(two.first == "same")
+    #expect(two.second == "written")
+  }
+
+  @Test func `a reader has the Binding switched to by the update before a layout`() throws {
+    let model = Model()
+    let two = TwoTexts()
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      LaterSwitchingPublisher(
+        cause: .changeAfterGeometryChange, model: model, texts: two, handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    try #require(!model.hidden)
+    model.disabled = true
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 300))
     try #require(model.hidden)
     try #require(handles.text).wrappedValue = "written"
     #expect(two.first == "same")
