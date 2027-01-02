@@ -4,8 +4,8 @@
   import Glibc
   import PortableSwiftUI
 
-  /// Handles `wl_keyboard` keymap translation via `libxkbcommon`, dead-key composition via its compose table, and
-  /// key repeat via a Linux `timerfd`.
+  /// Handles `wl_keyboard` keymap translation via `libxkbcommon`, dead-key composition via its compose table, the
+  /// modifiers down, and key repeat via a Linux `timerfd`.
   @MainActor
   @safe
   final class WaylandKeyboard {
@@ -24,7 +24,10 @@
     private var repeatDelayMilliseconds: Int32 = 400
     private var repeatingKeycode: UInt32?
 
+    /// The modifiers down, as the last `wl_keyboard.modifiers` made them.
     private(set) var modifiers: KeyModifiers = []
+    /// What was last reported to the window in a `.modifiersChanged`, so that the same mask again reports none.
+    private var reportedModifiers = ModifierKeyTracker()
 
     /// Whether the locale's compose table was loaded, so that dead keys compose.
     var hasComposeTable: Bool {
@@ -103,9 +106,39 @@
       return true
     }
 
-    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {
-      guard let state = unsafe state else { return }
+    /// Applies a `wl_keyboard.modifiers` mask. Returns the `.modifiersChanged` event it makes, where the modifiers differ
+    /// from the ones last reported to the window, and none where they are the same.
+    @discardableResult
+    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32)
+      -> [WindowEvent]
+    {
+      guard let state = unsafe state else { return [] }
       _ = unsafe xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group)
+      let updated = unsafe Self.activeModifiers(of: state)
+      modifiers = updated
+      if updated.contains(.control) || updated.contains(.command) {
+        resetCompose()
+      }
+      let events: [WindowEvent] =
+        reportedModifiers.report(updated).map { [.modifiersChanged($0)] } ?? []
+      return events
+    }
+
+    /// The keyboard left the window: no key of it is down in the window any more, so the state is cleared, the window is
+    /// told that no modifier is down where it was told some were, and the next mask is reported anew.
+    func leave() -> [WindowEvent] {
+      if let state = unsafe state {
+        _ = unsafe xkb_state_update_mask(state, 0, 0, 0, 0, 0, 0)
+      }
+      modifiers = []
+      let events: [WindowEvent] = reportedModifiers.report([]).map { [.modifiersChanged($0)] } ?? []
+      reportedModifiers.forget()
+      return events
+    }
+
+    /// The `KeyModifiers` of the modifiers that `xkb_state_mod_name_is_active` finds effective in `state`.
+    @unsafe
+    private static func activeModifiers(of state: OpaquePointer) -> KeyModifiers {
       var updated: KeyModifiers = []
       if unsafe xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE)
         > 0
@@ -124,10 +157,7 @@
       {
         updated.insert(.command)
       }
-      modifiers = updated
-      if updated.contains(.control) || updated.contains(.command) {
-        resetCompose()
-      }
+      return updated
     }
 
     func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] {
@@ -316,7 +346,11 @@
     init() throws { throw PlatformError.unsupportedPlatform }
     var hasComposeTable: Bool { false }
     func loadKeymap(string: String) -> Bool { false }
-    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {}
+    @discardableResult
+    func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32)
+      -> [WindowEvent]
+    { [] }
+    func leave() -> [WindowEvent] { [] }
     func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] { [] }
   }
 #endif

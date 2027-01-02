@@ -35,6 +35,9 @@ public final class Window {
     private var titlebarClickTracker = TitlebarClickTracker()
     private var textInputActive = false
     private var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
+    /// The size the window had when it asked to go fullscreen, which it takes back when the compositor's configure ends
+    /// fullscreen without naming a size.
+    private var sizeBeforeFullscreen: Size?
     private unowned let application: Application
   #elseif os(Windows)
     var hwnd: HWND?
@@ -45,13 +48,15 @@ public final class Window {
     var currentCursorShape: CursorShape = .default
     private var textInputActive = false
     var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
+    /// What the window keeps of itself while it is fullscreen: its style and placement to put back.
+    private var fullscreen = Win32FullscreenState()
     unowned let application: Application
   #endif
 
   private var context: Context?
   private var encoder: SceneEncoder?
   let wake: () -> Void
-  private var visibility = Visibility()
+  private var visibility = WindowVisibility()
   var needsDisplay = true
   var swapchain: VulkanSwapchain?
 
@@ -322,6 +327,38 @@ public final class Window {
     #endif
   }
 
+  /// Whether the window is fullscreen: shown over its whole monitor, with no titlebar drawn. Wayland answers
+  /// `setFullscreen(_:)` with a configure, so this follows the compositor's `XDG_TOPLEVEL_STATE_FULLSCREEN`; Win32 has
+  /// no answer, so the window is fullscreen from the request that made it one until the request that ends it.
+  public var isFullscreen: Bool { chromeState.isFullscreen }
+
+  /// Asks to show the window over the whole of its monitor, with no titlebar drawn (`true`), or as it was shown before
+  /// (`false`). Wayland: the compositor answers, and `isFullscreen` and the window's size follow; leaving gives the
+  /// window the size it had before. Win32: the window becomes a borderless window over its monitor at once, and
+  /// `false` puts back the style and placement it had.
+  public func setFullscreen(_ fullscreen: Bool) {
+    #if os(Linux)
+      guard let toplevel = unsafe xdgToplevel else { return }
+      if fullscreen {
+        // Asked once more before the compositor answered, or while fullscreen: the size kept is the one from before.
+        if !chromeState.isFullscreen, sizeBeforeFullscreen == nil {
+          sizeBeforeFullscreen = geometry.size
+        }
+        unsafe xdg_toplevel_set_fullscreen(toplevel, nil)
+      } else {
+        unsafe xdg_toplevel_unset_fullscreen(toplevel)
+      }
+      if let display = unsafe wlDisplay { _ = unsafe wl_display_flush(display) }
+    #elseif os(Windows)
+      guard let hwnd = unsafe hwnd else { return }
+      if fullscreen {
+        enterWin32Fullscreen(hwnd)
+      } else {
+        leaveWin32Fullscreen(hwnd)
+      }
+    #endif
+  }
+
   public func minimize() {
     #if os(Linux)
       guard let toplevel = unsafe xdgToplevel else { return }
@@ -525,7 +562,7 @@ public final class Window {
     #endif
   }
 
-  func setObstacle(_ obstacle: Visibility.Obstacle, _ isThere: Bool) {
+  func setObstacle(_ obstacle: WindowVisibility.Obstacle, _ isThere: Bool) {
     visibility.set(obstacle, isThere)
     if obstacle == .suspended {
       chromeState.isSuspended = isThere
@@ -676,12 +713,7 @@ public final class Window {
       let previousGeometry = geometry
       let previousChrome = chromeState
       let previousFocus = chromeState.isFocused
-
-      if pendingConfigureWidth > 0 && pendingConfigureHeight > 0 {
-        let newSize = Size(
-          width: Double(pendingConfigureWidth), height: Double(pendingConfigureHeight))
-        geometry = WindowGeometry(size: newSize, pixelsPerPoint: geometry.pixelsPerPoint)
-      }
+      let wasFullscreen = chromeState.isFullscreen
 
       let stateSet = Set(pendingConfigureStates)
       let isActivated = stateSet.contains(XDG_TOPLEVEL_STATE_ACTIVATED.rawValue)
@@ -689,6 +721,16 @@ public final class Window {
       let isFullscreen = stateSet.contains(XDG_TOPLEVEL_STATE_FULLSCREEN.rawValue)
       let isResizing = stateSet.contains(XDG_TOPLEVEL_STATE_RESIZING.rawValue)
       let isSuspended = stateSet.contains(XDG_TOPLEVEL_STATE_SUSPENDED.rawValue)
+
+      if pendingConfigureWidth > 0 && pendingConfigureHeight > 0 {
+        let newSize = Size(
+          width: Double(pendingConfigureWidth), height: Double(pendingConfigureHeight))
+        geometry = WindowGeometry(size: newSize, pixelsPerPoint: geometry.pixelsPerPoint)
+      } else if wasFullscreen, !isFullscreen, let size = sizeBeforeFullscreen {
+        // The compositor ended fullscreen and leaves the size to the window: the one it had before.
+        geometry = WindowGeometry(size: size, pixelsPerPoint: geometry.pixelsPerPoint)
+      }
+      if wasFullscreen, !isFullscreen { sizeBeforeFullscreen = nil }
 
       // Keep focused true on initial headless configure if compositor sent empty states, otherwise mirror ACTIVATED.
       if isConfigured || !stateSet.isEmpty {

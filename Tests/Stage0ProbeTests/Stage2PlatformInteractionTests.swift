@@ -174,6 +174,61 @@ struct Stage2PlatformInteractionTests {
   }
 
   @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func waylandKeyboardReportsAModifierChangeOncePerChangeAndNoneDownOnLeave() throws {
+    let keyboard = try WaylandKeyboard()
+    #expect(keyboard.loadKeymap(string: minimalSpaceKeymap))
+    // XKB mod mask bits: Shift is bit 0, Control bit 2. Latched and locked Shift count as effective too.
+    #expect(
+      keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([.shift])
+      ])
+    // The same mask again is no change.
+    #expect(keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0).isEmpty)
+    #expect(
+      keyboard.applyModifiers(depressed: 0x05, latched: 0, locked: 0, group: 0)
+        == [.modifiersChanged([.shift, .control])])
+    #expect(
+      keyboard.applyModifiers(depressed: 0x04, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([.control])
+      ])
+    #expect(
+      keyboard.applyModifiers(depressed: 0, latched: 0x01, locked: 0, group: 0) == [
+        .modifiersChanged([.shift])
+      ])
+    #expect(keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0x01, group: 0).isEmpty)
+    #expect(
+      keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([])
+      ])
+    #expect(keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0).isEmpty)
+
+    // The keys report the modifiers down, as before.
+    #expect(
+      keyboard.handleKey(evdevKeycode: 57, pressed: true) == [
+        .keyDown(.space, []), .textCommitted(" "),
+      ])
+    _ = keyboard.applyModifiers(depressed: 0x04, latched: 0, locked: 0, group: 0)
+    #expect(keyboard.handleKey(evdevKeycode: 57, pressed: true) == [.keyDown(.space, [.control])])
+
+    // The keyboard leaves the window: none is down, and the next mask is reported anew, whatever it was.
+    #expect(keyboard.leave() == [.modifiersChanged([])])
+    #expect(
+      keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([])
+      ])
+    #expect(keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0).isEmpty)
+    // Leaving with none reported down says nothing.
+    #expect(keyboard.leave().isEmpty)
+    // The state was cleared on leaving: a key under a modifier pressed before reports none.
+    _ = keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0)
+    _ = keyboard.leave()
+    #expect(
+      keyboard.handleKey(evdevKeycode: 57, pressed: true) == [
+        .keyDown(.space, []), .textCommitted(" "),
+      ])
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
   func waylandKeyboardComposesADeadKeyWithTheLocaleComposeTable() throws {
     let keyboard = try WaylandKeyboard()
     // Debian's libx11-data holds the Compose files under /usr/share/X11/locale, which weston and labwc pull in.

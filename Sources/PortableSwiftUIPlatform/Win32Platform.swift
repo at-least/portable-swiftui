@@ -298,7 +298,7 @@
         var updatedChrome = chromeState
         updatedChrome.isFocused = active
         if !active {
-          application.win32Keyboard.resetSurrogates()
+          application.win32Keyboard.deactivated()
           updatedChrome.isHoveringTrafficLights = false
           updatedChrome.hoveredButton = nil
           updatedChrome.pressedButton = nil
@@ -550,6 +550,87 @@
       return 0
     }
 
+    /// Makes the window a borderless window over the monitor it is mostly on, keeping its style and placement for
+    /// `leaveWin32Fullscreen(_:)`. The chrome is fullscreen before the window moves, so the `WM_SIZE` that moving sends
+    /// finds it so; the monitor is the one the window is on before it moves, so it is read first.
+    func enterWin32Fullscreen(_ hwnd: HWND) {
+      var placement = WINDOWPLACEMENT()
+      placement.length = UINT(MemoryLayout<WINDOWPLACEMENT>.size)
+      guard unsafe GetWindowPlacement(hwnd, &placement) else {
+        recordWin32Failure("GetWindowPlacement")
+        return
+      }
+      guard let monitor = unsafe MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTONEAREST)) else {
+        recordWin32Failure("MonitorFromWindow")
+        return
+      }
+      var info = MONITORINFO()
+      info.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
+      guard unsafe GetMonitorInfoW(monitor, &info) else {
+        recordWin32Failure("GetMonitorInfoW")
+        return
+      }
+      let normal = placement.rcNormalPosition
+      let before = Win32SavedPlacement(
+        style: UInt32(truncatingIfNeeded: unsafe GetWindowLongPtrW(hwnd, Int32(GWL_STYLE))),
+        showCommand: placement.showCmd,
+        normalLeft: normal.left,
+        normalTop: normal.top,
+        normalRight: normal.right,
+        normalBottom: normal.bottom)
+      guard fullscreen.enter(from: before) else { return }
+      chromeState.isFullscreen = true
+      _ = unsafe SetWindowLongPtrW(
+        hwnd, Int32(GWL_STYLE), LONG_PTR(Win32FullscreenState.windowStyle))
+      let monitorRect = info.rcMonitor
+      let moved = unsafe SetWindowPos(
+        hwnd, nil, monitorRect.left, monitorRect.top, monitorRect.right - monitorRect.left,
+        monitorRect.bottom - monitorRect.top,
+        UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
+      guard moved else {
+        recordWin32Failure("SetWindowPos")
+        leaveWin32Fullscreen(hwnd)
+        return
+      }
+      needsDisplay = true
+      dispatchEvent(.chromeChanged(chromeState))
+      wake()
+    }
+
+    /// Puts the window back as it was before `enterWin32Fullscreen(_:)`: its style, and by `SetWindowPlacement` its
+    /// place and how it was shown, normal, maximized or minimized. The frame follows the style once the window is told
+    /// that it changed.
+    func leaveWin32Fullscreen(_ hwnd: HWND) {
+      guard let before = fullscreen.leave() else { return }
+      chromeState.isFullscreen = false
+      _ = unsafe SetWindowLongPtrW(hwnd, Int32(GWL_STYLE), LONG_PTR(before.style))
+      var placement = WINDOWPLACEMENT()
+      placement.length = UINT(MemoryLayout<WINDOWPLACEMENT>.size)
+      placement.showCmd = before.showCommand
+      placement.rcNormalPosition = RECT(
+        left: before.normalLeft, top: before.normalTop, right: before.normalRight,
+        bottom: before.normalBottom)
+      guard unsafe SetWindowPlacement(hwnd, &placement) else {
+        recordWin32Failure("SetWindowPlacement")
+        return
+      }
+      _ = unsafe SetWindowPos(
+        hwnd, nil, 0, 0, 0, 0,
+        UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
+      needsDisplay = true
+      dispatchEvent(.chromeChanged(chromeState))
+      wake()
+    }
+
+    /// Records that Win32's `function` failed on this window, with the error the system left, for the event loop to
+    /// throw.
+    private func recordWin32Failure(_ function: String) {
+      let code = GetLastError()
+      application.recordFailure(
+        PlatformError.systemCallFailed(
+          function: function, code: Int32(bitPattern: code), reason: win32ErrorMessage(code)))
+    }
+
     /// Puts IMM32's composition window at the caret and its candidate window below it, outside the caret's rectangle,
     /// in client pixels: `CFS_EXCLUDE` keeps a candidate window from covering the text being composed.
     @unsafe
@@ -623,3 +704,60 @@
     }
   }
 #endif
+
+/// A Win32 window's style and where it is shown from, in the values `GetWindowLongPtrW(hwnd, GWL_STYLE)` and
+/// `WINDOWPLACEMENT` hold: what a window keeps of itself while it is fullscreen, to put back by `SetWindowPlacement`.
+/// Plain numbers, so that both systems keep and test it.
+public struct Win32SavedPlacement: Hashable, Sendable {
+  /// The window style, `GWL_STYLE`.
+  public var style: UInt32
+  /// `WINDOWPLACEMENT.showCmd`: how the window is shown, one of `SW_SHOWNORMAL`, `SW_SHOWMAXIMIZED` and
+  /// `SW_SHOWMINIMIZED`.
+  public var showCommand: UInt32
+  /// `WINDOWPLACEMENT.rcNormalPosition`, in the coordinates `GetWindowPlacement` gives and `SetWindowPlacement` takes.
+  public var normalLeft: Int32
+  public var normalTop: Int32
+  public var normalRight: Int32
+  public var normalBottom: Int32
+
+  public init(
+    style: UInt32, showCommand: UInt32, normalLeft: Int32, normalTop: Int32, normalRight: Int32,
+    normalBottom: Int32
+  ) {
+    self.style = style
+    self.showCommand = showCommand
+    self.normalLeft = normalLeft
+    self.normalTop = normalTop
+    self.normalRight = normalRight
+    self.normalBottom = normalBottom
+  }
+}
+
+/// What a Win32 window keeps while it is fullscreen, in pure Swift so that both systems test the states it goes
+/// through: the placement it had before, which leaving puts back. A second request to enter changes nothing: the
+/// placement kept is the one from the first, never the fullscreen window's own.
+public struct Win32FullscreenState: Hashable, Sendable {
+  /// `WS_POPUP | WS_VISIBLE`: the style of a fullscreen window, one with no frame, which `Window`'s own chrome draws
+  /// all of.
+  public static let windowStyle: UInt32 = 0x9000_0000
+
+  /// The style and placement the window returns to when it leaves fullscreen; `nil` while it is not fullscreen.
+  public private(set) var before: Win32SavedPlacement?
+
+  public init() {}
+
+  /// The window becomes fullscreen from `placement`, which is kept to return to. Returns whether the window is to be
+  /// made fullscreen now: `false` where it is fullscreen already, as `placement` is then its fullscreen one and the
+  /// placement kept at the first entry stays.
+  public mutating func enter(from placement: Win32SavedPlacement) -> Bool {
+    guard before == nil else { return false }
+    before = placement
+    return true
+  }
+
+  /// The window leaves fullscreen: the placement to put back, or `nil` where the window is not fullscreen.
+  public mutating func leave() -> Win32SavedPlacement? {
+    defer { before = nil }
+    return before
+  }
+}

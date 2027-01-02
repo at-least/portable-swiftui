@@ -699,6 +699,9 @@ public final class Application {
       _ = unsafe surface
       keyboard.disarmRepeat()
       keyboard.resetCompose()
+      if let target = keyboardWindow {
+        for event in keyboard.leave() { target.dispatchEvent(event) }
+      }
       keyboardWindow = nil
     }
 
@@ -716,8 +719,11 @@ public final class Application {
       serial: UInt32, depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32
     ) {
       _ = serial
-      keyboard.applyModifiers(
+      let events = keyboard.applyModifiers(
         depressed: depressed, latched: latched, locked: locked, group: group)
+      if let target = keyboardWindow {
+        for event in events { target.dispatchEvent(event) }
+      }
     }
 
     func onKeyboardRepeatInfo(rate: Int32, delay: Int32) {

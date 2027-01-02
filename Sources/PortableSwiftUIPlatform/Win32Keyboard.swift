@@ -1,3 +1,72 @@
+/// The Win32 modifier keys and the `KeyModifiers` they make, in pure Swift so that both systems test them.
+public enum Win32ModifierKeys: Sendable {
+  /// `VK_SHIFT`: either Shift key, which `GetKeyState` reports as one.
+  public static let vkShift: UInt32 = 0x10
+  /// `VK_CONTROL`: either Control key, which `GetKeyState` reports as one.
+  public static let vkControl: UInt32 = 0x11
+  /// `VK_MENU`: Alt.
+  public static let vkMenu: UInt32 = 0x12
+  /// `VK_LWIN` and `VK_RWIN`: the two Windows keys.
+  public static let vkLeftWindows: UInt32 = 0x5B
+  public static let vkRightWindows: UInt32 = 0x5C
+
+  /// The modifiers for the keys `isKeyDown` says are down: Shift, Control, Alt as Option, and either Windows key as
+  /// Command.
+  public static func modifiers(isKeyDown: (UInt32) -> Bool) -> KeyModifiers {
+    var modifiers: KeyModifiers = []
+    if isKeyDown(vkShift) { modifiers.insert(.shift) }
+    if isKeyDown(vkControl) { modifiers.insert(.control) }
+    if isKeyDown(vkMenu) { modifiers.insert(.option) }
+    if isKeyDown(vkLeftWindows) || isKeyDown(vkRightWindows) { modifiers.insert(.command) }
+    return modifiers
+  }
+}
+
+/// What a Win32 window's keyboard keeps between its key messages, in pure Swift so that both systems test it.
+/// `WM_KEYDOWN`, `WM_KEYUP`, `WM_SYSKEYDOWN` and `WM_SYSKEYUP` each read the modifier keys again, as `GetKeyState` sees
+/// them at the message: the modifier a key message changed is in its own event, so `.modifiersChanged` goes before that
+/// event, once for the change and not again for a repeat of the message while the key is held down.
+public struct Win32KeyboardState: Hashable, Sendable {
+  private var tracker = ModifierKeyTracker()
+
+  public init() {}
+
+  /// The modifiers last reported in a `.modifiersChanged`: `nil` until the first report and after `deactivated()`.
+  public var reportedModifiers: KeyModifiers? { tracker.lastReported }
+
+  /// The events of `WM_KEYDOWN` or `WM_SYSKEYDOWN` for `virtualKey`: `.modifiersChanged` where the modifiers down differ
+  /// from the last report, then `.keyDown` where `virtualKey` is one of the `Key`s, with the modifiers down.
+  public mutating func keyDown(virtualKey: UInt32, isKeyDown: (UInt32) -> Bool) -> [WindowEvent] {
+    events(virtualKey: virtualKey, pressed: true, isKeyDown: isKeyDown)
+  }
+
+  /// The events of `WM_KEYUP` or `WM_SYSKEYUP` for `virtualKey`, as `keyDown(virtualKey:isKeyDown:)` makes them, with
+  /// `.keyUp` in place of `.keyDown`.
+  public mutating func keyUp(virtualKey: UInt32, isKeyDown: (UInt32) -> Bool) -> [WindowEvent] {
+    events(virtualKey: virtualKey, pressed: false, isKeyDown: isKeyDown)
+  }
+
+  /// The window was deactivated: the keys held are no longer its to see, so the last report is forgotten and the next
+  /// key message reports the modifiers anew.
+  public mutating func deactivated() {
+    tracker.forget()
+  }
+
+  private mutating func events(
+    virtualKey: UInt32, pressed: Bool, isKeyDown: (UInt32) -> Bool
+  ) -> [WindowEvent] {
+    let down = Win32ModifierKeys.modifiers(isKeyDown: isKeyDown)
+    var events: [WindowEvent] = []
+    if let changed = tracker.report(down) {
+      events.append(.modifiersChanged(changed))
+    }
+    if let key = Win32KeyMapping.key(forVirtualKey: virtualKey) {
+      events.append(pressed ? .keyDown(key, down) : .keyUp(key, down))
+    }
+    return events
+  }
+}
+
 #if os(Windows)
   import PortableSwiftUI
   import WinSDK
@@ -10,26 +79,18 @@
     private static let maxImmStringBytes = 1024 * 1024
 
     private var surrogateAssembler = Win32SurrogateAssembler()
+    private var state = Win32KeyboardState()
 
     func currentModifiers() -> KeyModifiers {
-      var modifiers: KeyModifiers = []
-      if isKeyDown(VK_SHIFT) { modifiers.insert(.shift) }
-      if isKeyDown(VK_CONTROL) { modifiers.insert(.control) }
-      if isKeyDown(VK_MENU) { modifiers.insert(.option) }
-      if isKeyDown(VK_LWIN) || isKeyDown(VK_RWIN) { modifiers.insert(.command) }
-      return modifiers
+      Win32ModifierKeys.modifiers { isKeyDown($0) }
     }
 
     func handleKeyDown(wParam: WPARAM) -> [WindowEvent] {
-      let virtualKey = UInt32(truncatingIfNeeded: wParam)
-      guard let key = Win32KeyMapping.key(forVirtualKey: virtualKey) else { return [] }
-      return [.keyDown(key, currentModifiers())]
+      state.keyDown(virtualKey: UInt32(truncatingIfNeeded: wParam)) { isKeyDown($0) }
     }
 
     func handleKeyUp(wParam: WPARAM) -> [WindowEvent] {
-      let virtualKey = UInt32(truncatingIfNeeded: wParam)
-      guard let key = Win32KeyMapping.key(forVirtualKey: virtualKey) else { return [] }
-      return [.keyUp(key, currentModifiers())]
+      state.keyUp(virtualKey: UInt32(truncatingIfNeeded: wParam)) { isKeyDown($0) }
     }
 
     func handleChar(wParam: WPARAM) -> [WindowEvent] {
@@ -44,8 +105,11 @@
       return [.textCommitted(text)]
     }
 
-    func resetSurrogates() {
+    /// The window was deactivated: a half-assembled surrogate pair is dropped, and the modifiers last reported are
+    /// forgotten, so that the next key message reports them anew.
+    func deactivated() {
       surrogateAssembler.reset()
+      state.deactivated()
     }
 
     /// Extracts committed and preedit text events from `WM_IME_COMPOSITION`. A `lParam` of no `GCS_*` flag is the
@@ -90,8 +154,8 @@
       return events
     }
 
-    private func isKeyDown(_ virtualKey: Int32) -> Bool {
-      (GetKeyState(virtualKey) & Int16(bitPattern: 0x8000)) != 0
+    private func isKeyDown(_ virtualKey: UInt32) -> Bool {
+      (GetKeyState(Int32(bitPattern: virtualKey)) & Int16(bitPattern: 0x8000)) != 0
     }
 
     @unsafe
