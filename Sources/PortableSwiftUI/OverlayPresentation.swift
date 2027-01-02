@@ -381,9 +381,82 @@ internal struct ActivePresentation {
   }
 }
 
+// MARK: - Item presentations
+
+/// The content a presentation of an item shows, its identity that of the item: another item's content starts anew.
+@MainActor
+public struct ItemPresentedView<Content: View>: View {
+  public var content: Content
+  let id: AnyHashable
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: ItemPresentedView is reconciled directly by ViewGraph.")
+  }
+}
+
+extension ItemPresentedView: GraphReconcilable, ContentWrappingView {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    var activeKeys: [ChildSlotKey] = []
+    graph.reconcileChild(
+      content, at: .explicitID(id), of: node, environment: environment, activeKeys: &activeKeys)
+    graph.finalizeChildren(of: node, activeKeys: activeKeys)
+  }
+}
+
+/// A presentation that shows `content` for `item` while it is not `nil`, and sets it to `nil` when dismissed.
+@MainActor
+private func itemPresentation<Base: View, Item: Identifiable, Presented: View>(
+  _ base: Base,
+  item: Binding<Item?>,
+  kind: PresentationKind,
+  onDismiss: (@MainActor () -> Void)?,
+  content: @escaping (Item) -> Presented
+) -> PresentationView<Base, ItemPresentedView<Presented>?> {
+  PresentationView(
+    content: base,
+    isPresented: Binding(
+      get: { item.wrappedValue != nil },
+      set: { isPresented in
+        if !isPresented { item.wrappedValue = nil }
+      }),
+    kind: kind,
+    onDismiss: onDismiss
+  ) {
+    if let value = item.wrappedValue {
+      ItemPresentedView(content: content(value), id: AnyHashable(value.id))
+    }
+  }
+}
+
 // MARK: - Modifiers
 
 extension View {
+  /// Presents `content` for `item` as a modal sheet while `item` is not `nil`, as `sheet(isPresented:)` presents its
+  /// content; dismissing it sets `item` to `nil`. A change to an item of another `id` shows that item's content, new,
+  /// in the sheet that is up, and `onDismiss` does not run.
+  public func sheet<Item: Identifiable, SheetContent: View>(
+    item: Binding<Item?>,
+    onDismiss: (@MainActor () -> Void)? = nil,
+    @ViewBuilder content: @escaping (Item) -> SheetContent
+  ) -> PresentationView<Self, ItemPresentedView<SheetContent>?> {
+    itemPresentation(self, item: item, kind: .sheet, onDismiss: onDismiss, content: content)
+  }
+
+  /// Presents `content` for `item` as a popover while `item` is not `nil`, as `popover(isPresented:)` presents its
+  /// content; dismissing it sets `item` to `nil`. A change to an item of another `id` shows that item's content, new,
+  /// in the popover that is up.
+  public func popover<Item: Identifiable, PopoverContent: View>(
+    item: Binding<Item?>,
+    attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+    arrowEdge: Edge = .top,
+    @ViewBuilder content: @escaping (Item) -> PopoverContent
+  ) -> PresentationView<Self, ItemPresentedView<PopoverContent>?> {
+    itemPresentation(
+      self, item: item,
+      kind: .popover(attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge),
+      onDismiss: nil, content: content)
+  }
+
   /// Presents `content` as a modal sheet while `isPresented` is true: over a scrim that dims the surface, a card
   /// centered on the surface and held `PresentationMetrics.surfaceInset` inside its edges, as wide and tall as the
   /// content's ideal size where that fits there, else as large as the content measures when proposed that space. A

@@ -181,8 +181,8 @@ extension ViewGraph {
     wakeHost()
   }
 
-  /// Advances active animations on `surfaceID` to `timestamp` seconds.
-  /// Returns `true` if any active track updated or settled during this tick.
+  /// Advances active animations and `TimelineView`s on `surfaceID` to `timestamp` seconds.
+  /// Returns `true` if any active track updated or settled, or a timeline's date came, during this tick.
   ///
   /// The times of the ticks are the only clock there is. The animation that `withAnimation`, `.animation(_:value:)` or
   /// `.transaction(_:)` gives an opacity, an offset or a scale starts in the `update()` that finds its new target, at the
@@ -193,9 +193,11 @@ extension ViewGraph {
     guard let entry = surfaces[id] else { return false }
     let updates = entry.animationTicker.tick(at: timestamp)
     let movedModifiers = entry.tickModifiers(at: timestamp)
+    entry.clockNow = timestamp
+    let firedTimelines = advanceTimelines(in: entry, to: timestamp)
     updateAnimatingNodes(in: entry)
     unmountExitedNodes(in: entry)
-    guard !updates.isEmpty || movedModifiers else { return false }
+    guard !updates.isEmpty || movedModifiers || firedTimelines else { return false }
     for (trackID, value) in updates {
       entry.setAnimationValue(value, for: trackID)
     }
@@ -204,9 +206,11 @@ extension ViewGraph {
     return true
   }
 
-  /// Whether `surfaceID` currently has any active animation tracks requiring frame ticks.
+  /// Whether `surfaceID` currently needs frame ticks: an animation track is running, or a `TimelineView` has a date to
+  /// come.
   public func hasActiveAnimations(for surfaceID: SurfaceID) -> Bool {
-    surfaces[surfaceID]?.isAnimating ?? false
+    guard let entry = surfaces[surfaceID] else { return false }
+    return entry.isAnimating || hasScheduledTimeline(in: entry)
   }
 
   /// Returns the total number of currently mounted `Node`s in `surfaceID`, or `0` if absent, the content every sheet

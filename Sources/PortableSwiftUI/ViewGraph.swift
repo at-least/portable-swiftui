@@ -65,6 +65,8 @@ internal enum NodePaintSpec {
   case clipShape((Rect) -> DrawOp)
   case shadow(color: Color, radius: Double, x: Double, y: Double)
   case scrollClip
+  /// The children of a lazy container: inside a `ScrollView`, the ones outside what it shows are not drawn.
+  case lazyContainer
 }
 
 /// A persistent node in a `ViewGraph` owning state storage, environment, lifecycle, layout geometry,
@@ -122,6 +124,25 @@ internal final class Node {
   var scrollAxes: Axis.Set?
   var scrollOffset = Point(x: 0, y: 0)
   var lastScrollContentSize = Size(width: 0, height: 0)
+
+  /// What the layout pass tells the node once the frames are written; `nil` where the view observes none.
+  var layoutObserver: LayoutObserverSpec?
+  /// The name `.coordinateSpace(name:)` on this node's view gives the space inside it.
+  var coordinateSpaceName: CoordinateSpaceName?
+  /// Whether `.onGeometryChange` on this node's view has had its transform observed since the node was reconciled.
+  var isGeometryTransformObserved = false
+  /// The value `.preference(key:value:)` on this node's view sets, in place of what the views inside it set.
+  var preferenceWrite: (key: ObjectIdentifier, value: Any)?
+  /// The geometry a `GeometryReader` last rebuilt its content with, and `nil` until its first layout.
+  var geometryProxy: GeometryProxy?
+  /// The value `.onGeometryChange` or `.onPreferenceChange` on this node's view last told its action.
+  var observedValue: Any?
+  /// Whether `.defaultScrollAnchor` has set the first offset of the scroll view this node is.
+  var hasAppliedScrollAnchor = false
+  /// The `scrollTo` a `ScrollViewReader` on this node was last asked for, until a layout takes it.
+  var pendingScroll: ScrollRequest?
+  /// The clock state of the `TimelineView` this node is.
+  var timeline: TimelineState?
 
   var childOrder: [ChildSlotKey] = []
   var childrenByKey: [ChildSlotKey: Node] = [:]
@@ -186,6 +207,10 @@ internal final class Node {
     secondaryClickAction = nil
     hoverAction = nil
     scrollAxes = nil
+    layoutObserver = nil
+    coordinateSpaceName = nil
+    isGeometryTransformObserved = false
+    preferenceWrite = nil
     intrinsicAccessibility = nil
     accessibilityOverride = AccessibilityOverride()
     transactionTransform = nil
@@ -238,6 +263,10 @@ internal final class SurfaceEntry {
   var modifierTicker = AnimationTicker()
   /// The nodes whose `animatableData` a track moves, by that track.
   var animatingNodes: [AnimationTrackID: Node] = [:]
+  /// The mounted `TimelineView` nodes.
+  var timelineNodes: [NodeID: Node] = [:]
+  /// The timestamp of the last tick, at rest or not: the date a `TimelineView` mounted now starts with.
+  var clockNow = 0.0
   /// The nodes that have exiting nodes.
   var parentsOfExitingNodes: [NodeID: Node] = [:]
   /// The `HoverView` nodes the pointer is over, the outermost first, over the content the topmost presentation shows, as
@@ -345,13 +374,17 @@ public final class ViewGraph {
   private var nextNodeRawID: UInt64 = 1
   internal var surfaces: [SurfaceID: SurfaceEntry] = [:]
   private(set) var nodesByID: [NodeID: Node] = [:]
-  private var dirtyNodeIDs: Set<NodeID> = []
+  private(set) var dirtyNodeIDs: Set<NodeID> = []
   /// The `.animation(_:value:)` nodes whose value changed in the update that is running.
   private var valueAnimationNodes: [Node] = []
   private var pendingAppearActions: [@MainActor () -> Void] = []
 
   /// Total uncached layout node measurements recorded during the most recent `layout(surface:in:)` pass.
   public internal(set) var lastLayoutMeasurementCount: Int = 0
+
+  /// How many times the most recent `layout(surface:in:)` laid the surface out: one, plus one each time what the layout
+  /// told a view changed the tree or a scroll offset, `maxLayoutPasses` at most.
+  public internal(set) var lastLayoutPassCount: Int = 0
 
   public init(
     textMeasurer: (any TextMeasurer)? = nil,
@@ -796,6 +829,11 @@ public final class ViewGraph {
     for exiting in node.exitingNodes { unmount(exiting.node) }
     node.exitingNodes.removeAll()
     surfaces[node.surfaceID]?.parentsOfExitingNodes[node.id] = nil
+    surfaces[node.surfaceID]?.timelineNodes[node.id] = nil
+    node.geometryProxy = nil
+    node.observedValue = nil
+    node.pendingScroll = nil
+    node.timeline = nil
 
     node.activeTask?.cancel()
     node.activeTask = nil

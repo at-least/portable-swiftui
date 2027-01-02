@@ -10,13 +10,30 @@ extension ViewGraph {
         "PortableSwiftUI: layout(surface:in:) called for unknown or removed surface \(id).")
     }
     let clampedSize = Size(width: max(0, size.width), height: max(0, size.height))
-    let surfaceBounds = Rect(x: 0, y: 0, width: clampedSize.width, height: clampedSize.height)
+    for pass in 1...Self.maxLayoutPasses {
+      layoutPass(entry: entry, root: root, size: clampedSize)
+      lastLayoutPassCount = pass
+      let mayRebuild = pass < Self.maxLayoutPasses
+      guard settleLayout(entry: entry, root: root, mayRebuild: mayRebuild), mayRebuild else {
+        break
+      }
+      _ = update()
+    }
+  }
+
+  /// The most layout passes one `layout(surface:in:)` makes. Where what the layout tells the views still changes the tree
+  /// at the last of them, the layout stands as that pass made it and the host is woken for another: a `GeometryReader`
+  /// keeps the content of its previous geometry until then, and what an action changed waits for the next `update()`.
+  public static let maxLayoutPasses = 8
+
+  private func layoutPass(entry: SurfaceEntry, root: Node, size: Size) {
+    let surfaceBounds = Rect(x: 0, y: 0, width: size.width, height: size.height)
     let base = makeContentTree(for: root)
 
     let rootLayoutNode = LayoutNode(
       layout: FrameLayout(
-        width: clampedSize.width,
-        height: clampedSize.height,
+        width: size.width,
+        height: size.height,
         alignment: .center),
       children: [base.content])
 
@@ -29,8 +46,76 @@ extension ViewGraph {
     layoutPresentations(in: entry, root: root, surfaceBounds: surfaceBounds)
     reconcileInteractions(for: entry, root: root)
 
-    entry.lastLayoutSize = clampedSize
+    entry.lastLayoutSize = size
     entry.needsLayout = false
+  }
+
+  /// Gives the views what the pass just made tells them, and returns whether that calls for another pass. The
+  /// `GeometryReader`s come first, while `mayRebuild`: no action runs and no scroll offset moves on frames their content
+  /// is about to change.
+  private func settleLayout(entry: SurfaceEntry, root: Node, mayRebuild: Bool) -> Bool {
+    takeObservedChanges()
+    var nodes: [Node] = []
+    collectLaidOutNodes(from: root, into: &nodes)
+
+    var rebuilds = false
+    for node in nodes {
+      guard case .geometryReader = node.layoutObserver else { continue }
+      let proxy = geometryProxy(of: node)
+      guard proxy != node.geometryProxy else { continue }
+      if mayRebuild {
+        node.geometryProxy = proxy
+        markDirty(node)
+        rebuilds = true
+      } else {
+        // The next frame carries on from here.
+        entry.needsLayout = true
+        wakeHost()
+      }
+    }
+    if rebuilds { return true }
+
+    var movedScroll = false
+    var waitsForUpdate = false
+    var actions: [@MainActor () -> Void] = []
+    for node in nodes {
+      if applyDefaultScrollAnchor(to: node) { movedScroll = true }
+      if let request = node.pendingScroll {
+        // What the request names may be in a change no update has built yet.
+        if mayRebuild, !dirtyNodeIDs.isEmpty {
+          waitsForUpdate = true
+        } else {
+          node.pendingScroll = nil
+          if performScroll(request, in: node) { movedScroll = true }
+        }
+      }
+      switch node.layoutObserver {
+      case .geometryChange(let observe):
+        if let action = observe(node, geometryProxy(of: node)) { actions.append(action) }
+      case .preference(let observe):
+        if let action = observe(node) { actions.append(action) }
+      case .geometryReader, nil:
+        break
+      }
+    }
+    if movedScroll {
+      entry.needsLayout = true
+      wakeHost()
+    }
+    for action in actions { action() }
+    takeObservedChanges()
+    return movedScroll || waitsForUpdate || (!actions.isEmpty && entry.needsLayout)
+  }
+
+  /// Every node at and under `node` that is not leaving, what a node presents included, each after those under it.
+  private func collectLaidOutNodes(from node: Node, into nodes: inout [Node]) {
+    for child in node.children {
+      collectLaidOutNodes(from: child, into: &nodes)
+    }
+    if let presented = node.presentedChild {
+      collectLaidOutNodes(from: presented, into: &nodes)
+    }
+    nodes.append(node)
   }
 
   /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`: the surface's own content,
@@ -680,6 +765,12 @@ extension ViewGraph {
       }
       ops.append(.restore)
 
+    case .lazyContainer:
+      let viewport = scrollViewport(around: node)
+      for child in children {
+        emitVisibleDrawOps(from: child, within: viewport, in: entry, into: &ops)
+      }
+
     case .clipShape(let makeClip):
       ops.append(.save)
       ops.append(makeClip(node.frame))
@@ -702,6 +793,56 @@ extension ViewGraph {
         emitDrawOps(from: child, in: entry, into: &ops)
       }
     }
+  }
+
+  /// How far outside what a `ScrollView` shows a child of a lazy container is still drawn, for what it draws beyond its
+  /// own bounds, as a shadow.
+  static let lazyOverscan = 64.0
+
+  /// What the scroll views around `node` show of the surface, or `nil` where there is none around it. A presentation
+  /// ends the look: what it presents is not clipped by what is around the view presenting it.
+  private func scrollViewport(around node: Node) -> Rect? {
+    var viewport: Rect?
+    var current = node
+    while let parent = current.parent, parent.presentedChild !== current {
+      if parent.scrollAxes != nil {
+        let shown = parent.surfaceFrame
+        if let previous = viewport {
+          viewport =
+            previous.intersection(shown) ?? Rect(x: previous.x, y: previous.y, width: 0, height: 0)
+        } else {
+          viewport = shown
+        }
+      }
+      current = parent
+    }
+    return viewport
+  }
+
+  /// Draws `node`, a child of a lazy container, unless all it draws is outside `viewport`. The wrappers that lay out and
+  /// draw nothing of their own, as a `ForEach`, are looked through, so each of their views is passed over alone.
+  private func emitVisibleDrawOps(
+    from node: Node, within viewport: Rect?, in entry: SurfaceEntry, into ops: inout [DrawOp]
+  ) {
+    guard let viewport else {
+      emitDrawOps(from: node, in: entry, into: &ops)
+      return
+    }
+    if case .transparent = node.layoutSpec, case .passthrough = node.paintSpec,
+      node.primitiveSpec == nil
+    {
+      for child in node.exitingNodes.map(\.node) + node.children {
+        emitVisibleDrawOps(from: child, within: viewport, in: entry, into: &ops)
+      }
+      return
+    }
+    let drawn = node.surfaceTransform.applied(
+      to: movedBounds(of: node, in: entry)?.union(node.frame) ?? node.frame)
+    let margin = Self.lazyOverscan
+    guard drawn.maxX >= viewport.x - margin, drawn.x <= viewport.maxX + margin,
+      drawn.maxY >= viewport.y - margin, drawn.y <= viewport.maxY + margin
+    else { return }
+    emitDrawOps(from: node, in: entry, into: &ops)
   }
 
   /// The tap view at or under `node` takes the click, where one is enabled and takes hit testing; a view that takes
@@ -737,7 +878,7 @@ extension ViewGraph {
     scrollNodes: inout [InteractionID: Node]
   ) -> HitTarget {
     let interactionID = InteractionID("scroll-\(node.id.rawValue)")
-    let isScroll = node.scrollAxes != nil
+    let isScroll = node.scrollAxes != nil && !node.lastEnvironment.isScrollDisabled
     if isScroll {
       scrollNodes[interactionID] = node
     }
