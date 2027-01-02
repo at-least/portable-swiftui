@@ -1,0 +1,43 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53285711125
+-- Linux
+package: components failed after 12s: all it printed: /home/runner/.cache/one-gate/failures/gate-4186_134928bcea62ed6-d2521067/portable-swiftui-2027-01-02-104719-56C8.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+ight refuses a call made while the limit are in flight without asking the handler, and admits one after a call ended" recorded an issue at DesktopNotificationTests.swift:411:5: Expectation failed: await asked.next() == b
+↳ await asked.next() == b → <not evaluated>
+✘ Test "a view delivers through the handler of its subtree, and an inner handler takes the place of an outer one" recorded an issue at DesktopNotificationTests.swift:70:17: Issue recorded
+↳ the view with no handler put in its environment: no completion came within 5.0 seconds
+✘ Test "a view delivers through the handler of its subtree, and an inner handler takes the place of an outer one" recorded an issue at DesktopNotificationTests.swift:183:5: Expectation failed: await succeeded(completed, "the view with no handler put in its environment")
+↳ await succeeded(completed, "the view with no handler put in its environment") → <not evaluated>
+✘ Test "a view delivers through the handler of its subtree, and an inner handler takes the place of an outer one" failed after 6.209 seconds with 4 issues.
+✘ Test "limitingInFlight refuses a call made while the limit are in flight without asking the handler, and admits one after a call ended" recorded an issue at DesktopNotificationTests.swift:424:5: Expectation failed: await asked.next() == d
+↳ await asked.next() == d → <not evaluated>
+✘ Test "limitingInFlight refuses a call made while the limit are in flight without asking the handler, and admits one after a call ended" recorded an issue at DesktopNotificationTests.swift:425:5: Expectation failed: ids.values == ["a", "b", "d"]
+↳ ids.values == ["a", "b", "d"] → false
+↳   ids.values → ["a", "b"]
+✘ Test "limitingInFlight refuses a call made while the limit are in flight without asking the handler, and admits one after a call ended" failed after 6.213 seconds with 3 issues.
+✘ Suite DesktopNotificationTests failed after 6.235 seconds with 7 issues.
+✔ Test "a second request to present while the dialog is open opens no second dialog" passed after 6.195 seconds.
+✔ Suite FileDialogsTests passed after 6.242 seconds.
+✔ Test "a withdraw made while the delivery is still running waits for it and closes what it showed" passed after 6.202 seconds.
+✔ Test "a queued call that is cancelled ends at once and runs nothing, and the calls after it keep their turn" passed after 6.204 seconds.
+✔ Suite DesktopNotificationSystemTests passed after 6.245 seconds.
+✔ Test "the exit status is told, and a program over the limit is refused" passed after 6.380 seconds.
+✔ Suite Wave5BLinkTests passed after 6.404 seconds.
+✘ Test run with 521 tests in 45 suites failed after 6.406 seconds with 7 issues.
+Note: Some test targets reported failures:
+  - PortableSwiftUIComponentsTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, PortableSwiftUIComponentsTests 521
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 51 tests ran, as swift test list lists them
+package: swiftui passed (2s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (53s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes: 309 tests ran, as swift test list lists them, 3 of them skipped: Stage0ProbeTests.FontTests/directWriteFindsSegoeUIAndRefusesMissingWeight() (the reason given: DirectWrite resolves Segoe UI on Windows); Stage0ProbeTests.Win32ImeIntegrationTests/`the window procedure handles IME messages and tracks the caret area`(), Stage0ProbeTests.Win32ImeIntegrationTests/`the input cont
+package: stage-0-probes passed (79s)
+gate: failed at package/components
+gate: its times are noted on eaa1b864a8f2, refs/notes/gate-times/linux: one-gate times compares them
