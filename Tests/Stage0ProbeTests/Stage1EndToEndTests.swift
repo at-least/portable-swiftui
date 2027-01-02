@@ -54,7 +54,7 @@ private struct Stage1DeclarativeCard: View {
 @Suite(.serialized)
 struct Stage1EndToEndTests {
   @Test func `declarative card renders bit exact golden PNG via ImpellerTextMeasurer`() throws {
-    let fonts = try TestFonts.registry()
+    let fonts = try SharedOffscreenRenderer.fonts(.noto)
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     let graph = ViewGraph(textMeasurer: measurer)
     var environment = EnvironmentValues()
@@ -65,7 +65,7 @@ struct Stage1EndToEndTests {
     let ops = graph.render(surface: surface, in: size)
     try measurer.takeError()
 
-    let renderer = try OffscreenRenderer(fonts: fonts)
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let image = try renderer.image(of: ops, size: size, scale: 1)
     #expect(image.width == 320)
     #expect(image.height == 180)
