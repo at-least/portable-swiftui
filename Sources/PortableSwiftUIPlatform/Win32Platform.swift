@@ -589,7 +589,7 @@
         UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
       guard moved else {
         recordWin32Failure("SetWindowPos")
-        leaveWin32Fullscreen(hwnd)
+        unsafe leaveWin32Fullscreen(hwnd)
         return
       }
       needsDisplay = true

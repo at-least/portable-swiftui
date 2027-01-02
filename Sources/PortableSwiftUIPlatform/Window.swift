@@ -49,7 +49,7 @@ public final class Window {
     private var textInputActive = false
     var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
     /// What the window keeps of itself while it is fullscreen: its style and placement to put back.
-    private var fullscreen = Win32FullscreenState()
+    var fullscreen = Win32FullscreenState()
     unowned let application: Application
   #endif
 
@@ -61,7 +61,7 @@ public final class Window {
   var swapchain: VulkanSwapchain?
 
   public private(set) var geometry: WindowGeometry
-  public private(set) var chromeState: WindowChromeState
+  public internal(set) var chromeState: WindowChromeState
   /// Font families used to render the centered title in the CSD titlebar. Leave empty to draw chrome without title text.
   public var titleFontFamilies: [String] = []
   /// How many frames have been presented.
@@ -352,9 +352,9 @@ public final class Window {
     #elseif os(Windows)
       guard let hwnd = unsafe hwnd else { return }
       if fullscreen {
-        enterWin32Fullscreen(hwnd)
+        unsafe enterWin32Fullscreen(hwnd)
       } else {
-        leaveWin32Fullscreen(hwnd)
+        unsafe leaveWin32Fullscreen(hwnd)
       }
     #endif
   }
