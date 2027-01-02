@@ -991,6 +991,22 @@ struct MenuTests {
   }
 
   @Test
+  func `a menu measures each title a few times over, however many items it has`()
+    throws
+  {
+    // The width of the list is measured once for all its rows by MenuListSurface, and each row measures its own
+    // title once as it draws: a count that grows with the items, not with their square.
+    let counter = MeasureCounter()
+    let graph = ViewGraph(textMeasurer: CountingMeasurer(counter: counter))
+    let surface = graph.addSurface(
+      Menu("Many") { ManyButtons(range: 0..<64) }, environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    let count = counter.metrics
+    #expect(count <= 64 * 8)
+  }
+
+  @Test
   func `a menu of 200 items is bounded to the surface and scrolls`()
     throws
   {
@@ -1114,6 +1130,22 @@ struct MenuTests {
     _ = scaleGraph.render(surface: scaleSurface, in: Size(width: 260, height: 200))
     #expect(hasNode("Popover", in: scaleGraph.accessibilityTree(for: scaleSurface)))
     #expect(log.copies == 0)
+  }
+}
+
+/// How many titles a `CountingMeasurer` was asked to measure.
+@MainActor
+private final class MeasureCounter {
+  var metrics = 0
+}
+
+/// A measurer measuring as the default one does, counting each title it is asked of.
+private struct CountingMeasurer: TextMeasurer {
+  let counter: MeasureCounter
+
+  func measureMetrics(_ text: String, style: TextStyle, proposedWidth: Double?) -> TextMetrics {
+    counter.metrics += 1
+    return FixedWidthTextMeasurer().measureMetrics(text, style: style, proposedWidth: proposedWidth)
   }
 }
 
