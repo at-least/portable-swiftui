@@ -12,7 +12,7 @@ struct Stage3GalleryAndFieldsTests {
   /// The gallery as its program draws it on a 2x display: the bundled Inter first, the repo's Noto subsets for what
   /// it lacks, in 1280x1024 pixels for 640x512 points.
   private func renderAndVerify(colorScheme: ColorScheme, snapshotName: String) throws {
-    let fonts = try TestFonts.registryWithInter()
+    let fonts = try SharedOffscreenRenderer.fonts(.inter)
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     let graph = ViewGraph(textMeasurer: measurer)
     var environment = EnvironmentValues()
@@ -25,7 +25,7 @@ struct Stage3GalleryAndFieldsTests {
     let ops = graph.render(surface: surface, in: size)
     try measurer.takeError()
 
-    let renderer = try OffscreenRenderer(fonts: fonts)
+    let renderer = try SharedOffscreenRenderer.renderer(.inter)
     let image = try renderer.image(of: ops, size: size, scale: 2)
     try #require(image.width == 1280)
     try #require(image.height == 1024)

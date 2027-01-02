@@ -4,8 +4,9 @@ extension ViewGraph {
   /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`. A press of the
   /// secondary button also runs the `onSecondaryClick` of the frontmost view around the press that has one, wherever a
   /// view inside takes the press as its own. A move, a press and a release tell each `.onHover` view whether the pointer
-  /// is over it, a cancel and a leave tell each that it is not. Marks the surface needing layout and wakes the host on
-  /// hover or press transitions.
+  /// is over it, a cancel and a leave tell each that it is not, and each `.onContinuousHover` view where it is or that
+  /// it left; the gestures and the drag-and-drop the press started follow the event as `updateGestures(with:in:hitRoot:)`
+  /// says. Marks the surface needing layout and wakes the host on hover or press transitions.
   ///
   /// The topmost presentation showing content takes the event first: one inside it reaches its controls alone; a
   /// press outside a popover dismisses it and nothing else sees it; a press on a sheet's scrim reaches nothing and
@@ -78,6 +79,7 @@ extension ViewGraph {
       )
     }
     updateHover(with: event, in: entry, hitRoot: hitRoot)
+    updateGestures(with: event, in: entry, hitRoot: hitRoot)
 
     let stateChanged =
       previousHovered != entry.pointerDispatcher.hoveredTarget
@@ -270,7 +272,8 @@ extension ViewGraph {
   }
 
   /// The `HitTarget` of `node` and what is under it: a view that takes no hit testing, as `allowsHitTesting(false)` says
-  /// of it and of all that is inside it, is disabled in the tree, which passes over it and its subtree.
+  /// of it and of all that is inside it, is disabled in the tree, which passes over it and its subtree. A control, a view
+  /// with `onTapGesture`, and a view with a gesture that is not simultaneous take the press.
   internal func buildHitTarget(
     for node: Node,
     allowsHitTesting ancestorAllowsHitTesting: Bool = true,
@@ -286,6 +289,10 @@ extension ViewGraph {
     } else if let tap = node.tapAction {
       interactionID = InteractionID("tap-\(node.id.rawValue)")
       tapActions[interactionID] = tap
+      acceptsHit = true
+    } else if node.gestureRecognizer != nil, !node.isSimultaneousGesture {
+      // The gesture pass finds the node itself, never this ID: the target is here for the press to be taken.
+      interactionID = InteractionID("gesture-\(node.id.rawValue)")
       acceptsHit = true
     } else {
       interactionID = InteractionID("node-\(node.id.rawValue)")
@@ -343,6 +350,7 @@ extension ViewGraph {
       notifyTextInputFocusEnded(for: change.previous, in: entry)
     }
     exitNoLongerHovered(in: entry, root: root)
+    reconcileGesturePress(in: entry, root: root)
   }
 
   /// The node of the primitive whose interaction ID is `targetID` among those at or under `node` that are hidden.
@@ -507,9 +515,9 @@ extension ViewGraph {
 
   // MARK: - Hover
 
-  /// Brings the `.onHover` views of `entry` in step with `event` over the content `hitRoot`: a move, a press and a
-  /// release have the pointer at their place, over the views whose content draws it, and a cancel and a leave have it
-  /// nowhere.
+  /// Brings the `.onHover` and `.onContinuousHover` views of `entry` in step with `event` over the content `hitRoot`: a
+  /// move, a press and a release have the pointer at their place, over the views whose content draws it, and a cancel
+  /// and a leave have it nowhere. A continuous hover view the pointer is over is told where on each of these events.
   private func updateHover(with event: PointerEvent, in entry: SurfaceEntry, hitRoot: Node) {
     guard let position = pointerEventPosition(event) else {
       entry.pointerPosition = nil
@@ -518,6 +526,12 @@ extension ViewGraph {
     }
     entry.pointerPosition = position
     setHovered(hoveredNodes(at: position, in: hitRoot), entering: true, in: entry)
+    for id in entry.hoveredNodeIDs {
+      guard let node = nodesByID[id], node.isShown, let hover = node.continuousHoverAction else {
+        continue
+      }
+      hover.action(.active(surfacePoint(position, in: hover.coordinateSpace, of: node)))
+    }
   }
 
   /// Tells `false` the `.onHover` views of `entry` the pointer is no longer over, as the tree changed under it: a view
@@ -548,7 +562,7 @@ extension ViewGraph {
     for id in exited.reversed() {
       guard let index = entry.hoveredNodeIDs.firstIndex(of: id) else { continue }
       entry.hoveredNodeIDs.remove(at: index)
-      nodesByID[id]?.hoverAction?(false)
+      if let node = nodesByID[id] { tellHoverEnded(node) }
     }
     for node in entered where node.isMounted && !node.isFrozen {
       let hoveredNow = Set(entry.hoveredNodeIDs).union([node.id])
@@ -557,29 +571,102 @@ extension ViewGraph {
     }
   }
 
-  /// The `.onHover` nodes at or under `node` whose content draws the point `position`, the outermost first: each node
-  /// with a `hoverAction` whose `drawnBounds` hold the point. The frontmost view taking presses, as a control or a view
-  /// with `.onTapGesture`, hides nothing from it. A disabled subtree, and one that takes no hit testing, is not visited,
-  /// and the point is taken inside the clips of the views around it.
-  private func hoveredNodes(at position: Point, in node: Node) -> [Node] {
-    var hovered: [Node] = []
-    appendHoveredNodes(
-      at: position, in: node, ancestorClip: nil, ancestorDisabled: false, into: &hovered)
-    return hovered
+  /// Tells the hover views of `node` that the pointer is no longer over it: `.onHover` is told `false`, and
+  /// `.onContinuousHover` `.ended`.
+  internal func tellHoverEnded(_ node: Node) {
+    node.hoverAction?(false)
+    node.continuousHoverAction?.action(.ended)
   }
 
-  private func appendHoveredNodes(
+  /// The `.onHover` and `.onContinuousHover` nodes at or under `node` whose content draws the point `position`, the
+  /// outermost first: each node with a `hoverAction` or a `continuousHoverAction` whose `drawnBounds` hold the point.
+  /// The frontmost view taking presses, as a control or a view with `.onTapGesture`, hides nothing from it. A disabled
+  /// subtree, and one that takes no hit testing, is not visited, and the point is taken inside the clips of the views
+  /// around it.
+  private func hoveredNodes(at position: Point, in node: Node) -> [Node] {
+    nodes(at: position, in: node) { $0.hoverAction != nil || $0.continuousHoverAction != nil }
+  }
+
+  /// The nodes at or under `node` whose content draws the point `position` and that `isWanted` says of, the outermost
+  /// first. A disabled subtree, and one that takes no hit testing, is not visited, and the point is taken inside the
+  /// clips of the views around it.
+  internal func nodes(at position: Point, in node: Node, where isWanted: (Node) -> Bool) -> [Node] {
+    var found: [Node] = []
+    appendNodes(
+      at: position, in: node, ancestorClip: nil, ancestorDisabled: false, where: isWanted,
+      into: &found)
+    return found
+  }
+
+  private func appendNodes(
     at position: Point,
     in node: Node,
     ancestorClip: Rect?,
     ancestorDisabled: Bool,
-    into hovered: inout [Node]
+    where isWanted: (Node) -> Bool,
+    into found: inout [Node]
   ) {
-    guard node.isMounted else { return }
+    guard
+      let reached = reaches(
+        position, in: node, ancestorClip: ancestorClip, ancestorDisabled: ancestorDisabled)
+    else { return }
+    if isWanted(node), node.drawnBounds.contains(position) { found.append(node) }
+    for child in node.shownChildren {
+      appendNodes(
+        at: position, in: child, ancestorClip: reached.clip, ancestorDisabled: reached.isDisabled,
+        where: isWanted, into: &found)
+    }
+  }
+
+  /// The nodes at or under `node` along the frontmost path under `position`, the innermost first: at each level the
+  /// child painted last whose content is at the point, and the node itself where no child's is. A disabled subtree, and
+  /// one that takes no hit testing, is not visited, and the point is taken inside the clips of the views around it.
+  /// The gestures and the drag-and-drop start on the nodes of this path, as a press reaches the frontmost view alone.
+  internal func frontmostNodes(at position: Point, in node: Node) -> [Node] {
+    var path: [Node] = []
+    _ = appendFrontmostNodes(
+      at: position, in: node, ancestorClip: nil, ancestorDisabled: false, into: &path)
+    return path
+  }
+
+  /// Appends to `path` the nodes at or under `node` along the frontmost path under `position`, the innermost first, and
+  /// returns whether there are any: whether the content of `node` is at the point.
+  private func appendFrontmostNodes(
+    at position: Point,
+    in node: Node,
+    ancestorClip: Rect?,
+    ancestorDisabled: Bool,
+    into path: inout [Node]
+  ) -> Bool {
+    guard
+      let reached = reaches(
+        position, in: node, ancestorClip: ancestorClip, ancestorDisabled: ancestorDisabled)
+    else { return false }
+    for child in paintOrderedChildren(of: node).reversed()
+    where appendFrontmostNodes(
+      at: position, in: child, ancestorClip: reached.clip, ancestorDisabled: reached.isDisabled,
+      into: &path)
+    {
+      path.append(node)
+      return true
+    }
+    guard node.drawnBounds.contains(position) else { return false }
+    path.append(node)
+    return true
+  }
+
+  /// Whether a pointer at `position` reaches `node`: the point is inside the clips of the views around it and of its
+  /// own, and the view and those around it are enabled and take hit testing. A hidden subtree and a leaving one are not
+  /// visited at all, as `shownChildren` and `paintOrderedChildren` leave them out. Returns the clip and the disabled
+  /// state its children are read under; `nil` where it does not reach the node.
+  private func reaches(
+    _ position: Point, in node: Node, ancestorClip: Rect?, ancestorDisabled: Bool
+  ) -> (clip: Rect?, isDisabled: Bool)? {
+    guard node.isMounted, !node.isFrozen else { return nil }
     let effectiveClip: Rect?
     if let clip = node.surfaceClip {
       if let ancestorClip {
-        guard let merged = ancestorClip.intersection(clip) else { return }
+        guard let merged = ancestorClip.intersection(clip) else { return nil }
         effectiveClip = merged
       } else {
         effectiveClip = clip
@@ -587,20 +674,11 @@ extension ViewGraph {
     } else {
       effectiveClip = ancestorClip
     }
-    if let effectiveClip, !effectiveClip.contains(position) {
-      return
-    }
-    guard node.allowsHitTesting else { return }
+    if let effectiveClip, !effectiveClip.contains(position) { return nil }
+    guard node.allowsHitTesting else { return nil }
     let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
-    guard !isDisabled else { return }
-    if node.hoverAction != nil, node.drawnBounds.contains(position) {
-      hovered.append(node)
-    }
-    for child in node.shownChildren {
-      appendHoveredNodes(
-        at: position, in: child, ancestorClip: effectiveClip, ancestorDisabled: isDisabled,
-        into: &hovered)
-    }
+    guard !isDisabled else { return nil }
+    return (effectiveClip, isDisabled)
   }
 
   // MARK: - Tracks a primitive starts

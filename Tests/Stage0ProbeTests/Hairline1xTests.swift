@@ -34,7 +34,7 @@ struct Hairline1xTests {
         return false
       })
     let white = DrawOp.fill(Color(red: 1, green: 1, blue: 1))
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let filled = try renderer.image(of: [white, fill], size: Self.page, scale: scale)
     let drawn = try renderer.image(of: [white] + ops, size: Self.page, scale: scale)
     var pixels: [[Int]] = []

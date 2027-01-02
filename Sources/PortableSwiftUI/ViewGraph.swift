@@ -120,6 +120,21 @@ internal final class Node {
   var secondaryClickAction: (@MainActor (SecondaryClickPlaces) -> Void)?
   /// What a `HoverView` runs with whether the pointer is over what it stands aside for; `nil` where the view is none.
   var hoverAction: (@MainActor (Bool) -> Void)?
+  /// What a `.gesture(_:)`, a `.simultaneousGesture(_:)` or an `onTapGesture(count:coordinateSpace:perform:)` on this
+  /// node's view has the graph recognize on the view's content; `nil` where the view has none. One that is not
+  /// simultaneous takes the press as a tap view does, so that a view with `onTapGesture` around it is not clicked.
+  var gestureRecognizer: GestureRecognizer?
+  /// Whether the node's gesture runs alongside what takes the press inside the view, as `.simultaneousGesture(_:)`
+  /// says, or yields to it.
+  var isSimultaneousGesture = false
+  /// What an `onContinuousHover(coordinateSpace:perform:)` on this node's view is told of the pointer over the view;
+  /// `nil` where the view has none.
+  var continuousHoverAction: ContinuousHoverAction?
+  /// What an `.onDrag(_:)` on this node's view gives as a drag of the pointer starts on the view; `nil` where the view
+  /// has none.
+  var dragSourceAction: (@MainActor () -> DragItem)?
+  /// What an `.onDrop(of:isTargeted:perform:)` on this node's view takes; `nil` where the view has none.
+  var dropTarget: DropTarget?
   /// What a `.focused` modifier binds the view inside it to.
   var focusBinding: FocusBindingSpec?
   /// What a `.focusedValue` or `.focusedSceneValue` modifier publishes.
@@ -220,6 +235,11 @@ internal final class Node {
     customAccessibilityActions = []
     secondaryClickAction = nil
     hoverAction = nil
+    gestureRecognizer = nil
+    isSimultaneousGesture = false
+    continuousHoverAction = nil
+    dragSourceAction = nil
+    dropTarget = nil
     focusBinding = nil
     focusedValueWrite = nil
     keyCommand = nil
@@ -291,13 +311,19 @@ internal final class SurfaceEntry {
   var clockNow = 0.0
   /// The nodes that have exiting nodes.
   var parentsOfExitingNodes: [NodeID: Node] = [:]
-  /// The `HoverView` nodes the pointer is over, the outermost first, over the content the topmost presentation shows, as
-  /// `ViewGraph.sendPointerEvent(surface:_:)` finds them: each was told `true`, and is told `false` as it leaves the
-  /// list. The unmount of a node takes it from here.
+  /// The `HoverView` and `ContinuousHoverView` nodes the pointer is over, the outermost first, over the content the
+  /// topmost presentation shows, as `ViewGraph.sendPointerEvent(surface:_:)` finds them: each was told it is hovered,
+  /// and is told it is no longer as it leaves the list. The unmount of a node takes it from here.
   var hoveredNodeIDs: [NodeID] = []
   /// Where the pointer last moved, pressed or released in the surface, in its coordinate space; `nil` where the pointer
   /// left the surface or its press was cancelled, and until it first came.
   var pointerPosition: Point?
+  /// The primary press in progress, as `ViewGraph.sendPointerEvent(surface:_:)` began it at the press, with the
+  /// gesture recognizers and the drag-and-drop it started; `nil` between presses.
+  var gesturePress: GesturePress?
+  /// The clicks in a row made on the innermost tap gesture each press started, for the `count` of a tap gesture;
+  /// `nil` where the last click ended one or made no streak.
+  var tapStreak: TapStreak?
   /// The time of the last tick, which says nothing once the surface is at rest: `forgetClockAtRest()`.
   private var lastTickTime: Double?
 
@@ -893,18 +919,21 @@ public final class ViewGraph {
     node.transitionEffects.removeAll()
     node.lastTaskID = nil
 
-    // The tracks the primitive started, and the hover its `.onHover` holds, end with it.
+    // The tracks the primitive started, the hover its `.onHover` and `.onContinuousHover` hold, and the gestures and
+    // the drag-and-drop a press started under it, end with it.
     if let entry = surfaces[node.surfaceID] {
       let keys = node.primitiveAnimationKeys
       node.primitiveAnimationKeys = []
       for key in keys { cancelPrimitiveAnimation(key, of: node) }
       if let hovered = entry.hoveredNodeIDs.firstIndex(of: node.id) {
         entry.hoveredNodeIDs.remove(at: hovered)
-        node.hoverAction?(false)
+        tellHoverEnded(node)
       }
+      forgetGesturePress(under: node, in: entry)
     }
     // An event still on its way through the graph as it was finds nothing to run here.
     node.hoverAction = nil
+    node.continuousHoverAction = nil
     node.secondaryClickAction = nil
 
     if let onDisappear = node.onDisappearAction {
