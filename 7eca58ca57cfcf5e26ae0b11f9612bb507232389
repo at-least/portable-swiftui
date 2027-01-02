@@ -1,0 +1,61 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53280841869
+-- Linux
+package: components failed after 10s: all it printed: /home/runner/.cache/one-gate/failures/gate-3484_16857bb05a6030-cfa68b5d/portable-swiftui-2027-01-02-095909-4CDD.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+hen processors are short
+gate: one-gate 0.59.0 runs what /home/runner/work/portable-swiftui/portable-swiftui/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 10.5 s
+gate: the standard: the rules on Swift's syntax took 19.3 s
+gate: the standard: shell took 1.7 s
+gate: the standard: the packages' settings took 12.0 s
+gate: the standard: the packages' dependencies took 22.1 s
+gate: the files meet the standard (36s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (1s)
+package: no-legacy-ui-name passed (4s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (161s)
+package: test-list passed (1s)
+package: core: its output holds no warning of its tests
+package: core: 620 tests ran, as swift test list lists them
+package: core passed (17s)
+package: components: its output holds no warning of its tests
+package: components failed after 10s: all it printed: /home/runner/.cache/one-gate/failures/gate-3484_16857bb05a6030-cfa68b5d/portable-swiftui-2027-01-02-095909-4CDD.txt
+(1231 of the 1244 lines printed are left out, 0 of them marked as a failure's)
+✘ Test "a fileExporter presented again inside onCompletion opens a new dialog" recorded an issue at FileDialogsTests.swift:699:5: Expectation failed: await completed.next() != nil
+↳ await completed.next() != nil → <not evaluated>
+✘ Test "a fileExporter presented again inside onCompletion opens a new dialog" failed after 5.865 seconds with 1 issue.
+✔ Test "a finished export opens no second save dialog when the view updates" passed after 5.875 seconds.
+✔ Test "a fileExporter unmounted while its dialog is open writes no file and reports nothing" passed after 5.876 seconds.
+✘ Suite FileDialogsTests failed after 5.887 seconds with 1 issue.
+✔ Test "a queued call that is cancelled ends at once and runs nothing, and the calls after it keep their turn" passed after 5.852 seconds.
+✔ Suite DesktopNotificationSystemTests passed after 5.892 seconds.
+✔ Test "the exit status is told, and a program over the limit is refused" passed after 6.002 seconds.
+✔ Suite Wave5BLinkTests passed after 6.021 seconds.
+✘ Test run with 519 tests in 45 suites failed after 6.023 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - PortableSwiftUIComponentsTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, PortableSwiftUIComponentsTests 519
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 51 tests ran, as swift test list lists them
+package: swiftui passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (52s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes: 302 tests ran, as swift test list lists them, 3 of them skipped: Stage0ProbeTests.FontTests/directWriteFindsSegoeUIAndRefusesMissingWeight() (the reason given: DirectWrite resolves Segoe UI on Windows); Stage0ProbeTests.Win32ImeIntegrationTests/`the window procedure handles IME messages and tracks the caret area`(), Stage0ProbeTests.Win32ImeIntegrationTests/`the input cont
+package: stage-0-probes passed (78s)
+gate: failed at package/components
+gate: its times are noted on 7eca58ca57cf, refs/notes/gate-times/linux: one-gate times compares them
