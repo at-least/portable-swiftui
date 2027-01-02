@@ -76,6 +76,31 @@ private let demoApp = #"""
     var id: Self { self }
   }
 
+  struct Library: View {
+    @State private var chosen: Flavor?
+    @State private var several: Set<Flavor> = []
+
+    var body: some View {
+      VStack {
+        List(Flavor.allCases, selection: $chosen) { Text($0.rawValue) }
+        List(Flavor.allCases, selection: $several) { Text($0.rawValue) }
+        List {
+          Section("A") { Text("1") }
+        }
+        .listStyle(.sidebar)
+        List(selection: $chosen) {
+          Section("B") {
+            ForEach(Flavor.allCases) { Text($0.rawValue).badge(1) }
+          }
+          Text("None").selectionDisabled()
+        }
+        Table(Flavor.allCases) {
+          TableColumn("Flavor") { Text($0.rawValue) }
+        }
+      }
+    }
+  }
+
   struct ContentView: View {
     @Bindable var document: Document
     @State private var flavor = Flavor.vanilla
@@ -96,6 +121,7 @@ private let demoApp = #"""
           Button("Reset") { size = CGSize(width: 100, height: 24) }
         }
         Button("Clear") { document.title = "" }
+        Library()
       }
       .padding(CGFloat(8))
     }

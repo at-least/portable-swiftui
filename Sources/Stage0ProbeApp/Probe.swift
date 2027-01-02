@@ -760,7 +760,7 @@ private struct Stage2ControlsProbeView: View {
           selection: $radioChoice,
           axis: .horizontal)
       }
-      List(0..<1_000_000, rowHeight: 24, overscanRows: 2) { row in
+      VirtualizedList(0..<1_000_000, rowHeight: 24, overscanRows: 2) { row in
         Text("Row \(row)").font(.caption)
       }
       .frame(width: 440, height: 96)

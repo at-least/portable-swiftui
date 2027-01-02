@@ -795,11 +795,11 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
       row(item.value, at: item.index, theme: theme, showsAlternatingRows: showsAlternatingRows)
     }
     if occurrences.count == rows.count {
-      List(
+      VirtualizedList(
         rows, id: \.value.id, rowHeight: TableMetrics.rowHeight,
         overscanRows: TableMetrics.overscanRows, rowContent: content)
     } else {
-      List(
+      VirtualizedList(
         rows, id: \.key, rowHeight: TableMetrics.rowHeight,
         overscanRows: TableMetrics.overscanRows, rowContent: content)
     }

@@ -499,7 +499,7 @@ struct Stage2InteractionAndListTests {
   @Test func `million row list bounds mounted nodes and discards offscreen state`() {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      List(0..<1_000_000, rowHeight: 28, overscanRows: 2) { row in
+      VirtualizedList(0..<1_000_000, rowHeight: 28, overscanRows: 2) { row in
         StatefulListRow(index: row)
       }
     )
@@ -564,7 +564,7 @@ struct Stage2InteractionAndListTests {
     let items = (0..<10).map { IdentifiableItem(id: "id-\($0)", title: "Item \($0)") }
     let graph = ViewGraph()
     let identifiableSurface = graph.addSurface(
-      List(items, rowHeight: 20, spacing: 4, overscanRows: 1) { item in
+      VirtualizedList(items, rowHeight: 20, spacing: 4, overscanRows: 1) { item in
         Text(item.title)
       }
     )
@@ -578,7 +578,7 @@ struct Stage2InteractionAndListTests {
     #expect(graph.mountedNodeCount(for: identifiableSurface) <= 10)
 
     let keyPathSurface = graph.addSurface(
-      List(items, id: \.id, rowHeight: 20, overscanRows: 0) { item in
+      VirtualizedList(items, id: \.id, rowHeight: 20, overscanRows: 0) { item in
         Text(item.title)
       }
     )

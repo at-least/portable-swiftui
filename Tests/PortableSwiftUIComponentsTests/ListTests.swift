@@ -162,7 +162,7 @@ private func themed(_ theme: SequoiaTheme) -> EnvironmentValues {
   return environment
 }
 
-/// The alternating fill of a `Table`, which `StyledList` uses, as `TableTests` computes it.
+/// The alternating fill of a `Table`, which `List` uses, as `TableTests` computes it.
 private func alternatingFill(_ theme: SequoiaTheme) -> Color {
   if theme.colorScheme == .light {
     return Color(red: 0xF4 / 255.0, green: 0xF5 / 255.0, blue: 0xF5 / 255.0)
@@ -212,8 +212,8 @@ private func center(of rect: Rect) -> Point {
 
 /// A list of the six `items` selecting one row through `selection`, in the style of the environment.
 @MainActor
-private func singleSelectionList(_ selection: Binding<Int?>) -> StyledList<[Item], Int, Text> {
-  StyledList(items, selection: selection) { item in Text(item.name) }
+private func singleSelectionList(_ selection: Binding<Int?>) -> List<[Item], Int, Text> {
+  List(items, selection: selection) { item in Text(item.name) }
 }
 
 /// What the context menu tests count.
@@ -226,7 +226,7 @@ private final class MenuLog {
 }
 
 @MainActor
-struct StyledListTests {
+struct ListTests {
   // MARK: - Style
 
   @Test
@@ -246,28 +246,6 @@ struct StyledListTests {
     #expect(environment.listStyle == .inset)
     #expect(environment.listStyle == .inset)
     #expect(environment.scrollContentBackground == .automatic)
-  }
-
-  @Test func `StyledList and the List of PortableSwiftUI are two views, used side by side`() throws
-  {
-    // The `List` of `PortableSwiftUI` is the virtualized list `StyledList` mounts its rows in; a module cannot
-    // declare a second `List` beside it, as `Table` and the gallery call `List(_, rowHeight:)` unqualified. Both
-    // are built here as a consumer builds them, and each keeps its own type.
-    let plain = List(0..<3, rowHeight: 24) { Text("Row \($0)") }
-    let styled = StyledList(0..<3) { Text("Row \($0)") }
-    #expect(
-      String(reflecting: type(of: plain))
-        == "PortableSwiftUI.List<Swift.Range<Swift.Int>, Swift.Int, PortableSwiftUI.Text>")
-    #expect(
-      String(reflecting: type(of: styled))
-        == "PortableSwiftUIComponents.StyledList<Swift.Range<Swift.Int>, Swift.Int, PortableSwiftUI.Text>"
-    )
-
-    let graph = ViewGraph()
-    let surface = graph.addSurface(styled)
-    _ = graph.render(surface: surface, in: surfaceSize)
-    let tree = try #require(graph.accessibilityTree(for: surface))
-    #expect(allLabels(tree) == ["", "List", "Row 0", "Row 0", "Row 1", "Row 1", "Row 2", "Row 2"])
   }
 
   // MARK: - Rendering by style
@@ -469,7 +447,7 @@ struct StyledListTests {
     var selection: Set<Int> = [31]
     let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
     let surface = graph.addSurface(
-      StyledList(items, selection: binding) { item in Text(item.name) }.listStyle(.plain))
+      List(items, selection: binding) { item in Text(item.name) }.listStyle(.plain))
     _ = graph.render(surface: surface, in: surfaceSize)
     let theme = SequoiaTheme.light
     #expect(
@@ -478,7 +456,7 @@ struct StyledListTests {
     #expect(roundedFills(in: graph.drawOps(for: surface)).isEmpty)
 
     let hidden = graph.addSurface(
-      StyledList(items, selection: binding) { item in Text(item.name) }
+      List(items, selection: binding) { item in Text(item.name) }
         .listStyle(.plain)
         .alternatingRowBackgrounds(.hidden))
     _ = graph.render(surface: hidden, in: surfaceSize)
@@ -490,7 +468,7 @@ struct StyledListTests {
     var selection: Set<Int> = [31, 32, 34]
     let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
     let surface = graph.addSurface(
-      StyledList(items, selection: binding) { item in Text(item.name) }
+      List(items, selection: binding) { item in Text(item.name) }
         .listStyle(.sidebar))
     _ = graph.render(surface: surface, in: surfaceSize)
     let accent = SequoiaTheme.light.colors.accent
@@ -516,7 +494,7 @@ struct StyledListTests {
     let graph = ViewGraph()
     let rows = (0..<10_000).map { Item(id: $0, name: "Row \($0)") }
     let surface = graph.addSurface(
-      StyledList(rows) { item in Text(item.name) }.listStyle(.sidebar))
+      List(rows) { item in Text(item.name) }.listStyle(.sidebar))
     _ = graph.render(surface: surface, in: surfaceSize)
     let tree = try #require(graph.accessibilityTree(for: surface))
     let mounted = nodes(labeled: "Row ", in: tree).filter { $0.info.role == .group }.map(
@@ -599,7 +577,7 @@ struct StyledListTests {
     var modifiers: PrimitiveKeyModifiers = []
     let graph = ViewGraph()
     func list() -> some View {
-      StyledList(items, selection: binding) { item in Text(item.name) }
+      List(items, selection: binding) { item in Text(item.name) }
         .environment(\.pressedKeyModifiers, modifiers)
     }
     let surface = graph.addSurface(list())
@@ -664,7 +642,7 @@ struct StyledListTests {
   {
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      StyledList(items) { item in Text(item.name) }.listStyle(.sidebar))
+      List(items) { item in Text(item.name) }.listStyle(.sidebar))
     _ = graph.render(surface: surface, in: surfaceSize)
     let tree = graph.accessibilityTree(for: surface)
     #expect(try requireNode("Row 0", tree: tree).info.actions.isEmpty)
@@ -688,7 +666,7 @@ struct StyledListTests {
     let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
     let graph = ViewGraph()
     func list() -> some View {
-      StyledList(items, selection: binding) { item in
+      List(items, selection: binding) { item in
         switch item.id {
         case 31:
           Text(item.name).padding(2).selectionDisabled(true)
@@ -744,7 +722,7 @@ struct StyledListTests {
 
     // A modifier around the list holds for every row in it.
     let allDisabled = graph.addSurface(
-      StyledList(items, selection: binding) { item in Text(item.name) }
+      List(items, selection: binding) { item in Text(item.name) }
         .selectionDisabled())
     _ = graph.render(surface: allDisabled, in: surfaceSize)
     let tree = graph.accessibilityTree(for: allDisabled)
@@ -766,7 +744,7 @@ struct StyledListTests {
     let rows = (0..<20).map { Item(id: $0, name: "Row \($0)") }
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      StyledList(rows, selection: binding) { item in
+      List(rows, selection: binding) { item in
         Text(item.name).selectionDisabled(item.id == 0 || item.id == 19 || item.id % 2 == 1)
       })
     _ = graph.render(surface: surface, in: surfaceSize)
@@ -814,7 +792,7 @@ struct StyledListTests {
     for scheme in ColorScheme.allCases {
       let theme = SequoiaTheme(colorScheme: scheme)
       let surface = graph.addSurface(
-        StyledList(rows, selection: binding) { item in Text(item.name).badge(item.unread) }
+        List(rows, selection: binding) { item in Text(item.name).badge(item.unread) }
           .listStyle(.sidebar),
         environment: themed(theme))
       _ = graph.render(surface: surface, in: surfaceSize)
@@ -876,7 +854,7 @@ struct StyledListTests {
       Item(id: 5, name: "Archive"),
     ]
     let surface = graph.addSurface(
-      StyledList(rows) { item in
+      List(rows) { item in
         switch item.id {
         case 1: Text(item.name).badge(item.unread)
         case 2: Text(item.name).badge(item.unread)
@@ -918,12 +896,12 @@ struct StyledListTests {
 
     // The badge nearest the view wins, as an environment value set twice does: a 0 there takes an outer badge away.
     let stacked = graph.addSurface(
-      StyledList(rows) { item in Text(item.name).badge(3).badge(5) })
+      List(rows) { item in Text(item.name).badge(3).badge(5) })
     _ = graph.render(surface: stacked, in: surfaceSize)
     #expect(findNode("3", in: graph.accessibilityTree(for: stacked)) != nil)
     #expect(findNode("5", in: graph.accessibilityTree(for: stacked)) == nil)
     let zeroWithin = graph.addSurface(
-      StyledList(rows) { item in Text(item.name).badge(0).badge(3) })
+      List(rows) { item in Text(item.name).badge(0).badge(3) })
     _ = graph.render(surface: zeroWithin, in: surfaceSize)
     #expect(findNode("3", in: graph.accessibilityTree(for: zeroWithin)) == nil)
   }
@@ -937,7 +915,7 @@ struct StyledListTests {
     let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
     let rows = [Item(id: 1, name: "Inbox", unread: 12), Item(id: 2, name: "Drafts", unread: 7)]
     let surface = graph.addSurface(
-      StyledList(rows, selection: binding) { item in Text(item.name).badge(item.unread) }
+      List(rows, selection: binding) { item in Text(item.name).badge(item.unread) }
         .listStyle(.sidebar))
     _ = graph.render(surface: surface, in: surfaceSize)
     let ops = graph.drawOps(for: surface)
@@ -973,7 +951,7 @@ struct StyledListTests {
     var modifiers: PrimitiveKeyModifiers = []
     let graph = ViewGraph()
     func list() -> some View {
-      StyledList(items, selection: binding) { item in
+      List(items, selection: binding) { item in
         Text(item.name).selectionDisabled(item.id == 35)
       }
       .listStyle(.sidebar)
@@ -1088,7 +1066,7 @@ struct StyledListTests {
     let log = MenuLog()
     let graph = ViewGraph()
     let surface = graph.addSurface(
-      StyledList(items) { item in Text(item.name) }
+      List(items) { item in Text(item.name) }
         .listStyle(.sidebar)
         .contextMenu(forSelectionType: Int.self) { _ in Button("Copy") { log.copied = [1] } })
     _ = graph.render(surface: surface, in: surfaceSize)
@@ -1100,4 +1078,169 @@ struct StyledListTests {
     doubleClick(graph, surface: surface, at: Point(x: 100, y: rowCenterY(0)), timestamp: 1)
     #expect(log.copied.isEmpty)
   }
+
+  // MARK: - Static content
+
+  @Test
+  func `a List of static content has a row for each view, and for a Section's header and footer`()
+    throws
+  {
+    let list = List {
+      Section {
+        Text("Inbox")
+        ForEach(0..<2) { Text("Folder \($0)") }
+      } header: {
+        Text("Mail")
+      } footer: {
+        Text("Synced")
+      }
+      Text("Trash")
+    }
+    .listStyle(.sidebar)
+    let mounted = mountStatic(list)
+    let tree = try #require(mounted.graph.accessibilityTree(for: mounted.surface))
+    #expect(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).map(\.string)
+        == ["Mail", "Inbox", "Folder 0", "Folder 1", "Synced", "Trash"])
+    #expect(nodes(labeled: "Row ", in: tree).filter { $0.info.actions.isEmpty }.count == 6)
+    let header = try #require(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).first { $0.string == "Mail" })
+    #expect(header.style.size == 12)
+    #expect(header.style.weight == .semibold)
+    #expect(header.style.color == SequoiaTheme(colorScheme: .light).colors.labelSecondary)
+  }
+
+  @Test func `a static List selects one row by its tag, and never a header or a row without one`()
+    throws
+  {
+    var selection: String?
+    let binding = Binding<String?>(get: { selection }, set: { selection = $0 })
+    let mounted = mountStatic(
+      List(selection: binding) {
+        Section("Mail") {
+          Text("Inbox").tag("inbox")
+          Text("Plain")
+          Text("Sent").tag("sent")
+        }
+      }
+      .listStyle(.plain))
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    #expect(selection == "inbox")
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(0)), timestamp: 1)
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(2)), timestamp: 2)
+    #expect(selection == "inbox")
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(3)), timestamp: 3)
+    #expect(selection == "sent")
+  }
+
+  @Test func `a static List selects several ForEach elements by their ids, across Sections`() throws
+  {
+    var selection: Set<Int> = []
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    func list(_ modifiers: PrimitiveKeyModifiers) -> some View {
+      List(selection: binding) {
+        Section("A") {
+          ForEach(0..<2) { Text("A\($0)") }
+        }
+        Section("B") {
+          ForEach(items) { Text($0.name) }
+        }
+      }
+      .listStyle(.plain)
+      .environment(\.pressedKeyModifiers, modifiers)
+    }
+    let mounted = mountStatic(list([]))
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    #expect(selection == [0])
+    mounted.graph.updateSurface(mounted.surface, with: list(.shift))
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(4)), timestamp: 1)
+    // The header of the second section, between them, is not selected.
+    #expect(selection == [0, 1, 30])
+  }
+
+  @Test func `selectionDisabled and badge around a Section or on a row hold in a static List`()
+    throws
+  {
+    var selection: Int?
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    let mounted = mountStatic(
+      List(selection: binding) {
+        Section {
+          Text("Locked").tag(1)
+        }
+        .selectionDisabled()
+        Text("Off").tag(2).selectionDisabled()
+        Text("New").tag(3).badge(7)
+        ForEach(4..<6) { Text("Row \($0)") }.badge("x")
+      }
+      .listStyle(.plain))
+    for (row, timestamp) in [(0, 0.0), (1, 1.0)] {
+      click(
+        mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(row)),
+        timestamp: timestamp)
+    }
+    #expect(selection == nil)
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(2)), timestamp: 2)
+    #expect(selection == 3)
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    #expect(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).map(\.string)
+        == ["Locked", "Off", "New", "7", "Row 4", "x", "Row 5", "x"])
+  }
+
+  @Test
+  func `a static List mounts a ForEach's rows in view alone, and reads no body outside the graph`()
+    throws
+  {
+    var made: [Int] = []
+    let list = List {
+      EnvironmentRow()
+      ForEach(0..<100_000) { index -> Text in
+        made.append(index)
+        return Text("Row \(index)")
+      }
+    }
+    .listStyle(.plain)
+    let mounted = mountStatic(list)
+    #expect(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).first?.string == "Environment active")
+    #expect(Set(made).count <= 13)
+  }
+
+  @Test func `ScrollViewProxy scrolls a static List to a ForEach element by its id`() throws {
+    var proxy: ScrollViewProxy?
+    let mounted = mountStatic(
+      ScrollViewReader { reader -> List<ListContentRows, ListRowKey, AnyView> in
+        proxy = reader
+        return List {
+          Text("Top")
+          ForEach(0..<12) { Text("Row \($0)") }
+        }
+      }
+      .listStyle(.plain))
+    // Row 9 is the eleventh of the list: mounted below the viewport, as an overscan row.
+    proxy?.scrollTo(9)
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    let last = try #require(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).first { $0.string == "Row 9" })
+    #expect(last.at.y < surfaceSize.height)
+  }
+}
+
+private struct EnvironmentRow: View {
+  @Environment(\.appearsActive) private var appearsActive
+
+  var body: some View {
+    Text("Environment \(appearsActive ? "active" : "inactive")")
+  }
+}
+
+@MainActor
+private func mountStatic<V: View>(_ view: V) -> (graph: ViewGraph, surface: SurfaceID) {
+  let graph = ViewGraph()
+  let surface = graph.addSurface(view, environment: themed(SequoiaTheme(colorScheme: .light)))
+  _ = graph.render(surface: surface, in: surfaceSize)
+  return (graph, surface)
 }

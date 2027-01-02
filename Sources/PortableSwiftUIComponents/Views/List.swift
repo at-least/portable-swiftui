@@ -2,10 +2,10 @@ public import PortableSwiftUI
 
 // MARK: - Style
 
-/// How a `StyledList` lays out and draws its rows on the macOS 15 Sequoia desktop, as the `ListStyle` its
+/// How a `List` lays out and draws its rows on the macOS 15 Sequoia desktop, as the `ListStyle` its
 /// `listStyle(_:)` sets resolves to there.
 public enum ResolvedListStyle: Hashable, Sendable {
-  /// The rows in a rounded card of `StyledListMetrics.cardFill(_:)` inset 10 pt from the list's edges, a hairline of
+  /// The rows in a rounded card of `ListMetrics.cardFill(_:)` inset 10 pt from the list's edges, a hairline of
   /// the separator color between two rows, every other row filled with the alternating row color while
   /// `alternatingRowBackgrounds(_:)` is not `.hidden`, and a selected row in a rounded highlight inset 4 pt from
   /// the card's edges. The card and the alternating rows are the background, which `scrollContentBackground(.hidden)`
@@ -15,20 +15,20 @@ public enum ResolvedListStyle: Hashable, Sendable {
   /// is the background `scrollContentBackground(.hidden)` leaves out, and a selected row across the whole width of
   /// its row.
   case plain
-  /// The rows on the tinted sidebar surface of `StyledListMetrics.sidebarFill(_:)`, which fills the list while
+  /// The rows on the tinted sidebar surface of `ListMetrics.sidebarFill(_:)`, which fills the list while
   /// `scrollContentBackground(_:)` is not `.hidden`, with no separators and no alternating rows, and a selected row
   /// in a rounded pill inset 5 pt from the row's edges.
   case sidebar
 }
 
-/// The built-in look of a `StyledList`, as `listStyle(_:)` sets it for a subtree: a style says how the lists of it
+/// The built-in look of a `List`, as `listStyle(_:)` sets it for a subtree: a style says how the lists of it
 /// lay out and draw their rows.
 public protocol ListStyle: Sendable {
-  /// How a `StyledList` of this style lays out and draws its rows.
+  /// How a `List` of this style lays out and draws its rows.
   var resolved: ResolvedListStyle { get }
 }
 
-/// The style a `StyledList` takes where none is set: `.automatic`, the inset list of the macOS 15 Sequoia desktop.
+/// The style a `List` takes where none is set: `.automatic`, the inset list of the macOS 15 Sequoia desktop.
 public struct DefaultListStyle: ListStyle {
   public init() {}
 
@@ -92,7 +92,7 @@ enum ListRowBadge: Hashable, Sendable {
   }
 }
 
-/// The handler `.contextMenu(forSelectionType:menu:primaryAction:)` sets on a `StyledList`, which its rows read from
+/// The handler `.contextMenu(forSelectionType:menu:primaryAction:)` sets on a `List`, which its rows read from
 /// the environment. The identifiers are the rows' ids in `AnyHashable`; the modifier that made the handler turns
 /// them back into its selection type.
 struct ListSelectionContextMenu {
@@ -128,14 +128,14 @@ private struct ListSelectionContextMenuKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-  /// How the `StyledList` views of this subtree lay out and draw their rows, as the `listStyle(_:)` around them
+  /// How the `List` views of this subtree lay out and draw their rows, as the `listStyle(_:)` around them
   /// resolves; `.inset` where none is set.
   public var listStyle: ResolvedListStyle {
     get { self[ListStyleKey.self] }
     set { self[ListStyleKey.self] = newValue }
   }
 
-  /// Whether a `StyledList` in this subtree draws the background of its style, as `scrollContentBackground(_:)`
+  /// Whether a `List` in this subtree draws the background of its style, as `scrollContentBackground(_:)`
   /// sets it: `.automatic` and `.visible` draw it, and `.hidden` leaves whatever is behind the list showing through.
   /// The background of a style is what its `ResolvedListStyle` case says: the sidebar surface of `.sidebar`, the
   /// card and the alternating rows of `.inset`, and the alternating rows of `.plain`.
@@ -144,20 +144,20 @@ extension EnvironmentValues {
     set { self[ScrollContentBackgroundKey.self] = newValue }
   }
 
-  /// The badge `.badge(_:)` sets on a row of a `StyledList`, read from the row's view by value: `nil` draws none.
+  /// The badge `.badge(_:)` sets on a row of a `List`, read from the row's view by value: `nil` draws none.
   var listRowBadge: ListRowBadge? {
     get { self[ListRowBadgeKey.self] }
     set { self[ListRowBadgeKey.self] = newValue }
   }
 
-  /// Whether `.selectionDisabled(_:)` keeps the rows of this subtree of a `StyledList` from being selected: a row
+  /// Whether `.selectionDisabled(_:)` keeps the rows of this subtree of a `List` from being selected: a row
   /// reads it from the modifiers around its own view by value, and from the views around the list by inheritance.
   var listRowSelectionDisabled: Bool {
     get { self[ListRowSelectionDisabledKey.self] }
     set { self[ListRowSelectionDisabledKey.self] = newValue }
   }
 
-  /// The context menu `.contextMenu(forSelectionType:menu:primaryAction:)` sets on the `StyledList` in this subtree,
+  /// The context menu `.contextMenu(forSelectionType:menu:primaryAction:)` sets on the `List` in this subtree,
   /// which its rows read.
   var listSelectionContextMenu: ListSelectionContextMenu? {
     get { self[ListSelectionContextMenuKey.self] }
@@ -194,12 +194,12 @@ struct ListRowModifiers {
 
 // MARK: - Metrics
 
-/// The dimensions and colors of the rows of a `StyledList` on macOS 15 Sequoia: the design's values, not ones
+/// The dimensions and colors of the rows of a `List` on macOS 15 Sequoia: the design's values, not ones
 /// measured in the macOS 15 Tart VM.
-enum StyledListMetrics: Sendable {
+enum ListMetrics: Sendable {
   /// How tall a row is, in every style.
   static let rowHeight: Double = 24
-  /// Rows mounted above and below the viewport, as a `List` mounts with `overscanRows:`.
+  /// Rows mounted above and below the viewport, as a `VirtualizedList` mounts with `overscanRows:`.
   static let overscanRows: Int = 2
   /// The corner radius of the card of an `.inset` list, that of a `Section`'s card in a grouped `Form`.
   static let cardCornerRadius: Double = SectionMetrics.cardCornerRadius
@@ -318,14 +318,14 @@ enum StyledListMetrics: Sendable {
 // MARK: - Modifiers
 
 extension View {
-  /// Sets the style of the `StyledList` views of this view's subtree: `.automatic`, `.inset`, `.plain` or
-  /// `.sidebar`, which a `StyledList` reads from `EnvironmentValues.listStyle`. The `List` of `PortableSwiftUI` is
-  /// the virtualized list a `StyledList` mounts its rows in and draws none of a style.
+  /// Sets the style of the `List` views of this view's subtree: `.automatic`, `.inset`, `.plain` or
+  /// `.sidebar`, which a `List` reads from `EnvironmentValues.listStyle`. A
+  /// `VirtualizedList`, which a `List` mounts its rows in, draws none of a style.
   public func listStyle<S: ListStyle>(_ style: S) -> EnvironmentModifierView<Self> {
     environment(\.listStyle, style.resolved)
   }
 
-  /// Sets whether the `StyledList` views of this view's subtree draw the background of their style, which
+  /// Sets whether the `List` views of this view's subtree draw the background of their style, which
   /// `ResolvedListStyle` names for each: the sidebar surface of `.sidebar`, and the card and the alternating rows of
   /// `.inset` and `.plain`. `.automatic` and `.visible` draw it, and `.hidden` leaves whatever is behind the list
   /// showing through, the separators and the selection highlights alone. The default is `.automatic`.
@@ -333,27 +333,27 @@ extension View {
     environment(\.scrollContentBackground, visibility)
   }
 
-  /// Shows a badge with `count` at the trailing edge of this row of a `StyledList`: a capsule with the number in
+  /// Shows a badge with `count` at the trailing edge of this row of a `List`: a capsule with the number in
   /// 10 pt medium. A count of 0 shows none, as SwiftUI's does. The badge is read from the modifiers around the
-  /// view the list's `rowContent` closure returns, so it is set on that view or on one of the modifiers around it,
+  /// view the list's `rowContent` closure returns, or that a `List { ... }` holds as a row, so it is set on that view or on one of the modifiers around it,
   /// not in the `body` of a view of its own.
   public func badge(_ count: Int) -> EnvironmentModifierView<Self> {
     environment(\.listRowBadge, count == 0 ? nil : .count(count))
   }
 
-  /// Shows a badge with `label` at the trailing edge of this row of a `StyledList`, as `badge(_: Int)` shows a
+  /// Shows a badge with `label` at the trailing edge of this row of a `List`, as `badge(_: Int)` shows a
   /// count; `nil` shows none.
   public func badge(_ label: String?) -> EnvironmentModifierView<Self> {
     environment(\.listRowBadge, label.map(ListRowBadge.label))
   }
 
-  /// Shows a badge with the content of `text` at the trailing edge of this row of a `StyledList`, as
+  /// Shows a badge with the content of `text` at the trailing edge of this row of a `List`, as
   /// `badge(_: Int)` shows a count; `nil` shows none.
   public func badge(_ text: Text?) -> EnvironmentModifierView<Self> {
     environment(\.listRowBadge, text.map { ListRowBadge.label($0.content) })
   }
 
-  /// Keeps this row of a `StyledList` from being selected, by a click or by the arrow keys, while `isDisabled` is
+  /// Keeps this row of a `List` from being selected, by a click or by the arrow keys, while `isDisabled` is
   /// true: a click on it selects nothing and the arrow keys pass over it. The modifier is read from the modifiers
   /// around the view the list's `rowContent` closure returns, and one around the list itself holds for every row in
   /// it.
@@ -361,7 +361,7 @@ extension View {
     environment(\.listRowSelectionDisabled, isDisabled)
   }
 
-  /// Adds a menu to the `StyledList` in this view's subtree that the secondary pointer button opens on a row: the
+  /// Adds a menu to the `List` in this view's subtree that the secondary pointer button opens on a row: the
   /// rows the selection then holds are passed to `menu`, whose `Button`s, `Text`s, `Divider`s and `Section`s become
   /// the entries of the menu, as a `Menu`'s content does. A secondary press on a row that is not selected selects it
   /// first, so the menu is that row's alone; on a selected row it is the whole selection's. `primaryAction`, where
@@ -381,7 +381,7 @@ extension View {
 }
 
 /// The modifier behind `.contextMenu(forSelectionType:menu:primaryAction:)`: the content with the handler on its
-/// environment, which the rows of a `StyledList` in it read. The handler hands the rows' ids on as `AnyHashable`
+/// environment, which the rows of a `List` in it read. The handler hands the rows' ids on as `AnyHashable`
 /// and the modifier turns them back into `SelectionValue`, ending the program where the list's rows are identified
 /// by another type.
 @MainActor
@@ -420,7 +420,7 @@ struct ListSelectionContextMenuModifier<MenuItems: View, SelectionValue: Hashabl
 
 // MARK: - The row's chrome
 
-/// Where the arrow keys move the selection of a `StyledList` from a row.
+/// Where the arrow keys move the selection of a `List` from a row.
 enum ListRowMove: Hashable, Sendable {
   case down
   case up
@@ -428,15 +428,14 @@ enum ListRowMove: Hashable, Sendable {
   case end
 }
 
-/// The chrome of one row of a `StyledList`, drawn behind the row's content and taking its pointer and keys: the
+/// The chrome of one row of a `List`, drawn behind the row's content and taking its pointer and keys: the
 /// background of the style, which `scrollContentBackground(.hidden)` leaves out, the separator under the row in an
 /// `.inset` list, the highlight of the row while it is selected, and a focus ring while it has the keyboard focus.
 /// It selects the row through `onSelect`, moves the selection through `onMoveSelection`, and runs `onActivate` on a
 /// double-click and on Return. A row that cannot be selected draws no highlight and takes neither.
 @MainActor
-struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
-  var id: ID
-  /// The place of the row in the list's data, from 0.
+struct ListRowChrome: CustomPrimitiveView {
+  /// The place of the row among the list's rows, from 0.
   var index: Int
   /// The number of rows in the list.
   var rowCount: Int
@@ -477,8 +476,8 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
   ) -> [DrawOp] {
     let theme = resolvedSequoiaTheme(in: environment)
     var ops: [DrawOp] = rowFillOps(in: frame, theme: theme)
-    if StyledListMetrics.showsSeparators(style), index < rowCount - 1 {
-      let inset = StyledListMetrics.contentInset(for: style)
+    if ListMetrics.showsSeparators(style), index < rowCount - 1 {
+      let inset = ListMetrics.contentInset(for: style)
       ops.append(
         .fillRect(
           Rect(
@@ -550,27 +549,27 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
       // The card in the row's own coordinates: it starts `index` rows above the row and is `rowCount` rows tall.
       let card = Rect(
         x: frame.x,
-        y: frame.y - StyledListMetrics.rowHeight * Double(index),
+        y: frame.y - ListMetrics.rowHeight * Double(index),
         width: frame.width,
-        height: StyledListMetrics.rowHeight * Double(rowCount))
+        height: ListMetrics.rowHeight * Double(rowCount))
       let fill =
-        isAlternating ? StyledListMetrics.alternatingFill(theme) : StyledListMetrics.cardFill(theme)
+        isAlternating ? ListMetrics.alternatingFill(theme) : ListMetrics.cardFill(theme)
       return [
         .save,
         .clip(frame),
-        .clipRoundedRect(card, cornerRadius: StyledListMetrics.cardCornerRadius, continuous: true),
+        .clipRoundedRect(card, cornerRadius: ListMetrics.cardCornerRadius, continuous: true),
         .fillRect(frame, fill),
         .innerBorder(
           card,
-          cornerRadius: StyledListMetrics.cardCornerRadius,
+          cornerRadius: ListMetrics.cardCornerRadius,
           continuous: true,
-          width: StyledListMetrics.cardBorderWidth,
+          width: ListMetrics.cardBorderWidth,
           stops: VerticalGradient(theme.colors.separator).stops),
         .restore,
       ]
     case .plain:
       guard isAlternating else { return [] }
-      return [.fillRect(frame, StyledListMetrics.alternatingFill(theme))]
+      return [.fillRect(frame, ListMetrics.alternatingFill(theme))]
     case .sidebar:
       return []
     }
@@ -580,12 +579,12 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
   /// active and in the neutral gray otherwise, joined with the highlight of a selected row before or after it into
   /// one shape without a corner between them.
   private func selectionOps(in frame: Rect, theme: SequoiaTheme, appearsActive: Bool) -> [DrawOp] {
-    let inset = StyledListMetrics.selectionInset(for: style)
+    let inset = ListMetrics.selectionInset(for: style)
     let highlight = Rect(
       x: frame.x + inset, y: frame.y, width: max(0, frame.width - inset * 2), height: frame.height)
-    let fill = StyledListMetrics.selectionFill(theme, appearsActive: appearsActive)
+    let fill = ListMetrics.selectionFill(theme, appearsActive: appearsActive)
     guard inset > 0 else { return [.fillRect(frame, fill)] }
-    let rowHeight = StyledListMetrics.rowHeight
+    let rowHeight = ListMetrics.rowHeight
     let joined = Rect(
       x: highlight.x,
       y: highlight.y - (isPreviousSelected ? rowHeight : 0),
@@ -596,7 +595,7 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
       .save,
       .clip(frame),
       .clipRoundedRect(
-        joined, cornerRadius: StyledListMetrics.selectionCornerRadius, continuous: true),
+        joined, cornerRadius: ListMetrics.selectionCornerRadius, continuous: true),
       .fillRect(highlight, fill),
       .restore,
     ]
@@ -604,7 +603,7 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
 
   /// The focus ring around the highlight of the row, as a control's ring is drawn around its bezel.
   private func focusRingOp(in frame: Rect, theme: SequoiaTheme) -> DrawOp {
-    let inset = StyledListMetrics.selectionInset(for: style)
+    let inset = ListMetrics.selectionInset(for: style)
     let outset = theme.radii.focusRingOutset
     let ring = Rect(
       x: frame.x + inset - outset,
@@ -613,7 +612,7 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
       height: frame.height + outset * 2)
     return .strokeSquircle(
       ring,
-      cornerRadius: (inset > 0 ? StyledListMetrics.selectionCornerRadius : 0) + outset,
+      cornerRadius: (inset > 0 ? ListMetrics.selectionCornerRadius : 0) + outset,
       lineWidth: theme.radii.focusRingLineWidth,
       theme.colors.focusRing)
   }
@@ -621,11 +620,11 @@ struct StyledListRowChrome<ID: Hashable & Sendable>: CustomPrimitiveView {
 
 // MARK: - The badge
 
-/// The badge of a row of a `StyledList`: a capsule 16 pt tall, as wide as its text and `5` pt at each end or 16 pt,
-/// whichever is wider, filled as `StyledListMetrics.badgeFill(_:)` says and with its text in 10 pt medium, its
+/// The badge of a row of a `List`: a capsule 16 pt tall, as wide as its text and `5` pt at each end or 16 pt,
+/// whichever is wider, filled as `ListMetrics.badgeFill(_:)` says and with its text in 10 pt medium, its
 /// capital letters centered on the row's middle line. To assistive technology it is the text it shows.
 @MainActor
-struct StyledListBadge: CustomPrimitiveView {
+struct ListBadge: CustomPrimitiveView {
   var text: String
   var fill: Color
   var textColor: Color
@@ -644,8 +643,8 @@ struct StyledListBadge: CustomPrimitiveView {
       .width
     return Size(
       width: max(
-        StyledListMetrics.badgeMinWidth, textWidth + StyledListMetrics.badgeHorizontalPadding * 2),
-      height: StyledListMetrics.badgeHeight)
+        ListMetrics.badgeMinWidth, textWidth + ListMetrics.badgeHorizontalPadding * 2),
+      height: ListMetrics.badgeHeight)
   }
 
   func draw(
@@ -697,66 +696,66 @@ struct StyledListBadge: CustomPrimitiveView {
     let theme = resolvedSequoiaTheme(in: environment)
     return TextStyle(
       families: theme.typography.families,
-      size: StyledListMetrics.badgeFontSize,
-      weight: StyledListMetrics.badgeWeight,
+      size: ListMetrics.badgeFontSize,
+      weight: ListMetrics.badgeWeight,
       color: textColor)
   }
 }
 
 // MARK: - The context menu of a row
 
-/// What a row of a `StyledList` with a `.contextMenu(forSelectionType:menu:primaryAction:)` needs of the list to
+/// What a row of a `List` with a `.contextMenu(forSelectionType:menu:primaryAction:)` needs of the list to
 /// open its menu: to select the row as a click does where it is not selected, the ids the selection holds, and the
 /// entries of the menu for a set of them.
 @MainActor
-struct StyledListRowMenu<ID: Hashable & Sendable> {
-  var selectIfUnselected: @MainActor (ID, Int) -> Void
-  var selectionIDs: @MainActor () -> Set<ID>
-  var makeMenu: @MainActor (Set<ID>) -> [MenuEntry]
+struct ListRowMenu {
+  var selectIfUnselected: @MainActor () -> Void
+  var selectionIDs: @MainActor () -> Set<ListValue>
+  var makeMenu: @MainActor (Set<ListValue>) -> [MenuEntry]
 }
 
 // MARK: - The row
 
-/// One row of a `StyledList`: the row's `content` from the leading edge, `StyledListMetrics.contentInset(for:)` in
+/// One row of a `List`: the row's `content` from the leading edge, `ListMetrics.contentInset(for:)` in
 /// and no nearer than that to what follows; the badge of the row, where it has one, at the trailing edge; and
-/// `StyledListRowChrome` behind them, which takes the pointer and the keys. The text is drawn in
-/// `StyledListMetrics.rowTextColor(_:)`. Where the list has a selection context menu, a secondary press on the row
+/// `ListRowChrome` behind them, which takes the pointer and the keys. The text is drawn in
+/// `ListMetrics.rowTextColor(_:)`. Where the list has a selection context menu, a secondary press on the row
 /// opens it as a popover under the row, as `.contextMenu(menuItems:)` opens one, over the rows the selection holds.
 @MainActor
-struct StyledListRow<ID: Hashable & Sendable, Content: View>: View {
+struct ListRow<Content: View>: View {
   var content: Content
   var badge: ListRowBadge?
-  var chrome: StyledListRowChrome<ID>
-  var menu: StyledListRowMenu<ID>?
+  var chrome: ListRowChrome
+  var menu: ListRowMenu?
 
   @Environment(\.self) private var environment
   @Environment(\.appearsActive) private var appearsActive
   @State private var isMenuPresented = false
-  @State private var menuIDs: Set<ID> = []
+  @State private var menuIDs: Set<ListValue> = []
   @State private var highlightedIndex: Int?
 
   var body: some View {
     let theme = resolvedSequoiaTheme(in: environment)
     let isSelected = chrome.isSelected
-    let inset = StyledListMetrics.contentInset(for: chrome.style)
+    let inset = ListMetrics.contentInset(for: chrome.style)
     let row = HStack(alignment: .center, spacing: 0) {
       content.padding(.leading, inset)
       Spacer(minLength: inset)
       if let badge {
-        StyledListBadge(
+        ListBadge(
           text: badge.text,
-          fill: StyledListMetrics.badgeFill(
+          fill: ListMetrics.badgeFill(
             theme, isSelected: isSelected, appearsActive: appearsActive),
-          textColor: StyledListMetrics.badgeTextColor(
+          textColor: ListMetrics.badgeTextColor(
             theme, isSelected: isSelected, appearsActive: appearsActive)
         )
         .padding(.trailing, inset)
       }
     }
-    .frame(height: StyledListMetrics.rowHeight)
+    .frame(height: ListMetrics.rowHeight)
     .background { chrome }
     .foregroundStyle(
-      StyledListMetrics.rowTextColor(theme, isSelected: isSelected, appearsActive: appearsActive))
+      ListMetrics.rowTextColor(theme, isSelected: isSelected, appearsActive: appearsActive))
     if let menu {
       row
         .onSecondaryClick { _ in presentMenu(menu) }
@@ -773,26 +772,403 @@ struct StyledListRow<ID: Hashable & Sendable, Content: View>: View {
 
   /// Selects the row as a click does where it is not selected, so that the menu is over the rows the selection
   /// holds, and opens the menu.
-  private func presentMenu(_ menu: StyledListRowMenu<ID>) {
-    menu.selectIfUnselected(chrome.id, chrome.index)
+  private func presentMenu(_ menu: ListRowMenu) {
+    menu.selectIfUnselected()
     menuIDs = menu.selectionIDs()
     highlightedIndex = nil
     isMenuPresented = true
   }
 }
 
+// MARK: - The values of a list
+
+/// A `Hashable` and `Sendable` value with its type left out: a row's selection value, or a step of a row's identity.
+/// Two are equal where their values are equal as `AnyHashable`s.
+struct ListValue: Hashable, Sendable {
+  let value: any Hashable & Sendable
+
+  init(_ value: any Hashable & Sendable) {
+    self.value = value
+  }
+
+  static func == (lhs: ListValue, rhs: ListValue) -> Bool {
+    AnyHashable(lhs.value) == AnyHashable(rhs.value)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(AnyHashable(value))
+  }
+}
+
+/// The `selection:` binding of a list, over `ListValue`s whatever the type of its values.
+@MainActor
+struct ListSelection {
+  /// Whether several rows can be selected at once.
+  var isMultiple: Bool
+  var contains: @MainActor (ListValue) -> Bool
+  var values: @MainActor () -> Set<ListValue>
+  /// Writes `values` to the binding: the one value of them, or none, where one row alone can be selected.
+  var replace: @MainActor (Set<ListValue>) -> Void
+
+  static func single<Value: Hashable & Sendable>(_ binding: Binding<Value?>) -> ListSelection {
+    ListSelection(
+      isMultiple: false,
+      contains: { value in
+        guard let value = value.value as? Value else { return false }
+        return binding.wrappedValue == value
+      },
+      values: { binding.wrappedValue.map { [ListValue($0)] } ?? [] },
+      replace: { binding.wrappedValue = $0.first.map { typed($0) } })
+  }
+
+  static func multiple<Value: Hashable & Sendable>(_ binding: Binding<Set<Value>>) -> ListSelection
+  {
+    ListSelection(
+      isMultiple: true,
+      contains: { value in
+        guard let value = value.value as? Value else { return false }
+        return binding.wrappedValue.contains(value)
+      },
+      values: { Set(binding.wrappedValue.map { ListValue($0) }) },
+      replace: { binding.wrappedValue = Set($0.map { typed($0) }) })
+  }
+
+  /// A value of a row of this list, which was made as a `Value`.
+  private static func typed<Value>(_ value: ListValue) -> Value {
+    guard let typed = value.value as? Value else {
+      fatalError(
+        "PortableSwiftUIComponents: a List wrote \(value.value) to its selection of \(Value.self); a row's selection "
+          + "value is made of the binding's type.")
+    }
+    return typed
+  }
+}
+
+// MARK: - The static content of a list
+
+/// What a row of a `List { ... }` is: a row of its content, or the header or the footer of a `Section` in it.
+enum ListRowKind: Hashable, Sendable {
+  case row
+  case header
+  case footer
+}
+
+/// The identity of a row of a `List { ... }`: the way to it through the content, by the place of a view among the
+/// views beside it and by the id of an element of a `ForEach`.
+public struct ListRowKey: Hashable, Sendable {
+  var path: [ListValue]
+}
+
+/// One row of a `List { ... }`, read from its content.
+public struct ListContentRow {
+  var key: ListRowKey
+  var view: AnyView
+  var kind: ListRowKind
+  /// What selects the row: its `.tag(_:)`, else the id of the `ForEach` element it is, where that is of the type the
+  /// list's `selection:` holds; `nil` for a row that cannot be selected.
+  var selectionValue: ListValue?
+}
+
+/// A row holds views, which are read and kept on the main actor.
+@available(*, unavailable)
+extension ListContentRow: Sendable {}
+
+/// The rows of a `List { ... }`, in order. The rows of a `ForEach` whose element is one row are made when asked for,
+/// so a list mounts them as it does those of `List(data)`; every other view is held as the list read it.
+@MainActor
+public struct ListContentRows: @MainActor RandomAccessCollection {
+  /// The rows from `start` on: `count` of them, made by `row` from their place among these.
+  struct Segment {
+    var start: Int
+    var count: Int
+    var row: @MainActor (Int) -> ListContentRow
+  }
+
+  var segments: [Segment] = []
+  private(set) public var endIndex = 0
+  public var startIndex: Int { 0 }
+
+  public subscript(position: Int) -> ListContentRow {
+    var low = 0
+    var high = segments.count - 1
+    while low < high {
+      let middle = (low + high + 1) / 2
+      if segments[middle].start <= position { low = middle } else { high = middle - 1 }
+    }
+    let segment = segments[low]
+    return segment.row(position - segment.start)
+  }
+
+  mutating func append(count: Int, row: @escaping @MainActor (Int) -> ListContentRow) {
+    guard count > 0 else { return }
+    segments.append(Segment(start: endIndex, count: count, row: row))
+    endIndex += count
+  }
+}
+
+@available(*, unavailable)
+extension ListContentRows: Sendable {}
+
+/// A `Section` seen by a list: its header, its content and its footer. Its `body` is not read, as it reads the form
+/// style from its environment in the graph.
+@MainActor
+private protocol ListSectionContent {
+  var listHeader: any View { get }
+  var listContent: any View { get }
+  var listFooter: any View { get }
+}
+
+extension Section: ListSectionContent {
+  var listHeader: any View { header }
+  var listContent: any View { content }
+  var listFooter: any View { footer }
+}
+
+/// A `Group`, and a stack, which are `ContentWrappingView`s as the modifier views are, told apart from them.
+private protocol ListGroupContent {}
+private protocol ListStackContent {}
+
+extension Group: ListGroupContent {}
+extension VStack: ListStackContent {}
+extension HStack: ListStackContent {}
+extension ZStack: ListStackContent {}
+
+/// What a view in the content of a list is, looked for through the modifiers around it.
+@MainActor
+private enum ListContentShape {
+  /// One row, which is the view with all its modifiers.
+  case row
+  case section(any ListSectionContent, modifiers: ListWrappers)
+  case forEach(any ForEachRowAccess, modifiers: ListWrappers)
+  /// The views of a `TupleView`, a `Group`, an `if`, or none.
+  case several([any View], modifiers: ListWrappers)
+
+  struct ListWrappers {
+    /// The modifiers that change the environment, the outermost first.
+    var environment: [any EnvironmentTransformingView] = []
+    /// A modifier that does anything else, which cannot be put around several rows.
+    var other: (any View)?
+  }
+
+  init(_ view: any View) {
+    var wrappers = ListWrappers()
+    var current = view
+    while true {
+      if let section = current as? any ListSectionContent {
+        self = .section(section, modifiers: wrappers)
+      } else if let forEach = current as? any ForEachRowAccess {
+        self = .forEach(forEach, modifiers: wrappers)
+      } else if current is EmptyView {
+        self = .several([], modifiers: wrappers)
+      } else if let structural = current as? any StructuralContentView {
+        self = .several(structural.shownViews, modifiers: wrappers)
+      } else if current is any ListGroupContent {
+        self = .several(wrappingChildren(of: current), modifiers: wrappers)
+      } else if !(current is any ListStackContent), let child = wrappingChildren(of: current).first
+      {
+        if let transforming = current as? any EnvironmentTransformingView {
+          wrappers.environment.append(transforming)
+        } else if !(current is AnyView) {
+          wrappers.other = current
+        }
+        current = child
+        continue
+      } else {
+        self = .row
+      }
+      return
+    }
+  }
+}
+
+/// Reads the content of a `List { ... }` by value into its rows. No `body` is read: a view of its own is one row.
+@MainActor
+struct ListContentReader {
+  /// The selection value a tag or an element's id stands for, or `nil` where it is of another type than the list
+  /// selects.
+  var selectionValue: @MainActor (AnyHashable) -> ListValue?
+  var rows = ListContentRows()
+
+  /// A reader for a list that selects nothing.
+  init() {
+    selectionValue = { _ in nil }
+  }
+
+  /// A reader for a list that selects values of `Value`.
+  init<Value: Hashable & Sendable>(selecting: Value.Type) {
+    selectionValue = { tag in
+      TaggedOption(tag: tag, title: "").selectionValue(as: Value.self).map { ListValue($0) }
+    }
+  }
+
+  /// Appends the rows of `view`, found at `path`, under `environment`, the modifiers around it. `elementID` is the id
+  /// of the `ForEach` element the view is the whole of, through `if`s.
+  mutating func read(
+    _ view: any View,
+    path: [ListValue],
+    kind: ListRowKind = .row,
+    environment: [any EnvironmentTransformingView] = [],
+    elementID: (any Hashable & Sendable)? = nil
+  ) {
+    switch ListContentShape(view) {
+    case .row:
+      let row = row(view, path: path, kind: kind, environment: environment, elementID: elementID)
+      rows.append(count: 1) { _ in row }
+    case .section(let section, let modifiers):
+      let inner = environment + Self.checked(modifiers)
+      read(section.listHeader, path: path + [ListValue(0)], kind: .header, environment: inner)
+      read(section.listContent, path: path + [ListValue(1)], kind: kind, environment: inner)
+      read(section.listFooter, path: path + [ListValue(2)], kind: .footer, environment: inner)
+    case .several(let views, let modifiers):
+      let inner = environment + Self.checked(modifiers)
+      // An `if` is one view or none and hands the element's id on; several views share no id.
+      let isIf = views.count == 1
+      for (place, child) in views.enumerated() {
+        read(
+          child, path: path + [ListValue(place)], kind: kind, environment: inner,
+          elementID: isIf ? elementID : nil)
+      }
+    case .forEach(let forEach, let modifiers):
+      read(forEach, path: path, kind: kind, environment: environment + Self.checked(modifiers))
+    }
+  }
+
+  /// Appends the rows of the elements of `forEach`: one each, made as they are asked for, unless the view of the first
+  /// is a `Section`, a `ForEach`, several views or an `if`, where every element is read now.
+  private mutating func read(
+    _ forEach: any ForEachRowAccess,
+    path: [ListValue],
+    kind: ListRowKind,
+    environment: [any EnvironmentTransformingView]
+  ) {
+    let count = forEach.forEachRowCount
+    guard count > 0 else { return }
+    guard case .row = ListContentShape(forEach.forEachRowView(at: 0)) else {
+      for offset in 0..<count {
+        let id = forEach.forEachRowID(at: offset)
+        read(
+          forEach.forEachRowView(at: offset), path: path + [ListValue(id)], kind: kind,
+          environment: environment, elementID: id)
+      }
+      return
+    }
+    let reader = self
+    rows.append(count: count) { offset in
+      let id = forEach.forEachRowID(at: offset)
+      let view = forEach.forEachRowView(at: offset)
+      guard case .row = ListContentShape(view) else {
+        fatalError(
+          "PortableSwiftUIComponents: a ForEach in a List made one row of its first element and found "
+            + "\(type(of: view)) for the element \(id); make every element's view of one shape, without AnyView."
+        )
+      }
+      return reader.row(
+        view, path: path + [ListValue(id)], kind: kind, environment: environment, elementID: id)
+    }
+  }
+
+  private func row(
+    _ view: any View,
+    path: [ListValue],
+    kind: ListRowKind,
+    environment: [any EnvironmentTransformingView],
+    elementID: (any Hashable & Sendable)?
+  ) -> ListContentRow {
+    var shown: any View = view
+    if kind != .row {
+      shown = ListSectionText(content: viewApplyingEnvironment(of: [], to: view), kind: kind)
+    }
+    var wrapped = viewApplyingEnvironment(of: environment, to: shown)
+    if let elementID { wrapped = viewIdentified(wrapped, by: elementID) }
+    let value: ListValue?
+    if kind != .row {
+      value = nil
+    } else if let tag = Self.tag(of: view) {
+      value = selectionValue(tag)
+    } else {
+      value = elementID.flatMap { selectionValue(AnyHashable($0)) }
+    }
+    return ListContentRow(
+      key: ListRowKey(path: path), view: wrapped, kind: kind, selectionValue: value)
+  }
+
+  /// The tag of the row `view`, read through the modifiers around it.
+  private static func tag(of view: any View) -> AnyHashable? {
+    var current = view
+    while true {
+      if let tagged = current as? any TagValueCarrying { return tagged.carriedTag }
+      let children = wrappingChildren(of: current)
+      guard children.count == 1 else { return nil }
+      current = children[0]
+    }
+  }
+
+  /// The environment modifiers of `wrappers`, or the program ends where another modifier is around several rows.
+  private static func checked(
+    _ wrappers: ListContentShape.ListWrappers
+  ) -> [any EnvironmentTransformingView] {
+    if let other = wrappers.other {
+      fatalError(
+        "PortableSwiftUIComponents: a List takes around a Section, a ForEach, a Group or several rows only modifiers "
+          + "that change the environment, as selectionDisabled(_:), badge(_:) and font(_:); found \(type(of: other)). "
+          + "Put the modifier on each row's view.")
+    }
+    return wrappers.environment
+  }
+}
+
+/// The header or the footer of a `Section` in a list: in the font and color `Section` draws its own in.
+@MainActor
+struct ListSectionText: View {
+  var content: AnyView
+  var kind: ListRowKind
+
+  @Environment(\.self) private var environment
+
+  var body: some View {
+    let theme = resolvedSequoiaTheme(in: environment)
+    let isHeader = kind == .header
+    content
+      .font(
+        Font(
+          size: isHeader ? SectionMetrics.headerFontSize : SectionMetrics.footerFontSize,
+          weight: isHeader ? SectionMetrics.headerFontWeight : .regular,
+          families: theme.typography.families)
+      )
+      .foregroundStyle(theme.colors.labelSecondary)
+  }
+}
+
 // MARK: - The list
 
-/// A macOS 15 Sequoia list of the rows of `data`: a `StyledList` lays its rows out in the virtualized `List` of
-/// `PortableSwiftUI`, so that only the rows in the viewport and `StyledListMetrics.overscanRows` above and below it
-/// are mounted however many rows there are, and draws around each what its style says. The style comes from the
+/// An element of the data of a list with its place in it.
+struct ListSlot<Element> {
+  var index: Int
+  var element: Element
+}
+
+/// The data of a list, each element with its place.
+struct ListSlots<Data: RandomAccessCollection>: RandomAccessCollection {
+  var data: Data
+  var startIndex: Int { 0 }
+  var endIndex: Int { data.count }
+
+  subscript(position: Int) -> ListSlot<Data.Element> {
+    ListSlot(index: position, element: data[data.index(data.startIndex, offsetBy: position)])
+  }
+}
+
+/// A macOS 15 Sequoia list, of the rows of `data` (`List(data) { ... }`) or of the views of its content
+/// (`List { ... }`): it lays its rows out in a `VirtualizedList`, so that only the rows in the viewport and
+/// `ListMetrics.overscanRows` above and below it are mounted however many rows there are, and draws around each what
+/// its style says. The style comes from the
 /// `listStyle(_:)` in its environment, `.automatic` where none is set, and the rows are 24 pt tall in every style:
 ///
 /// - `.automatic` and `.inset`: the rows in a rounded card inset 10 pt from the list's edges, on
-///   `StyledListMetrics.cardFill(_:)` with a hairline of the separator color inside the card's edges and between two
+///   `ListMetrics.cardFill(_:)` with a hairline of the separator color inside the card's edges and between two
 ///   rows; every other row takes the alternating row color while `alternatingRowBackgrounds(_:)` is not `.hidden`.
 /// - `.plain`: the rows edge to edge over whatever is behind the list, alternating as `.inset` does.
-/// - `.sidebar`: the rows on `StyledListMetrics.sidebarFill(_:)`, which fills the list, with no separators and no
+/// - `.sidebar`: the rows on `ListMetrics.sidebarFill(_:)`, which fills the list, with no separators and no
 ///   alternating rows.
 ///
 /// `scrollContentBackground(.hidden)` leaves the background of the style undrawn: the sidebar surface of `.sidebar`,
@@ -804,7 +1180,7 @@ struct StyledListRow<ID: Hashable & Sendable, Content: View>: View {
 /// row alone, a Command-click adds the row to the selection or takes it out, and a Shift-click adds the rows from the
 /// one last clicked to this one. The modifier keys are read from `EnvironmentValues.pressedKeyModifiers`. A
 /// selected row is filled with the accent of the theme while the window appears active, with its text in
-/// `SequoiaColors.labelOnAccent`, and with `StyledListMetrics.inactiveSelectionFill(_:)` otherwise, with its text in
+/// `SequoiaColors.labelOnAccent`, and with `ListMetrics.inactiveSelectionFill(_:)` otherwise, with its text in
 /// `SequoiaColors.labelPrimary`; where rows selected one after the other are joined, their highlights join too.
 /// Down, Up, Home and End move the selection to the next, the previous, the first or the last row that can be
 /// selected, from the row with the keyboard focus where it is selected and else from the selection, and replace the
@@ -817,23 +1193,29 @@ struct StyledListRow<ID: Hashable & Sendable, Content: View>: View {
 /// whose value is "selected" while it is selected and which can be pressed and focused where it can be selected,
 /// with the row's content and its badge under it.
 ///
-/// `StyledList` is the list of styles and selection; the `List` of `PortableSwiftUI` is the virtualized list it
-/// mounts its rows in, which takes a `rowHeight:` and draws no style, and the two are used side by side.
+/// The content of a `List { ... }` is read by value: each view of a `Group`, a `TupleView` or an `if` and each element
+/// of a `ForEach` is a row, and a `Section` is a row for its header, its rows and a row for its footer, the header and
+/// the footer never selected. A view with a `body` of its own is one row, its `body` not read. With `selection:`, a
+/// row is selected by its `.tag(_:)`, else by the id of the `ForEach` element it is, where that is of the selection's
+/// type, and a row with neither is never selected. A modifier around a `Section`, a `ForEach` or a `Group` changes
+/// the environment of each of its rows; one that does anything else ends the program. A `ForEach` whose first element
+/// is one row makes its rows as they are mounted; one whose elements are `Section`s, `ForEach`es, several views or
+/// `if`s is read whole.
 @MainActor
-public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View>:
+public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View>:
   View
 {
   public var data: Data
   public var id: KeyPath<Data.Element, ID>
-  /// The one selected row, where the list selects one.
-  public var singleSelection: Binding<ID?>?
-  /// The selected rows, where the list selects several.
-  public var setSelection: Binding<Set<ID>>?
+  /// The `selection:` binding, where the list has one.
+  var selection: ListSelection?
+  /// The value that selects the row of an element, where it has one.
+  let selectionValue: @MainActor (Data.Element) -> ListValue?
   let rowContent: (Data.Element) -> RowContent
 
   @Environment(\.self) private var environment
-  /// The row last clicked without Shift, from which a Shift-click extends the selection.
-  @State private var anchorID: ID?
+  /// The value of the row last clicked without Shift, from which a Shift-click extends the selection.
+  @State private var anchor: ListValue?
 
   /// Creates a list of `data` whose rows are identified by `id`, selecting nothing.
   public init(
@@ -841,7 +1223,8 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     id: KeyPath<Data.Element, ID>,
     @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent
   ) {
-    self.init(data, id: id, singleSelection: nil, setSelection: nil, rowContent: rowContent)
+    self.init(
+      data, id: id, selection: nil, selectionValue: { _ in nil }, rowContent: rowContent)
   }
 
   /// Creates a list of `data` whose rows are identified by `id`, selecting one row through `selection`.
@@ -851,7 +1234,9 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     selection: Binding<ID?>,
     @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent
   ) {
-    self.init(data, id: id, singleSelection: selection, setSelection: nil, rowContent: rowContent)
+    self.init(
+      data, id: id, selection: .single(selection), selectionValue: { ListValue($0[keyPath: id]) },
+      rowContent: rowContent)
   }
 
   /// Creates a list of `data` whose rows are identified by `id`, selecting rows through `selection`.
@@ -861,20 +1246,22 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     selection: Binding<Set<ID>>,
     @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent
   ) {
-    self.init(data, id: id, singleSelection: nil, setSelection: selection, rowContent: rowContent)
+    self.init(
+      data, id: id, selection: .multiple(selection), selectionValue: { ListValue($0[keyPath: id]) },
+      rowContent: rowContent)
   }
 
   private init(
     _ data: Data,
     id: KeyPath<Data.Element, ID>,
-    singleSelection: Binding<ID?>?,
-    setSelection: Binding<Set<ID>>?,
+    selection: ListSelection?,
+    selectionValue: @escaping @MainActor (Data.Element) -> ListValue?,
     rowContent: @escaping (Data.Element) -> RowContent
   ) {
     self.data = data
     self.id = id
-    self.singleSelection = singleSelection
-    self.setSelection = setSelection
+    self.selection = selection
+    self.selectionValue = selectionValue
     self.rowContent = rowContent
   }
 
@@ -883,18 +1270,18 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     let style = environment.listStyle
     let showsBackground = environment.scrollContentBackground != .hidden
     let showsAlternatingRows =
-      showsBackground && StyledListMetrics.alternatesRows(style)
+      showsBackground && ListMetrics.alternatesRows(style)
       && environment.alternatingRowBackgrounds != .hidden
     let pressedKeyModifiers = environment.pressedKeyModifiers
-    let rows = PortableSwiftUI.List(
-      data,
-      id: id,
-      rowHeight: StyledListMetrics.rowHeight,
-      contentInsets: StyledListMetrics.contentInsets(for: style),
-      overscanRows: StyledListMetrics.overscanRows
-    ) { element in
+    let rows = VirtualizedList(
+      ListSlots(data: data),
+      id: (\ListSlot<Data.Element>.element).appending(path: id),
+      rowHeight: ListMetrics.rowHeight,
+      contentInsets: ListMetrics.contentInsets(for: style),
+      overscanRows: ListMetrics.overscanRows
+    ) { slot in
       self.row(
-        element, theme: theme, style: style, showsAlternatingRows: showsAlternatingRows,
+        slot, theme: theme, style: style, showsAlternatingRows: showsAlternatingRows,
         pressedKeyModifiers: pressedKeyModifiers)
     }
     return listBody(rows, showsSidebarSurface: showsBackground && style == .sidebar, theme: theme)
@@ -908,7 +1295,7 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     -> some View
   {
     if showsSidebarSurface {
-      rows.background(StyledListMetrics.sidebarFill(theme))
+      rows.background(ListMetrics.sidebarFill(theme))
     } else {
       rows
     }
@@ -919,163 +1306,148 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
   /// One row: its content as `rowContent` makes it, with the badge and the selection setting the modifiers around
   /// that view carry, on the chrome of its place in the list.
   private func row(
-    _ element: Data.Element,
+    _ slot: ListSlot<Data.Element>,
     theme: SequoiaTheme,
     style: ResolvedListStyle,
     showsAlternatingRows: Bool,
     pressedKeyModifiers: PrimitiveKeyModifiers
   ) -> some View {
-    let rowID = idForElement(element)
-    let content = rowContent(element)
+    let index = slot.index
+    let content = rowContent(slot.element)
     let modifiers = ListRowModifiers(content)
-    guard let index = indexOf(rowID) else {
-      fatalError(
-        "PortableSwiftUIComponents: a StyledList laid out a row whose id is not among the rows it was built from; "
-          + "the data of a StyledList does not change under it, as a new data makes a new StyledList."
-      )
-    }
     let canSelect =
-      hasSelection && !environment.listRowSelectionDisabled && !modifiers.isSelectionDisabled
-    let hasContextMenu = environment.listSelectionContextMenu != nil
-    let onSelect: @MainActor () -> Void = { select(rowID, at: index, with: pressedKeyModifiers) }
+      selection != nil && selectionValue(slot.element) != nil
+      && !environment.listRowSelectionDisabled
+      && !modifiers.isSelectionDisabled
+    let onSelect: @MainActor () -> Void = { select(at: index, with: pressedKeyModifiers) }
     let onMoveSelection: @MainActor (ListRowMove, Bool) -> Void = { move, extends in
-      moveSelection(move, extends: extends, from: index, focusedID: rowID)
+      moveSelection(move, extends: extends, from: index)
     }
     let onActivate: (@MainActor () -> Void)?
     if environment.listSelectionContextMenu?.primaryAction == nil {
       onActivate = nil
     } else {
-      onActivate = { activate(rowID, at: index) }
+      onActivate = { activate(at: index) }
     }
-    let chrome = StyledListRowChrome(
-      id: rowID,
+    let chrome = ListRowChrome(
       index: index,
       rowCount: data.count,
       style: style,
-      isSelected: isSelected(rowID),
-      isPreviousSelected: index > 0 && isSelected(idAt(index - 1)),
-      isNextSelected: index + 1 < data.count && isSelected(idAt(index + 1)),
+      isSelected: isSelected(at: index),
+      isPreviousSelected: index > 0 && isSelected(at: index - 1),
+      isNextSelected: index + 1 < data.count && isSelected(at: index + 1),
       isAlternating: showsAlternatingRows && index % 2 == 1,
       showsBackground: environment.scrollContentBackground != .hidden,
       isSelectable: canSelect,
       onSelect: onSelect,
       onMoveSelection: onMoveSelection,
       onActivate: onActivate)
-    var menu: StyledListRowMenu<ID>? = nil
-    if canSelect, hasContextMenu {
-      let selectIfUnselected: @MainActor (ID, Int) -> Void = { selectedID, selectedIndex in
-        self.selectIfUnselected(selectedID, at: selectedIndex)
+    var menu: ListRowMenu? = nil
+    if canSelect, environment.listSelectionContextMenu != nil {
+      let selectIfUnselected: @MainActor () -> Void = { self.selectIfUnselected(at: index) }
+      let selectionIDs: @MainActor () -> Set<ListValue> = { self.selection?.values() ?? [] }
+      let makeMenu: @MainActor (Set<ListValue>) -> [MenuEntry] = { ids in self.menuEntries(for: ids)
       }
-      let selectionIDs: @MainActor () -> Set<ID> = { self.selectionIDs() }
-      let makeMenu: @MainActor (Set<ID>) -> [MenuEntry] = { ids in self.menuEntries(for: ids) }
-      menu = StyledListRowMenu(
+      menu = ListRowMenu(
         selectIfUnselected: selectIfUnselected, selectionIDs: selectionIDs, makeMenu: makeMenu)
     }
-    return StyledListRow(content: content, badge: modifiers.badge, chrome: chrome, menu: menu)
+    return ListRow(content: content, badge: modifiers.badge, chrome: chrome, menu: menu)
   }
 
   // MARK: Selection
 
-  private var hasSelection: Bool {
-    singleSelection != nil || setSelection != nil
+  private func element(at index: Int) -> Data.Element {
+    data[data.index(data.startIndex, offsetBy: index)]
   }
 
-  private func idForElement(_ element: Data.Element) -> ID {
-    element[keyPath: id]
+  /// The selection value of the row at `index`.
+  private func value(at index: Int) -> ListValue? {
+    selectionValue(element(at: index))
   }
 
-  /// The id of the row at `index` of `data`.
-  private func idAt(_ index: Int) -> ID {
-    idForElement(data[data.index(data.startIndex, offsetBy: index)])
+  private func isSelected(at index: Int) -> Bool {
+    guard let selection, let value = value(at: index) else { return false }
+    return selection.contains(value)
   }
 
-  private func isSelected(_ rowID: ID) -> Bool {
-    if let singleSelection { return singleSelection.wrappedValue == rowID }
-    if let setSelection { return setSelection.wrappedValue.contains(rowID) }
-    return false
-  }
-
-  /// The ids the selection holds.
-  private func selectionIDs() -> Set<ID> {
-    if let singleSelection { return singleSelection.wrappedValue.map { [$0] } ?? [] }
-    return setSelection?.wrappedValue ?? []
-  }
-
-  /// The index in `data` of the row whose id is `rowID`, or `nil` where there is none: a search from the first row.
-  private func indexOf(_ rowID: ID) -> Int? {
+  /// The index of the first row `value` selects, or `nil` where there is none: a search from the first row.
+  private func index(of value: ListValue) -> Int? {
     var index = 0
     for element in data {
-      if idForElement(element) == rowID { return index }
+      if selectionValue(element) == value { return index }
       index += 1
     }
     return nil
   }
 
-  /// Whether the row of `element` can be selected: no modifier around the list disables it, and none around the
-  /// row's own view does.
-  private func isSelectable(_ element: Data.Element) -> Bool {
-    !environment.listRowSelectionDisabled
+  /// Whether the row at `index` can be selected: it has a selection value, and no modifier around the list or around
+  /// its own view disables it.
+  private func isSelectable(at index: Int) -> Bool {
+    let element = element(at: index)
+    return selectionValue(element) != nil && !environment.listRowSelectionDisabled
       && !ListRowModifiers(rowContent(element)).isSelectionDisabled
   }
 
-  /// Selects the row at `index` as the modifier keys held say: `StyledList` describes what each does.
-  private func select(_ rowID: ID, at index: Int, with pressedKeyModifiers: PrimitiveKeyModifiers) {
-    if let singleSelection {
-      let deselects =
-        pressedKeyModifiers.contains(.command) && singleSelection.wrappedValue == rowID
-      singleSelection.wrappedValue = deselects ? nil : rowID
-      anchorID = rowID
+  /// Selects the row at `index` as the modifier keys held say: `List` describes what each does.
+  private func select(at index: Int, with pressedKeyModifiers: PrimitiveKeyModifiers) {
+    guard let selection, let value = value(at: index) else { return }
+    if !selection.isMultiple {
+      let deselects = pressedKeyModifiers.contains(.command) && selection.contains(value)
+      selection.replace(deselects ? [] : [value])
+      anchor = value
       return
     }
-    guard let setSelection else { return }
-    var selection = setSelection.wrappedValue
-    if pressedKeyModifiers.contains(.shift), let anchor = anchorIndex(in: selection) {
-      for rowIndex in Swift.min(anchor, index)...Swift.max(anchor, index) {
-        selection.insert(idAt(rowIndex))
-      }
+    var values = selection.values()
+    if pressedKeyModifiers.contains(.shift), let from = anchorIndex(in: values) {
+      insert(into: &values, from: from, to: index)
     } else if pressedKeyModifiers.contains(.command) {
-      if selection.contains(rowID) {
-        selection.remove(rowID)
+      if values.contains(value) {
+        values.remove(value)
       } else {
-        selection.insert(rowID)
+        values.insert(value)
       }
-      anchorID = rowID
+      anchor = value
     } else {
-      selection = [rowID]
-      anchorID = rowID
+      values = [value]
+      anchor = value
     }
-    setSelection.wrappedValue = selection
+    selection.replace(values)
+  }
+
+  /// Adds to `values` those of the rows from one index to the other.
+  private func insert(into values: inout Set<ListValue>, from: Int, to: Int) {
+    for rowIndex in Swift.min(from, to)...Swift.max(from, to) {
+      if let value = value(at: rowIndex) { values.insert(value) }
+    }
   }
 
   /// Selects the row at `index` as a plain click does, where it is not selected already.
-  private func selectIfUnselected(_ rowID: ID, at index: Int) {
-    guard !isSelected(rowID) else { return }
-    select(rowID, at: index, with: [])
+  private func selectIfUnselected(at index: Int) {
+    guard !isSelected(at: index) else { return }
+    select(at: index, with: [])
   }
 
   /// The index a Shift-click extends the selection from: the row last clicked without Shift where it is still in
   /// `data`, else the first selected row.
-  private func anchorIndex(in selection: Set<ID>) -> Int? {
-    if let anchorID, let index = indexOf(anchorID) {
+  private func anchorIndex(in values: Set<ListValue>) -> Int? {
+    if let anchor, let index = index(of: anchor) {
       return index
     }
     var index = 0
     for element in data {
-      if selection.contains(idForElement(element)) { return index }
+      if let value = selectionValue(element), values.contains(value) { return index }
       index += 1
     }
     return nil
   }
 
-  /// Moves the selection by the arrow key `move` pressed on the row at `from`, which has the keyboard focus: from
-  /// that row where it is selected, else from the selection, to the next row that can be selected in the key's
+  /// Moves the selection by the arrow key `move` pressed on the row at `focusedIndex`, which has the keyboard focus:
+  /// from that row where it is selected, else from the selection, to the next row that can be selected in the key's
   /// direction, or to the first or the last of them by Home and End; where nothing is selected the keys start from
   /// the first row. The selection becomes that row, or takes it and the rows from the anchor to it where `extends`
   /// and the list selects several.
-  private func moveSelection(
-    _ move: ListRowMove, extends: Bool, from focusedIndex: Int, focusedID: ID
-  ) {
-    guard hasSelection else { return }
+  private func moveSelection(_ move: ListRowMove, extends: Bool, from focusedIndex: Int) {
+    guard let selection else { return }
     // Down and End go toward the end of the data, Up and Home toward its start.
     let towardEnd: Bool
     switch move {
@@ -1088,20 +1460,19 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
     let start: Int?
     if move == .home || move == .end {
       start = nil
-    } else if isSelected(focusedID) {
+    } else if isSelected(at: focusedIndex) {
       start = focusedIndex
-    } else if let singleSelection, let selectedID = singleSelection.wrappedValue {
-      start = indexOf(selectedID)
-    } else if let setSelection {
+    } else if !selection.isMultiple {
+      start = selection.values().first.flatMap { index(of: $0) }
+    } else {
       // The last selected row toward the end of the data, and the first one toward its start.
-      let selected = setSelection.wrappedValue
+      let values = selection.values()
       var found: Int?
-      for (index, element) in data.enumerated() where selected.contains(idForElement(element)) {
+      for (index, element) in data.enumerated() {
+        guard let value = selectionValue(element), values.contains(value) else { continue }
         if towardEnd { found = index } else if found == nil { found = index }
       }
       start = found
-    } else {
-      start = nil
     }
     let target: Int?
     if let start {
@@ -1111,31 +1482,27 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
       // selected, the last one.
       target = selectableIndex(fromStart: move == .home || move == .down)
     }
-    guard let target else { return }
-    let targetID = idAt(target)
-    if let singleSelection {
-      singleSelection.wrappedValue = targetID
-      anchorID = targetID
+    guard let target, let targetValue = value(at: target) else { return }
+    if !selection.isMultiple {
+      selection.replace([targetValue])
+      anchor = targetValue
       return
     }
-    guard let setSelection else { return }
-    var selection = setSelection.wrappedValue
-    if extends, let anchor = anchorIndex(in: selection) {
-      for rowIndex in Swift.min(anchor, target)...Swift.max(anchor, target) {
-        selection.insert(idAt(rowIndex))
-      }
+    var values = selection.values()
+    if extends, let from = anchorIndex(in: values) {
+      insert(into: &values, from: from, to: target)
     } else {
-      selection = [targetID]
-      anchorID = targetID
+      values = [targetValue]
+      anchor = targetValue
     }
-    setSelection.wrappedValue = selection
+    selection.replace(values)
   }
 
   /// The first row that can be selected after `index`, or the last one before it, or `nil` where there is none.
   private func selectableIndex(after index: Int, towardEnd: Bool) -> Int? {
     var index = index + (towardEnd ? 1 : -1)
     while index >= 0 && index < data.count {
-      if isSelectable(data[data.index(data.startIndex, offsetBy: index)]) { return index }
+      if isSelectable(at: index) { return index }
       index += towardEnd ? 1 : -1
     }
     return nil
@@ -1149,23 +1516,21 @@ public struct StyledList<Data: RandomAccessCollection, ID: Hashable & Sendable, 
   // MARK: Context menu
 
   /// The entries of the list's context menu for the rows `ids`.
-  private func menuEntries(for ids: Set<ID>) -> [MenuEntry] {
+  private func menuEntries(for ids: Set<ListValue>) -> [MenuEntry] {
     guard let contextMenu = environment.listSelectionContextMenu else { return [] }
-    return MenuContentReader.entries(of: contextMenu.menu(Set(ids.map(AnyHashable.init))))
+    return MenuContentReader.entries(of: contextMenu.menu(Set(ids.map { AnyHashable($0.value) })))
   }
 
   /// Runs the list's `primaryAction` with the rows the selection holds, the row at `index` selected first as a
   /// plain click selects it where it is not.
-  private func activate(_ rowID: ID, at index: Int) {
-    guard let contextMenu = environment.listSelectionContextMenu,
-      let primaryAction = contextMenu.primaryAction
-    else { return }
-    selectIfUnselected(rowID, at: index)
-    primaryAction(Set(selectionIDs().map(AnyHashable.init)))
+  private func activate(at index: Int) {
+    guard let primaryAction = environment.listSelectionContextMenu?.primaryAction else { return }
+    selectIfUnselected(at: index)
+    primaryAction(Set((selection?.values() ?? []).map { AnyHashable($0.value) }))
   }
 }
 
-extension StyledList where Data.Element: Identifiable, Data.Element.ID == ID {
+extension List where Data.Element: Identifiable, Data.Element.ID == ID {
   /// Creates a list of the identifiable rows of `data`, selecting nothing.
   public init(
     _ data: Data,
@@ -1193,7 +1558,7 @@ extension StyledList where Data.Element: Identifiable, Data.Element.ID == ID {
   }
 }
 
-extension StyledList where Data == Range<Int>, ID == Int {
+extension List where Data == Range<Int>, ID == Int {
   /// Creates a list of the numbers of `data`, selecting nothing.
   public init(
     _ data: Range<Int>,
@@ -1218,5 +1583,40 @@ extension StyledList where Data == Range<Int>, ID == Int {
     @ViewBuilder rowContent: @escaping (Int) -> RowContent
   ) {
     self.init(data, id: \.self, selection: selection, rowContent: rowContent)
+  }
+}
+
+extension List where Data == ListContentRows, ID == ListRowKey, RowContent == AnyView {
+  /// Creates a list of the views of `content`, selecting nothing.
+  public init<Content: View>(@ViewBuilder content: () -> Content) {
+    self.init(reading: content(), by: ListContentReader(), selection: nil)
+  }
+
+  /// Creates a list of the views of `content`, selecting one row through `selection`.
+  public init<SelectionValue: Hashable & Sendable, Content: View>(
+    selection: Binding<SelectionValue?>,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.init(
+      reading: content(), by: ListContentReader(selecting: SelectionValue.self),
+      selection: .single(selection))
+  }
+
+  /// Creates a list of the views of `content`, selecting rows through `selection`.
+  public init<SelectionValue: Hashable & Sendable, Content: View>(
+    selection: Binding<Set<SelectionValue>>,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.init(
+      reading: content(), by: ListContentReader(selecting: SelectionValue.self),
+      selection: .multiple(selection))
+  }
+
+  private init(reading content: any View, by reader: ListContentReader, selection: ListSelection?) {
+    var reader = reader
+    reader.read(content, path: [])
+    self.init(
+      reader.rows, id: \.key, selection: selection, selectionValue: { $0.selectionValue },
+      rowContent: { $0.view })
   }
 }

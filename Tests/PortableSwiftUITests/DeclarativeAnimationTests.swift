@@ -737,7 +737,7 @@ private struct ProbeField: CustomPrimitiveView {
     let model = MotionModel()
     let stage = Stage(model) { model in
       let opacity = model.opacity
-      List(0..<1000, id: \.self, rowHeight: 50) { _ in RedView().opacity(opacity) }
+      VirtualizedList(0..<1000, id: \.self, rowHeight: 50) { _ in RedView().opacity(opacity) }
     }
     withAnimation(oneSecond) { model.opacity = 1 }
     #expect(Set(stage.opacities(at: 0)) == [0])

@@ -911,7 +911,7 @@ extension ViewGraph {
   }
 }
 
-/// A row of a `List` that measures its rows, as measured and built in one layout pass: `content` is laid out at
+/// A row of a `VirtualizedList` that measures its rows, as measured and built in one layout pass: `content` is laid out at
 /// its index's turn, and `bindings`, `transparent` and `nestedLists` are what `buildLayoutNodes` collected for it.
 private struct MeasuredRow {
   let content: LayoutNode

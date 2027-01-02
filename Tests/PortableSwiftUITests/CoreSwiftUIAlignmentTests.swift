@@ -281,7 +281,7 @@ private let surfaceSize = Size(width: 100, height: 200)
     let graph = ViewGraph()
     let surface = graph.addSurface(
       tagStack {
-        List(0..<2, rowHeight: 10) { row in
+        VirtualizedList(0..<2, rowHeight: 10) { row in
           cell(row == 0 ? .green : .blue)
         }
         .layoutValue(key: TagKey.self, value: 2)

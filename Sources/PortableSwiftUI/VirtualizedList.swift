@@ -1,4 +1,4 @@
-/// Where a virtualized `List` takes the height of each of its rows from.
+/// Where a `VirtualizedList` takes the height of each of its rows from.
 @MainActor
 internal enum VirtualListGeometry {
   /// Every row is `VirtualListLayout.rowHeight` tall.
@@ -79,7 +79,9 @@ internal struct VirtualListContainerLayout: Layout, Hashable, Sendable {
 /// Offscreen rows are unmounted immediately via `finalizeChildren`, discarding their `@State` and keeping mounted
 /// node count strictly bounded by O(visible + 2 * overscan).
 @MainActor
-public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View>: View {
+public struct VirtualizedList<
+  Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View
+>: View {
   public var data: Data
   /// The one height of every row; `nil` for rows as tall as their content measures.
   public var rowHeight: Double?
@@ -103,7 +105,7 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
   ) {
     if let rowHeight, let estimatedRowHeight {
       fatalError(
-        "PortableSwiftUI: List takes rowHeight: for rows of one height or estimatedRowHeight: for rows measured at their content's height, not both (rowHeight: \(rowHeight), estimatedRowHeight: \(estimatedRowHeight)); keep the one the rows need and drop the other."
+        "PortableSwiftUI: VirtualizedList takes rowHeight: for rows of one height or estimatedRowHeight: for rows measured at their content's height, not both (rowHeight: \(rowHeight), estimatedRowHeight: \(estimatedRowHeight)); keep the one the rows need and drop the other."
       )
     }
     self.data = data
@@ -117,11 +119,11 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
   }
 
   public var body: Never {
-    fatalError("PortableSwiftUI: List is a primitive view and has no body.")
+    fatalError("PortableSwiftUI: VirtualizedList is a primitive view and has no body.")
   }
 }
 
-extension List where Data.Element: Identifiable, Data.Element.ID == ID {
+extension VirtualizedList where Data.Element: Identifiable, Data.Element.ID == ID {
   public init(
     _ data: Data,
     rowHeight: Double? = nil,
@@ -143,7 +145,7 @@ extension List where Data.Element: Identifiable, Data.Element.ID == ID {
   }
 }
 
-extension List where Data == Range<Int>, ID == Int {
+extension VirtualizedList where Data == Range<Int>, ID == Int {
   public init(
     _ data: Range<Int>,
     rowHeight: Double? = nil,
@@ -165,7 +167,7 @@ extension List where Data == Range<Int>, ID == Int {
   }
 }
 
-extension List: GraphReconcilable {
+extension VirtualizedList: GraphReconcilable {
   internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
     let collection = data
     let getID = idForElement
@@ -228,7 +230,7 @@ extension List: GraphReconcilable {
     let resolvedEstimate = estimatedRowHeight ?? environment.defaultMinListRowHeight ?? 28
     guard resolvedEstimate.isFinite && resolvedEstimate > 0 else {
       fatalError(
-        "PortableSwiftUI: a List without rowHeight: starts every row at estimatedRowHeight, else EnvironmentValues.defaultMinListRowHeight, else 28, and \(resolvedEstimate) is not finite and positive; pass estimatedRowHeight: or defaultMinListRowHeight greater than 0."
+        "PortableSwiftUI: a VirtualizedList without rowHeight: starts every row at estimatedRowHeight, else EnvironmentValues.defaultMinListRowHeight, else 28, and \(resolvedEstimate) is not finite and positive; pass estimatedRowHeight: or defaultMinListRowHeight greater than 0."
       )
     }
     let heights = node.stateStorage(at: 0, in: graph) {
@@ -250,7 +252,7 @@ extension List: GraphReconcilable {
 }
 
 extension ViewGraph {
-  /// The layout of every `List` mounted in `surfaceID` that measures its rows, in tree order, holding what each
+  /// The layout of every `VirtualizedList` mounted in `surfaceID` that measures its rows, in tree order, holding what each
   /// has measured up to the last layout pass.
   public func variableHeightListLayouts(for surfaceID: SurfaceID)
     -> [VariableHeightVirtualListLayout]
@@ -272,4 +274,62 @@ extension ViewGraph {
       collectVariableHeightListLayouts(from: child, into: &layouts)
     }
   }
+}
+
+// MARK: - Reading the static content of a list
+
+/// A `ForEach` as a list reads its rows by value: one element at a time, so that a list over it builds the views of
+/// the rows it mounts alone.
+@MainActor
+package protocol ForEachRowAccess {
+  var forEachRowCount: Int { get }
+  /// The id of the element `offset` elements after the first.
+  func forEachRowID(at offset: Int) -> any Hashable & Sendable
+  /// The view the `ForEach` makes of the element `offset` elements after the first.
+  func forEachRowView(at offset: Int) -> any View
+}
+
+extension ForEach: ForEachRowAccess {
+  package var forEachRowCount: Int { data.count }
+
+  package func forEachRowID(at offset: Int) -> any Hashable & Sendable {
+    idForElement(data[data.index(data.startIndex, offsetBy: offset)])
+  }
+
+  package func forEachRowView(at offset: Int) -> any View {
+    contentForElement(data[data.index(data.startIndex, offsetBy: offset)])
+  }
+}
+
+/// A view tagged with `.tag(_:)`, as a list reads the tag of a row without reading anything of the row's view.
+@MainActor
+package protocol TagValueCarrying {
+  var carriedTag: AnyHashable { get }
+}
+
+extension TagView: TagValueCarrying {
+  package var carriedTag: AnyHashable { AnyHashable(tag) }
+}
+
+/// `view` with the environment changed around it as each of `wrappers`, the outermost first, changes it for its
+/// content: what a modifier around several rows of a list does to each of them.
+@MainActor
+package func viewApplyingEnvironment(
+  of wrappers: [any EnvironmentTransformingView], to view: any View
+) -> AnyView {
+  var result = AnyView(erasing: view)
+  for wrapper in wrappers.reversed() {
+    result = AnyView(
+      erasing: EnvironmentModifierView(content: result) { wrapper.apply(to: &$0) })
+  }
+  return result
+}
+
+/// `view` identified by `id`, as `.id(_:)` identifies one, which `ScrollViewProxy.scrollTo` finds.
+@MainActor
+package func viewIdentified(_ view: AnyView, by id: any Hashable & Sendable) -> AnyView {
+  func identify<ID: Hashable & Sendable>(_ id: ID) -> AnyView {
+    AnyView(erasing: IDView(content: view, id: id))
+  }
+  return identify(id)
 }
