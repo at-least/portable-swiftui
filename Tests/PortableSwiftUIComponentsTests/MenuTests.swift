@@ -110,6 +110,7 @@ private final class MenuLog {
   var taps = 0
   var hasSelection = true
   var extended = true
+  var picked: [String] = []
 }
 
 /// `Menu("Actions")` with an item, and while `log.extended` a separator, a disabled item and a destructive one.
@@ -396,7 +397,7 @@ struct MenuTests {
 
   @Test
   func
-    `contextMenu opens on a secondary press, under the view and centered on it, moved inside the surface, and runs its items`()
+    `contextMenu opens on a secondary press, below it and centered on it, moved inside the surface, and runs its items`()
     throws
   {
     let log = MenuLog()
@@ -414,17 +415,14 @@ struct MenuTests {
     _ = graph.render(surface: surface, in: size)
     #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
 
-    // A secondary press opens the menu under the view, centered on it: "Paste" is 39 pt wide at the default measurer,
-    // so the menu is 39 + 28 pt wide. Under the view it would leave the surface below and over it the surface above,
-    // as the view is 100 pt tall, so it is moved 8 pt inside the bottom edge: two rows and the padding make it 52 pt
-    // tall, from 140.
+    // A secondary press opens the menu 6 pt below the press, centered on it: "Paste" is 39 pt wide at the default
+    // measurer, so the menu is 39 + 28 pt wide, and two rows and the padding make it 52 pt tall.
     _ = graph.sendPointerEvent(
       surface: surface, .down(button: .secondary, position: Point(x: 60, y: 60), timestamp: 0.5))
     _ = graph.render(surface: surface, in: size)
     var tree = try #require(graph.accessibilityTree(for: surface))
     let popover = try #require(findNode("Popover", in: tree))
-    #expect(popover.info.bounds == Rect(x: 96.5, y: 140, width: 67, height: 52))
-    #expect(popover.info.bounds.maxY == size.height - PresentationMetrics.surfaceInset)
+    #expect(popover.info.bounds == Rect(x: 60 - 33.5, y: 66, width: 67, height: 52))
     #expect(popover.children.map(\.info.label) == ["popover", "Copy", "Paste"])
     #expect(popover.children.map(\.info.actions) == [[], [.press, .focus], [.press, .focus]])
     #expect(graph.sendKey(surface: surface, .escape))
@@ -457,7 +455,7 @@ struct MenuTests {
 
   @Test
   func
-    `contextMenu is moved inside the surface at its edges and opens above the view where it would leave it below`()
+    `contextMenu is moved inside the surface at its edges and opens above the press where it would leave it below`()
     throws
   {
     let log = MenuLog()
@@ -481,18 +479,18 @@ struct MenuTests {
         .bounds
     }
 
-    // At the top trailing corner, over 200...260: centered on the view it would leave the surface on the right, so it
-    // is moved 8 pt inside that edge.
+    // At the top trailing corner, pressed at 230: centered on the press it would leave the surface on the right, so
+    // it is moved 8 pt inside that edge, still 6 pt below the press.
     let (trailingGraph, trailingSurface) = mount(.topTrailing)
     let trailing = try open(trailingGraph, surface: trailingSurface, at: Point(x: 230, y: 50))
-    #expect(trailing == Rect(x: 185, y: 106, width: 67, height: 52))
+    #expect(trailing == Rect(x: 185, y: 56, width: 67, height: 52))
     #expect(trailing.maxX == size.width - PresentationMetrics.surfaceInset)
 
-    // At the bottom leading corner, over 100...200 down: it would leave the surface below, so it opens above the view,
+    // At the bottom leading corner, pressed at 30, 150: it would leave the surface below, so it opens above the press,
     // ending 6 pt over it, and moved 8 pt inside the left edge.
     let (leadingGraph, leadingSurface) = mount(.bottomLeading)
     let leading = try open(leadingGraph, surface: leadingSurface, at: Point(x: 30, y: 150))
-    #expect(leading == Rect(x: 8, y: 42, width: 67, height: 52))
+    #expect(leading == Rect(x: 8, y: 92, width: 67, height: 52))
   }
 
   @Test
@@ -863,6 +861,83 @@ struct MenuTests {
   }
 
   @Test
+  func
+    `Menu reads a ForEach as the views of its elements, in order and as the modifiers around them leave them`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Menu("Recent") {
+        Button("Clear") { log.picked.append("Clear") }
+        ForEach(["Cut", "Copy", "Paste"], id: \.self) { title in
+          Button(title) { log.picked.append(title) }
+            .disabled(title == "Copy")
+        }
+        Divider()
+        ForEach(0..<2) { index in Text("Line \(index)") }
+      },
+      environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    try openActionsMenuByKeyboard(graph, surface: surface)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let popover = try #require(findNode("Popover", in: tree))
+    // The items of the ForEach follow the ones before it in the order of the data, a disabled one among them
+    // staying disabled, and the texts of the second one are items that cannot be picked.
+    #expect(
+      popover.children.map(\.info.label)
+        == ["popover", "Clear", "Cut", "Copy", "Paste", "Separator", "Line 0", "Line 1"])
+    #expect(
+      popover.children.map(\.info.actions)
+        == [
+          [], [.press, .focus], [.press, .focus], [], [.press, .focus], [], [], [],
+        ])
+    // The highlight skips the disabled Copy and the texts: End goes to Paste, the last item that can be picked, and
+    // Enter picks it.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .end))
+    let paste = try #require(findNode("Paste", in: tree)).info.bounds
+    #expect(
+      squircleFills(
+        of: SequoiaTheme.light.colors.accent, in: graph.render(surface: surface, in: surfaceSize))
+        == [highlightRect(of: paste)])
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(log.picked == ["Paste"])
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+  }
+
+  @Test
+  func `contextMenu reads a ForEach as the views of its elements, and picking one runs it`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Text("Target").frame(width: 200, height: 100).contextMenu {
+        ForEach(["Copy", "Paste"], id: \.self) { title in
+          Button(title) { log.picked.append(title) }
+        }
+      },
+      environment: themed(.light))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(allLabels(try #require(graph.accessibilityTree(for: surface))) == ["", "Target"])
+    click(
+      graph, surface: surface, button: .secondary, at: Point(x: 120, y: 100))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let popover = try #require(findNode("Popover", in: tree))
+    #expect(popover.children.map(\.info.label) == ["popover", "Copy", "Paste"])
+    #expect(popover.children.map(\.info.actions) == [[], [.press, .focus], [.press, .focus]])
+    click(
+      graph, surface: surface,
+      at: center(of: try #require(findNode("Paste", in: tree)).info.bounds), timestamp: 1)
+    #expect(log.picked == ["Paste"])
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+  }
+
+  @Test
   func `hovering a separator leaves the highlight where it was, and Enter picks the item`()
     throws
   {
@@ -1096,17 +1171,32 @@ struct MenuTests {
 
   @Test
   func
-    `contextMenu opens where the view is drawn under an offset or a scale, outside where it is laid out`()
+    `contextMenu opens where the view is drawn under an offset or a scale, anchored where the press is laid out in it`()
     throws
   {
     let log = MenuLog()
-    // Under an offset: laid out over 80...180 across, drawn over 140...240.
+    let size = Size(width: 260, height: 200)
+    let surfaceBounds = Rect(x: 0, y: 0, width: 260, height: 200)
+    // Where a menu of the size it has opens for a press laid out at `laidOut`, 6 pt below it and centered on it.
+    func frame(laidOut: Point, menuSize: Size) -> Rect {
+      computePopoverFrame(
+        popoverSize: menuSize,
+        anchorFrame: Rect(x: laidOut.x, y: laidOut.y, width: 0, height: 0),
+        arrowEdge: .top,
+        surfaceBounds: surfaceBounds,
+        spacing: PresentationMetrics.popoverSpacing,
+        inset: PresentationMetrics.surfaceInset)
+    }
+
+    // Under an offset: laid out over 80...180 across, drawn over 140...240. Pressed at 230, the press reaches the view
+    // at 170 in its laid-out space; the menu opens from there, as the popover presentation places its anchor by the
+    // laid-out frame of the view.
     let offsetGraph = ViewGraph()
     let offsetSurface = offsetGraph.addSurface(
       Text("Target").frame(width: 100, height: 100).offset(x: 60)
         .contextMenu { Button("Copy") { log.copies += 1 } },
       environment: themed(.light))
-    _ = offsetGraph.render(surface: offsetSurface, in: Size(width: 260, height: 200))
+    _ = offsetGraph.render(surface: offsetSurface, in: size)
     #expect(
       allLabels(try #require(offsetGraph.accessibilityTree(for: offsetSurface)))
         == ["", "Target"])
@@ -1114,24 +1204,112 @@ struct MenuTests {
       surface: offsetSurface,
       .down(button: .secondary, position: Point(x: 230, y: 100), timestamp: 0)
     )
-    _ = offsetGraph.render(surface: offsetSurface, in: Size(width: 260, height: 200))
-    #expect(hasNode("Popover", in: offsetGraph.accessibilityTree(for: offsetSurface)))
+    _ = offsetGraph.render(surface: offsetSurface, in: size)
+    let offsetTree = try #require(offsetGraph.accessibilityTree(for: offsetSurface))
+    let offsetPopover = try #require(findNode("Popover", in: offsetTree)).info.bounds
+    #expect(
+      sameRect(
+        offsetPopover, frame(laidOut: Point(x: 170, y: 100), menuSize: offsetPopover.size)))
+    #expect(offsetPopover.y == 100 + PresentationMetrics.popoverSpacing)
 
-    // Under a scale: laid out over 80...180, drawn over 55...205.
+    // Under a scale: laid out over 80...180, drawn over 55...205. Pressed at 200, 70 pt right of the center the view
+    // is scaled around, the press is at 130 + 70 / 1.5 = 176.67 in its laid-out space, where the menu opens.
     let scaleGraph = ViewGraph()
     let scaleSurface = scaleGraph.addSurface(
       Text("Target").frame(width: 100, height: 100).scaleEffect(1.5)
         .contextMenu { Button("Copy") { log.copies += 1 } },
       environment: themed(.light))
-    _ = scaleGraph.render(surface: scaleSurface, in: Size(width: 260, height: 200))
+    _ = scaleGraph.render(surface: scaleSurface, in: size)
     _ = scaleGraph.sendPointerEvent(
       surface: scaleSurface,
       .down(button: .secondary, position: Point(x: 200, y: 100), timestamp: 0)
     )
-    _ = scaleGraph.render(surface: scaleSurface, in: Size(width: 260, height: 200))
-    #expect(hasNode("Popover", in: scaleGraph.accessibilityTree(for: scaleSurface)))
+    _ = scaleGraph.render(surface: scaleSurface, in: size)
+    let scaleTree = try #require(scaleGraph.accessibilityTree(for: scaleSurface))
+    let scalePopover = try #require(findNode("Popover", in: scaleTree)).info.bounds
+    #expect(
+      sameRect(
+        scalePopover,
+        frame(laidOut: Point(x: 130 + 70 / 1.5, y: 100), menuSize: scalePopover.size)))
     #expect(log.copies == 0)
   }
+
+  @Test
+  func
+    `contextMenu opens anchored at the press: below it and centered on it, moved inside the surface, and above it near the bottom`()
+    throws
+  {
+    let log = MenuLog()
+    let graph = ViewGraph()
+    // A target 300 x 150 pt in a 320 x 200 surface, with a menu of two items.
+    let size = Size(width: 320, height: 200)
+    let surface = graph.addSurface(
+      Text("Target").frame(width: 300, height: 150).padding(10).contextMenu {
+        Button("Copy") { log.picked.append("Copy") }
+        Button("Paste") { log.picked.append("Paste") }
+      },
+      environment: themed(.light))
+    _ = graph.render(surface: surface, in: size)
+
+    /// The frame of the menu a secondary press at `point` of the surface opens, which stays open.
+    @MainActor
+    func menuOpened(at point: Point) throws -> Rect {
+      click(graph, surface: surface, button: .secondary, at: point)
+      _ = graph.render(surface: surface, in: size)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      return try #require(findNode("Popover", in: tree)).info.bounds
+    }
+    func closes() {
+      #expect(graph.sendKey(surface: surface, .escape))
+      #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+    }
+    func menu(at origin: Point, _ size: Size) -> Rect {
+      Rect(x: origin.x, y: origin.y, width: size.width, height: size.height)
+    }
+
+    // In the middle of the target, the menu lies 6 pt below the press, centered on it. "Paste" is 39 pt wide at the
+    // default measurer, so the menu is 39 + 28 pt wide, and two rows and the padding make it 52 pt tall.
+    let middle = try menuOpened(at: Point(x: 160, y: 100))
+    let menuSize = middle.size
+    #expect(menuSize == Size(width: 39 + 28, height: 52))
+    #expect(
+      sameRect(middle, menu(at: Point(x: 160 - menuSize.width / 2, y: 106), menuSize)))
+    closes()
+
+    // Near an edge of the surface it is moved inside it, 8 pt from the edge, and still anchored on the other axis.
+    let leading = try menuOpened(at: Point(x: 20, y: 60))
+    #expect(sameRect(leading, menu(at: Point(x: 8, y: 60 + 6), menuSize)))
+    closes()
+    let trailing = try menuOpened(at: Point(x: 300, y: 100))
+    #expect(
+      sameRect(trailing, menu(at: Point(x: 320 - 8 - menuSize.width, y: 106), menuSize)))
+    closes()
+
+    // Near the bottom of the target, which ends at 175, where the menu would leave the surface below the press, it
+    // opens above the press, 6 pt over it.
+    let above = try menuOpened(at: Point(x: 200, y: 170))
+    #expect(
+      sameRect(
+        above, menu(at: Point(x: 200 - menuSize.width / 2, y: 170 - 6 - menuSize.height), menuSize))
+    )
+    closes()
+
+    // The menu is the same as any context menu's: an item picked runs its action.
+    _ = try menuOpened(at: Point(x: 160, y: 100))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    click(
+      graph, surface: surface,
+      at: center(of: try #require(findNode("Paste", in: tree)).info.bounds), timestamp: 1)
+    #expect(log.picked == ["Paste"])
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(!hasNode("Popover", in: graph.accessibilityTree(for: surface)))
+  }
+}
+
+/// Whether two rectangles are the same to within a rounding error of their computation.
+private func sameRect(_ a: Rect, _ b: Rect) -> Bool {
+  abs(a.x - b.x) < 1e-9 && abs(a.y - b.y) < 1e-9 && abs(a.width - b.width) < 1e-9
+    && abs(a.height - b.height) < 1e-9
 }
 
 /// How many titles a `CountingMeasurer` was asked to measure.
@@ -1151,7 +1329,7 @@ private struct CountingMeasurer: TextMeasurer {
 }
 
 /// `count` buttons titled "Item 0", "Item 1"…, each reading its index, in a tree of `Group`s and `if`s that a menu
-/// reads through: a `ForEach` is not read by a menu.
+/// reads through.
 @MainActor
 private struct ManyButtons: View {
   var range: Range<Int>

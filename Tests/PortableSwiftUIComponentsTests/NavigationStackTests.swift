@@ -718,7 +718,8 @@ struct NavigationStackTests {
       })
     _ = graph.render(surface: surface, in: stackSize)
 
-    // Into the destination: its own site for Other shows the page for a value of that type.
+    // Into the destination: its own site for Other shows the page for a value of that type in place of the whole
+    // page, as a site on the page's root would: nothing of the page it was declared in stays beside it.
     click(
       graph, surface: surface,
       try requireNode("Open A", tree: graph.accessibilityTree(for: surface)))
@@ -729,11 +730,16 @@ struct NavigationStackTests {
       try requireNode("Inner other", tree: graph.accessibilityTree(for: surface)),
       timestamp: 1)
     _ = graph.render(surface: surface, in: stackSize)
-    #expect(hasNode("Other 7", in: graph.accessibilityTree(for: surface)))
+    let otherTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Other 7", in: otherTree))
+    #expect(!hasNode("Outer detail A", in: otherTree), "the page is replaced whole")
+    #expect(!hasNode("Inner other", in: otherTree))
+    #expect(hasNode("Back", in: otherTree))
     click(
-      graph, surface: surface, try requireNode("Back", tree: graph.accessibilityTree(for: surface)),
+      graph, surface: surface, try requireNode("Back", tree: otherTree),
       timestamp: 2)
     _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Outer detail A", in: graph.accessibilityTree(for: surface)))
 
     // A value of Item pushed from inside the destination is shown by the site closest to the root of the stack.
     click(
@@ -970,6 +976,90 @@ struct NavigationStackTests {
   }
 
   // MARK: Bar
+
+  @Test
+  func
+    `a destination declared inside a page shows the page of its entry whole, which leaves and comes back mounted anew`()
+    throws
+  {
+    let log = PageLog()
+    let graph = ViewGraph()
+    // The page for an Item declares, on a view inside it, the destination for Other: a page of folders that counts
+    // its own state, and a page for Other.
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open A", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            VStack(alignment: .leading, spacing: 4) {
+              NavigationLink("Open other", value: Other(id: 7))
+                .navigationDestination(for: Other.self) { other in
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text("Other page \(other.id)")
+                    NavigationLink("Deeper item", value: Item(name: "A9"))
+                  }
+                  .onAppear { log.appeared.append("Other \(other.id)") }
+                  .onDisappear { log.disappeared.append("Other \(other.id)") }
+                }
+              FolderPage(folder: item.name, log: log)
+            }
+          }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    // The root shows the link alone; the page for A, with the destination for Other declared inside it, comes on
+    // the push.
+    #expect(log.appeared == [])
+    click(
+      graph, surface: surface,
+      try requireNode("Open A", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(log.appeared == ["A"])
+    click(
+      graph, surface: surface,
+      try requireNode("Increment A", tree: graph.accessibilityTree(for: surface)), timestamp: 0.5)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Folder A count 1", in: graph.accessibilityTree(for: surface)))
+
+    // The page for Other replaces the page that declared it whole, and that page disappears with its state.
+    click(
+      graph, surface: surface,
+      try requireNode("Open other", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    _ = graph.render(surface: surface, in: stackSize)
+    let otherTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Other page 7", in: otherTree))
+    #expect(!hasNode("Folder A count 1", in: otherTree))
+    #expect(!hasNode("Open other", in: otherTree))
+    #expect(hasNode("Back", in: otherTree))
+    #expect(log.appeared == ["A", "Other 7"])
+    #expect(log.disappeared == ["A"])
+
+    // An Item pushed from inside that page is shown by the site on the root, the one closest to it, as a page of its
+    // own; back from it, the page for Other is shown again, mounted anew, and back once more, the page that declared
+    // it, mounted anew too: its count starts over.
+    click(
+      graph, surface: surface,
+      try requireNode("Deeper item", tree: otherTree), timestamp: 2)
+    _ = graph.render(surface: surface, in: stackSize)
+    let itemTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Folder A9 count 0", in: itemTree))
+    #expect(!hasNode("Other page 7", in: itemTree))
+    click(graph, surface: surface, try requireNode("Back", tree: itemTree), timestamp: 3)
+    _ = graph.render(surface: surface, in: stackSize)
+    let backOther = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Other page 7", in: backOther))
+    #expect(!hasNode("Folder A count", in: backOther))
+    #expect(log.appeared == ["A", "Other 7", "A9", "Other 7"])
+    click(graph, surface: surface, try requireNode("Back", tree: backOther), timestamp: 4)
+    _ = graph.render(surface: surface, in: stackSize)
+    let backA = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Folder A count 0", in: backA))
+    #expect(hasNode("Open other", in: backA))
+    #expect(log.appeared == ["A", "Other 7", "A9", "Other 7", "A"])
+    #expect(log.disappeared == ["A", "Other 7", "A9", "Other 7"])
+    // The page that declared the destination is back: its link pushes again.
+    click(graph, surface: surface, try requireNode("Open other", tree: backA), timestamp: 5)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Other page 7", in: graph.accessibilityTree(for: surface)))
+  }
 
   @Test func `a destination gone from a page shown again no longer answers`() throws {
     let model = ConditionalModel()

@@ -3,7 +3,10 @@ public import PortableSwiftUI
 /// A macOS 15 Sequoia switch or checkbox that shows `isOn` and flips it when clicked, or pressed with Space or
 /// Return while it has the keyboard focus.
 ///
-/// How it looks comes from `toggleStyle(_:)` in its environment, `.switch` where none is set.
+/// How it looks comes from `toggleStyle(_:)` in its environment, `.switch` where none is set. The thumb of a switch
+/// slides from where it is to the end `isOn` names as the binding changes, by `ToggleThumbAnimation`; a checkbox
+/// changes at once, as macOS 15.7.7 draws no slide in it. A toggle mounts at rest, its thumb at that end, and rests
+/// again once the thumb arrives.
 ///
 /// A label that is one `Text` is drawn by `SequoiaToggleRenderer` beside the indicator in one
 /// place: before a switch, after a checkbox. A label of any other view is laid out the same way,
@@ -22,6 +25,9 @@ public struct Toggle<Label: View>: View {
   }
 
   public var body: some View {
+    // Read here, under observation, so that a value held by an observed model marks this view as the binding
+    // changes and the view is reconciled: its thumb then slides, by `ToggleThumbAnimation`, from where it is.
+    let _ = isOn.wrappedValue
     if let text = label as? Text {
       TitleToggle(title: text.content, isOn: isOn)
     } else if toggleStyle == .switch {
@@ -49,8 +55,45 @@ extension Toggle where Label == Text {
   }
 }
 
+/// How the thumb of a switch moves: a track of the primitive's own, which `reconcileAnimations(in:)` starts from the
+/// value the track had, the thumb where it is, to the end `isOn` names where the two differ, and leaves alone where
+/// they agree. Mounted, the track takes the end `isOn` names as its value without running, so that the first change
+/// sets out from there and a toggle at rest never ticks; a reconcile while the thumb is on its way for another reason
+/// starts the track over from where the thumb is then, which costs the spring its velocity. A switch changed to a
+/// checkbox loses its track. The thumb is drawn from the track's value where the node has one, by `thumbProgress(in:)`,
+/// and else where `SequoiaToggleRenderer` puts it for `isOn`. The spring is the value chosen for it, not one measured in
+/// the macOS 15 Tart VM.
+@MainActor
+public enum ToggleThumbAnimation {
+  /// The key of the track of the thumb under the toggle's node, whose value `PrimitiveInteractionState.animationValues`
+  /// holds for the toggle under `AnimationTrackID(track)`.
+  public static let track = "thumb"
+  /// The spring the thumb slides with.
+  public static let animation = Animation.smooth(duration: 0.25)
+
+  /// Starts, keeps or ends the track of the thumb of a toggle bound to `isOn`, drawn as `style`.
+  static func reconcile(
+    isOn: Binding<Bool>, style: SequoiaToggleStyle, in context: PrimitiveAnimationContext
+  ) {
+    guard style == .switch else {
+      context.cancel(key: track)
+      return
+    }
+    let target: Double = isOn.wrappedValue ? 1 : 0
+    guard context.value(for: track) != target else { return }
+    context.start(
+      key: track, from: context.value(for: track) ?? target, to: target, animation: animation)
+  }
+
+  /// The progress of the thumb to draw with, `0` off and `1` on: the track's value where the node has one, else `nil`,
+  /// which leaves the thumb at the end `isOn` names.
+  static func thumbProgress(in interaction: PrimitiveInteractionState) -> Double? {
+    interaction.animationValues[AnimationTrackID(track)]
+  }
+}
+
 /// The toggle whose label is one `Text`: `SequoiaToggleRenderer` draws the indicator and the title beside it in one
-/// place. The golden images of the controls are of this drawing.
+/// place. The golden images of the controls are of this drawing, at rest.
 @MainActor
 struct TitleToggle: CustomPrimitiveView {
   var title: String
@@ -119,6 +162,10 @@ struct TitleToggle: CustomPrimitiveView {
     return true
   }
 
+  func reconcileAnimations(in context: PrimitiveAnimationContext) {
+    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, in: context)
+  }
+
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
@@ -128,7 +175,7 @@ struct TitleToggle: CustomPrimitiveView {
       label: title,
       isOn: isOn.wrappedValue,
       style: toggleStyle,
-      thumbProgress: nil,
+      thumbProgress: ToggleThumbAnimation.thumbProgress(in: interaction),
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
@@ -138,7 +185,8 @@ struct TitleToggle: CustomPrimitiveView {
 }
 
 /// The indicator of a toggle around a label of any other view: the switch or the checkbox alone, as
-/// `SequoiaToggleRenderer` draws it with no title. It takes the pointer and the keys for the toggle.
+/// `SequoiaToggleRenderer` draws it with no title, its thumb sliding as `ToggleThumbAnimation` says. It takes the
+/// pointer and the keys for the toggle.
 @MainActor
 struct ToggleIndicator: CustomPrimitiveView {
   var isOn: Binding<Bool>
@@ -187,6 +235,10 @@ struct ToggleIndicator: CustomPrimitiveView {
     return true
   }
 
+  func reconcileAnimations(in context: PrimitiveAnimationContext) {
+    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, in: context)
+  }
+
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
@@ -196,7 +248,7 @@ struct ToggleIndicator: CustomPrimitiveView {
       label: "",
       isOn: isOn.wrappedValue,
       style: toggleStyle,
-      thumbProgress: nil,
+      thumbProgress: ToggleThumbAnimation.thumbProgress(in: interaction),
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,

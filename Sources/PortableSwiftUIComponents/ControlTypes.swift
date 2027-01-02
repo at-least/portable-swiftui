@@ -118,36 +118,6 @@ public struct RenderedControl: Hashable, Sendable {
   }
 }
 
-/// What a `ButtonStyle` is given for one button: the button's `label`, its `role`, and whether it `isPressed`, which
-/// is so from the press on it to the release, and again while a held pointer is dragged back over it.
-///
-/// A style of your own is generic over the label it is given, as the label is a view of any type: `struct
-/// PromptStyle<Label: View>: ButtonStyle`. The built-in styles, `SequoiaButtonStyle`, are set on any view and reach
-/// the buttons inside it through the environment; a style of your own is set on the `Button` itself, as
-/// `Button.buttonStyle(_:)` says.
-@MainActor
-public struct ButtonStyleConfiguration<Label: View> {
-  public var label: Label
-  public var role: ButtonRole?
-  public var isPressed: Bool
-
-  public init(label: Label, role: ButtonRole?, isPressed: Bool) {
-    self.label = label
-    self.role = role
-    self.isPressed = isPressed
-  }
-}
-
-/// A style of your own for `Button` views: the views `makeBody(configuration:)` returns are the button, drawn over
-/// the button's frame; the frame takes the pointer and the keys for it and runs its action, as `Button`'s own label
-/// does. `makeBody` is called again as the button is pressed and released, with `isPressed` as it is then.
-@MainActor
-public protocol ButtonStyle<Label> {
-  associatedtype Label: View
-  associatedtype Body: View
-  @ViewBuilder @MainActor func makeBody(configuration: ButtonStyleConfiguration<Label>) -> Body
-}
-
 /// Linearly interpolates two sRGB colors by `t` clamped to `0...1`.
 package func blendColors(_ a: Color, _ b: Color, t: Double) -> Color {
   let clamped = min(1, max(0, t))

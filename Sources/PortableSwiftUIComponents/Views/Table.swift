@@ -209,17 +209,17 @@ extension TableColumnWidth {
   }
 }
 
-/// One column of a `Table` of rows of `RowValue`: a title for its header, the `Text` each of its cells shows, and how
+/// One column of a `Table` of rows of `RowValue`: a title for its header, the view each of its cells shows, and how
 /// wide it is.
 ///
 /// A column made with `value:` shows the property's string in each cell and is sortable by it: clicking its header
 /// sorts the table by that property, or by the `Comparable` property `sortUsing:` names instead. A column made with a
-/// `content:` closure is not sortable. The width is `.range(min: nil, ideal: nil, max: nil)`, sharing what the other
-/// columns leave, until `width(_:)` or `width(min:ideal:max:)` sets it.
+/// `content:` closure shows what it builds for a row, a view of any type, and is not sortable. The width is
+/// `.range(min: nil, ideal: nil, max: nil)`, sharing what the other columns leave, until `width(_:)` or
+/// `width(min:ideal:max:)` sets it.
 ///
-/// A cell shows a `Text` in this version of the library, so the `content:` closure returns one: the columns of a table
-/// are erased into `[AnyTableColumn]`, and a view of a type erased to `any View` cannot be mounted into a view graph
-/// yet, as `PortableSwiftUI` has no type-erasing view.
+/// The columns of a table are erased into `[AnyTableColumn]`, which holds each cell's view as an `AnyView`: a cell
+/// keeps its `@State` across the updates that build a view of the same type, as `AnyView` does.
 public struct TableColumn<RowValue, Content: View>: Sendable {
   public var title: String
   public var width: TableColumnWidth
@@ -246,11 +246,11 @@ public struct TableColumn<RowValue, Content: View>: Sendable {
     self.sortComparator = KeyPathComparator(sortKeyPath)
   }
 
-  /// Creates a column of `title` whose cell for a row is `content(row)`, a `Text`. It is not sortable.
+  /// Creates a column of `title` whose cell for a row is `content(row)`, a view of any type. It is not sortable.
   public init(
     _ title: String,
     @ViewBuilder content: @escaping @MainActor (RowValue) -> Content
-  ) where Content == Text {
+  ) {
     self.title = title
     self.width = .range(min: nil, ideal: nil, max: nil)
     self.content = content
@@ -274,21 +274,21 @@ public struct TableColumn<RowValue, Content: View>: Sendable {
 }
 
 /// A column of a `Table` of rows of `RowValue` whose content's type is erased: what `TableColumnBuilder` makes of
-/// each `TableColumn` of the columns block, and what the table lays out and draws. Its cells are `Text` views, as
-/// `TableColumn` says.
+/// each `TableColumn` of the columns block, and what the table lays out and draws. Its cells are the views the column
+/// builds for a row, each held in an `AnyView`.
 public struct AnyTableColumn<RowValue>: Sendable {
   public var title: String
   public var width: TableColumnWidth
   /// The comparator a click on the header sorts by, or `nil` for a column that is not sortable.
   public var sortComparator: KeyPathComparator<RowValue>?
-  let makeContent: @MainActor (RowValue) -> Text
+  let makeContent: @MainActor (RowValue) -> AnyView
 
-  init(_ column: TableColumn<RowValue, Text>) {
+  init<Content: View>(_ column: TableColumn<RowValue, Content>) {
     self.title = column.title
     self.width = column.width
     self.sortComparator = column.sortComparator
     let content = column.content
-    self.makeContent = { content($0) }
+    self.makeContent = { AnyView(content($0)) }
   }
 }
 
@@ -296,8 +296,8 @@ public struct AnyTableColumn<RowValue>: Sendable {
 /// is built with, in the order written.
 @resultBuilder
 public struct TableColumnBuilder<RowValue>: Sendable {
-  public static func buildExpression(
-    _ column: TableColumn<RowValue, Text>
+  public static func buildExpression<Content: View>(
+    _ column: TableColumn<RowValue, Content>
   ) -> AnyTableColumn<RowValue> {
     AnyTableColumn(column)
   }

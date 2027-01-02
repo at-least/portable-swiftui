@@ -765,6 +765,134 @@ struct TableTests {
     #expect(row1.children.map(\.info.bounds.x) == [6, 166])
     #expect(try requireNode("Row 2", tree: tree).info.value == nil)
   }
+
+  // MARK: - Cells of any view
+
+  @Test
+  func
+    `a column's cell is any view, laid out under its header and keeping its state across updates of the table`()
+    throws
+  {
+    var edits: [Int] = []
+    let graph = ViewGraph()
+    let size = Size(width: 400, height: 240)
+    var selection: Int? = nil
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    func table() -> some View {
+      Table(people, selection: binding) {
+        TableColumn("Name", value: \.name).width(120)
+        TableColumn("Person") { person in
+          HStack(spacing: 4) {
+            Image(systemName: "person")
+            Text(person.name)
+            Button("Edit") { edits.append(person.id) }
+            CountingCell()
+          }
+        }
+      }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    // The cell is the row of the views the closure builds, under the header of its column and inset from its edge:
+    // the symbol, the text, a button that is one to assistive technology, and the counting cell; the Text cells of
+    // the first column are where they were.
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let person = try requireNode("Person", tree: tree)
+    #expect(person.info.bounds == Rect(x: 120, y: 0, width: 280, height: 28))
+    let row0 = try requireNode("Row 0", tree: tree)
+    let symbol = try requireNode("person", tree: row0)
+    #expect(symbol.info.bounds.x == 120 + 6)
+    #expect(symbol.info.bounds.size == Size(width: 14, height: 14))
+    // The Name column's own "Cara" comes first under the row; the cell's text is the one past its column.
+    let text = try #require(
+      row0.children.first { $0.info.label == "Cara" && $0.info.bounds.x > 120 })
+    #expect(text.info.bounds.x == symbol.info.bounds.maxX + 4)
+    #expect(abs(center(of: symbol.info.bounds).y - rowCenterY(0)) < 1e-9)
+    #expect(abs(center(of: text.info.bounds).y - rowCenterY(0)) < 1e-9)
+    let edit = try #require(row0.children.first { $0.info.label == "Edit" })
+    #expect(edit.info.role == .button)
+    #expect(edit.info.bounds.x == text.info.bounds.maxX + 4)
+    #expect(edit.info.bounds.height == 20)
+    let count = try #require(row0.children.first { $0.info.label == "Count 0" })
+    #expect(count.info.bounds.x == edit.info.bounds.maxX + 4)
+    // Nothing of the cell is drawn in the header, and the symbol is drawn where its node is, in the row's color.
+    #expect(
+      opsContain(
+        SystemIcons.drawOps(
+          for: "person", in: symbol.info.bounds, color: SequoiaTheme.light.colors.labelPrimary),
+        in: graph.drawOps(for: surface)))
+
+    // The button and the counting cell keep their state across an update of the table that builds the same views.
+    click(graph, surface: surface, at: center(of: edit.info.bounds), timestamp: 0)
+    #expect(edits == [3])
+    let increment = try #require(row0.children.first { $0.info.label == "Count 0" })
+    click(graph, surface: surface, at: center(of: increment.info.bounds), timestamp: 1)
+    selection = 3
+    graph.updateSurface(surface, with: table())
+    _ = graph.render(surface: surface, in: size)
+    let updated = try requireNode("Row 0", tree: graph.accessibilityTree(for: surface))
+    #expect(updated.info.value == "selected")
+    #expect(hasNode("Count 1", in: updated), "the cell's state survives the update")
+    #expect(updated.children.map(\.info.label) == ["Cara", "person", "Cara", "Edit", "Count 1"])
+    click(
+      graph, surface: surface,
+      at: center(of: try requireNode("Edit", tree: updated).info.bounds), timestamp: 2)
+    #expect(edits == [3, 3])
+  }
+
+  @Test
+  func `a table of 10,000 rows of cells of several views mounts only the rows of the viewport`()
+    throws
+  {
+    let graph = ViewGraph()
+    let rows = (0..<10_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    let surface = graph.addSurface(
+      Table(rows) {
+        TableColumn("Person") { person in
+          HStack(spacing: 4) {
+            Image(systemName: "person")
+            Text(person.name)
+            Button("Edit") {}
+          }
+        }
+      })
+    _ = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    var numbers: Set<Int> = []
+    for node in nodes(labeled: "Row ", in: tree) {
+      numbers.insert(try #require(Int(node.info.label.dropFirst(4))))
+    }
+    #expect(numbers == Set(0...10))
+    #expect(nodes(labeled: "Edit", in: tree).count == 11)
+    #expect(graph.mountedNodeCount(for: surface) < 500)
+  }
+}
+
+/// A cell that counts its presses in `@State` and names itself by the count.
+private struct CountingCell: View {
+  @State private var count = 0
+
+  var body: some View {
+    Button("Count \(count)") { count += 1 }
+  }
+}
+
+private func center(of rect: Rect) -> Point {
+  Point(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
+}
+
+private func hasNode(_ label: String, in node: AccessibilityNode) -> Bool {
+  findAccessibilityNode(label: label, in: node) != nil
+}
+
+private func opsContain(_ run: [DrawOp], in ops: [DrawOp]) -> Bool {
+  guard !run.isEmpty, run.count <= ops.count else { return false }
+  return ops.indices.contains(ops.count - run.count)
+    && (0...(ops.count - run.count)).contains { start in
+      ops[start..<(start + run.count)].elementsEqual(run)
+    }
 }
 
 extension Person {

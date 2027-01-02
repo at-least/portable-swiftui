@@ -60,11 +60,12 @@ enum DialogKind {
 /// confirmation dialog is shown as its `titleVisibility` says.
 ///
 /// `actions` is read by `MenuContentReader`, as the content of a `Menu` is: a `Button` titled by one `Text` is a
-/// button, keeping its role and its `.disabled(_:)`, and a `Group`, an `if`, an optional, a `TupleView` and the modifiers
-/// around them are looked through; a `Text` is a button that cannot be pressed, as it is in a menu, and a `Divider` is
-/// refused, as the actions of a dialog hold buttons alone. Where there is no button, one titled "OK" is shown, prominent.
-/// Picking a button, by a click or by Space or Return on it, dismisses the dialog through `EnvironmentValues.dismiss`
-/// and then runs the button's action. Escape, the focus trap and a press on the scrim are the sheet's.
+/// button, keeping its role and its `.disabled(_:)`, and a `Group`, an `if`, an optional, a `TupleView`, a `ForEach`
+/// and the modifiers around them are looked through; a `Text` is a button that cannot be pressed, as it is in a menu,
+/// and a `Divider` is refused, as the actions of a dialog hold buttons alone. Where there is no button, one titled "OK"
+/// is shown, prominent. Picking a button, by a click or by Space or Return on it, dismisses the dialog through
+/// `EnvironmentValues.dismiss` and then runs the button's action. Escape, the focus trap and a press on the scrim are
+/// the sheet's.
 ///
 /// A `.sheet` presenting the card draws its scrim and no card of its own, as the card is a `PresentationChromeView`.
 @MainActor
@@ -278,18 +279,21 @@ struct AlertDialogButtonsLayout: Layout {
 }
 
 /// Whether `view` lays something out: `EmptyView`, and an optional that is `nil` or holds an `EmptyView`, a `Group`,
-/// an `if`, a `TupleView` or the modifier views around them that show no view that lays anything out, to which the
-/// graph gives no layout node, lay nothing out, and every other view does. They are what the dialog modifiers make where
-/// there is no message, as `data.map(message)` does of a closure that builds nothing, and what `@ViewBuilder` makes of
-/// an `if` that holds no view. The views a view stands aside for are looked through as `wrappingChildren(of:)` finds
-/// them, whatever nests there; the `body` of a view of its own is not read.
+/// an `if`, a `TupleView`, an `AnyView` or the modifier views around them that show no view that lays anything out, to
+/// which the graph gives no layout node, lay nothing out, and every other view does. They are what the dialog modifiers
+/// make where there is no message, as `data.map(message)` does of a closure that builds nothing, and what `@ViewBuilder`
+/// makes of an `if` that holds no view. The views a view stands aside for are looked through as `wrappingChildren(of:)`
+/// finds them, whatever nests there; the `body` of a view of its own is not read.
 @MainActor
 private func laysOutContent(_ view: any View) -> Bool {
   if view is EmptyView {
     return false
   }
   // A view that stands aside for others lays out what they do; any other view lays itself out.
-  guard view is any StructuralContentView || view is any ContentWrappingView else { return true }
+  guard
+    view is any StructuralContentView || view is any ContentWrappingView
+      || view is any AnyContentWrappingView
+  else { return true }
   return wrappingChildren(of: view).contains { laysOutContent($0) }
 }
 
@@ -302,7 +306,8 @@ extension View {
   /// a button dismisses the alert, which sets `isPresented` to false, and runs the button's action; Escape dismisses it
   /// too, `Tab` moves the focus among its buttons alone, and a press on the scrim reaches nothing behind it.
   ///
-  /// `actions` holds `Button` views titled by one `Text`; `DialogCard` says how they are read.
+  /// `actions` holds `Button` views titled by one `Text`, one by one or in a `ForEach`; `DialogCard` says how they are
+  /// read.
   public func alert<A: View, M: View>(
     _ title: String,
     isPresented: Binding<Bool>,
@@ -365,7 +370,8 @@ extension View {
   /// top; where `actions` holds no button, one titled "OK" is shown. A button dismisses the dialog as an alert's does,
   /// and Escape, `Tab` and the scrim behave the same.
   ///
-  /// `actions` holds `Button` views titled by one `Text`; `DialogCard` says how they are read.
+  /// `actions` holds `Button` views titled by one `Text`, one by one or in a `ForEach`; `DialogCard` says how they are
+  /// read.
   public func confirmationDialog<A: View, M: View>(
     _ title: String,
     isPresented: Binding<Bool>,

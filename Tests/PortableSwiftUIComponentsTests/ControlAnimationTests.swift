@@ -1,3 +1,4 @@
+import Observation
 import PortableSwiftUI
 import PortableSwiftUIComponents
 import Testing
@@ -70,13 +71,18 @@ private func toggleDrawOps(
   ).drawOps
 }
 
-/// What controls draw when they mount, and what a track of the surface's `AnimationTicker` moves in
-/// them: a toggle mounts with its thumb at the end `isOn` names and nothing ticking, a progress view
-/// lays out one bar and tells its label and value to assistive technology, and the indeterminate
-/// sweep follows its track's phase.
+/// What controls draw when they mount, and what the tracks they start by `reconcileAnimations(in:)` move in them: a
+/// toggle mounts with its thumb at the end `isOn` names and nothing ticking, and the thumb of a switch slides from
+/// where it is to the end a change names; a progress view lays out one bar and tells its label and value to assistive
+/// technology, and an indeterminate one sweeps or turns by itself from its first tick.
 @MainActor
 @Suite struct ControlAnimationTests {
   private let surfaceSize = Size(width: 240, height: 40)
+
+  /// The progress of the switch's thumb at `elapsed` seconds into its slide.
+  private func thumbProgress(at elapsed: Double) -> Double {
+    ToggleThumbAnimation.animation.evaluate(elapsed: elapsed).progress
+  }
 
   @Test
   func
@@ -143,6 +149,103 @@ private func toggleDrawOps(
 
   @Test
   func
+    `the thumb of a switch slides from where it is to the end isOn names as the binding changes, and rests at each end`()
+    throws
+  {
+    // A switch bound to an observed model, so that a change reconciles the view.
+    let model = SwitchModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Toggle("Auto Save", isOn: Bindable(model).isOn).toggleStyle(.switch))
+    func frame() throws -> [DrawOp] { graph.render(surface: surface, in: surfaceSize) }
+    let off = try frame()
+    let node = try #require(
+      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Auto Save", in: $0) })
+    let bounds = node.info.bounds
+    func drawn(_ thumbProgress: Double?) -> [DrawOp] {
+      toggleDrawOps(
+        label: "Auto Save", isOn: model.isOn, style: .switch, thumbProgress: thumbProgress,
+        frame: bounds)
+    }
+    // At rest, off: nothing ticks and the thumb is at the off end.
+    #expect(off == drawn(nil))
+    #expect(!graph.hasActiveAnimations(for: surface))
+
+    // Turned on: the track starts where the thumb rested, so the frame of the change is the one at rest off, the
+    // accessibility value says on at once, and the surface ticks. The track starts at the first tick: no jump.
+    model.isOn = true
+    #expect(try frame() == off)
+    #expect(graph.hasActiveAnimations(for: surface))
+    #expect(
+      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Auto Save", in: $0) }?.info
+        .value
+        == "on")
+    #expect(graph.tickAnimations(surface: surface, at: 0))
+    #expect(try frame() == off)
+    // An eighth of a second in, the thumb is as far along as the spring is then; at rest on once it arrives.
+    #expect(graph.tickAnimations(surface: surface, at: 0.125))
+    #expect(try frame() == drawn(thumbProgress(at: 0.125)))
+    #expect(graph.hasActiveAnimations(for: surface))
+    #expect(graph.tickAnimations(surface: surface, at: 5))
+    #expect(!graph.hasActiveAnimations(for: surface))
+    let onResting = try frame()
+    #expect(onResting == drawn(nil))
+    #expect(onResting != off)
+
+    // Turned off from rest: the thumb sets out from the on end, the frame of the change being the one at rest on,
+    // and an eighth of a second in it is turned back on, through a plain binding reconciled by hand: the track
+    // restarts from where the thumb is then, and it arrives at on, the frame it had at rest on.
+    model.isOn = false
+    #expect(try frame() == onResting)
+    #expect(graph.hasActiveAnimations(for: surface))
+    #expect(graph.tickAnimations(surface: surface, at: 6))
+    #expect(try frame() == onResting)
+    #expect(graph.tickAnimations(surface: surface, at: 6.125))
+    let out = 1 - thumbProgress(at: 0.125)
+    #expect(try frame() == drawn(out))
+    graph.updateSurface(
+      surface, with: Toggle("Auto Save", isOn: .constant(true)).toggleStyle(.switch))
+    #expect(graph.hasActiveAnimations(for: surface))
+    #expect(
+      graph.render(surface: surface, in: surfaceSize)
+        == toggleDrawOps(
+          label: "Auto Save", isOn: true, style: .switch, thumbProgress: out, frame: bounds))
+    #expect(graph.tickAnimations(surface: surface, at: 6.25))
+    let back = out + (1 - out) * thumbProgress(at: 0.125)
+    #expect(
+      graph.render(surface: surface, in: surfaceSize)
+        == toggleDrawOps(
+          label: "Auto Save", isOn: true, style: .switch, thumbProgress: back, frame: bounds))
+    #expect(graph.tickAnimations(surface: surface, at: 10))
+    #expect(!graph.hasActiveAnimations(for: surface))
+    #expect(graph.render(surface: surface, in: surfaceSize) == onResting)
+  }
+
+  @Test func `a checkbox changes at once: no track starts as its binding changes`()
+    throws
+  {
+    let model = SwitchModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Toggle("Auto Save", isOn: Bindable(model).isOn).toggleStyle(.checkbox))
+    let off = graph.render(surface: surface, in: surfaceSize)
+    let node = try #require(
+      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Auto Save", in: $0) })
+    let bounds = node.info.bounds
+    #expect(
+      off
+        == toggleDrawOps(
+          label: "Auto Save", isOn: false, style: .checkbox, thumbProgress: nil, frame: bounds))
+    model.isOn = true
+    #expect(!graph.hasActiveAnimations(for: surface))
+    #expect(
+      graph.render(surface: surface, in: surfaceSize)
+        == toggleDrawOps(
+          label: "Auto Save", isOn: true, style: .checkbox, thumbProgress: nil, frame: bounds))
+  }
+
+  @Test
+  func
     `ProgressView's initializers lay out one bar and tell its label and value to assistive technology`()
     throws
   {
@@ -175,6 +278,11 @@ private func toggleDrawOps(
       let graph = ViewGraph()
       let surface = graph.addSurface(testCase.view)
       let ops = graph.render(surface: surface, in: surfaceSize)
+      // An indeterminate view sweeps by itself from its first tick, so its surface animates from the mount; a
+      // determinate one rests.
+      #expect(
+        graph.hasActiveAnimations(for: surface) == (testCase.value == "indeterminate"),
+        "\(testCase.spelling): animates at mount where indeterminate")
       let tree = try #require(
         graph.accessibilityTree(for: surface), "\(testCase.spelling) has a tree")
       let node = try #require(
@@ -187,106 +295,132 @@ private func toggleDrawOps(
       #expect(node.info.bounds.width == surfaceSize.width, "\(testCase.spelling): width")
       #expect(node.info.bounds.height == metrics.progressHeight, "\(testCase.spelling): height")
       #expect(!ops.isEmpty, "\(testCase.spelling): draws")
-      #expect(!graph.hasActiveAnimations(for: surface), "\(testCase.spelling): rests at mount")
     }
   }
 
   @Test
   func
-    `an indeterminate ProgressView's sweep waits out of its track at phase 0, crosses its middle at 0.5 and wraps back`()
-    throws
-  {
-    let graph = ViewGraph()
-    let surface = graph.addSurface(ProgressView("Syncing").frame(width: 200, height: 12))
-    _ = graph.render(surface: surface, in: surfaceSize)
-    let node = try #require(
-      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Syncing", in: $0) })
-    #expect(node.info.value == "indeterminate")
-    #expect(node.info.bounds.width == 200)
-    let track = ProgressView.indeterminatePhaseTrackID
-
-    /// The frame at `phase`: a track from `phase` to itself holds it on the surface without animating.
-    func frame(at phase: Double) -> [DrawOp] {
-      graph.startAnimation(
-        surface: surface, id: track, from: phase, to: phase, animation: .linear(duration: 1), at: 0)
-      #expect(!graph.hasActiveAnimations(for: surface))
-      return graph.render(surface: surface, in: surfaceSize)
-    }
-    func indicator(of ops: [DrawOp]) throws -> Rect {
-      try #require(roundedFills(ops).last)
-    }
-
-    let trackRect = try #require(roundedFills(graph.drawOps(for: surface)).first)
-    let resting = frame(at: 0)
-    let waiting = try indicator(of: resting)
-    // Hidden to the left of the track, its right edge where the track begins.
-    #expect(waiting.maxX == trackRect.x)
-    #expect(waiting.height == trackRect.height)
-    let quarter = try indicator(of: frame(at: 0.25))
-    let middle = try indicator(of: frame(at: 0.5))
-    let threeQuarters = try indicator(of: frame(at: 0.75))
-    // Rightwards across the track, the same width all the way, and over its middle at the half.
-    #expect(waiting.x < quarter.x)
-    #expect(quarter.x < middle.x)
-    #expect(middle.x < threeQuarters.x)
-    #expect(waiting.width == quarter.width)
-    #expect(quarter.width == middle.width)
-    #expect(middle.width == threeQuarters.width)
-    #expect(midX(middle) == midX(trackRect))
-    // Phase 1 is phase 0 again, and a phase past 1 or below 0 is its wrap into 0..<1.
-    #expect(frame(at: 1) == resting)
-    #expect(frame(at: 2) == resting)
-    #expect(frame(at: -1) == resting)
-    #expect(frame(at: 1.25) != resting)
-    #expect(frame(at: 1.25) == frame(at: 0.25))
-    #expect(frame(at: -0.75) == frame(at: 0.25))
-    #expect(frame(at: 1.5) == frame(at: 0.5))
-    #expect(frame(at: -0.5) == frame(at: 0.5))
-    #expect(frame(at: -0.25) == frame(at: 0.75))
-  }
-
-  @Test
-  func
-    `an indeterminate ProgressView's track carries its sweep from 0 to 1, and the surface rests once it settles`()
+    `an indeterminate ProgressView sweeps by itself: out of its track at mount, across its middle at the half second and wrapped back at the second`()
     throws
   {
     let graph = ViewGraph()
     let surface = graph.addSurface(ProgressView("Syncing").frame(width: 200, height: 12))
     let resting = graph.render(surface: surface, in: surfaceSize)
+    let node = try #require(
+      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Syncing", in: $0) })
+    #expect(node.info.value == "indeterminate")
+    #expect(node.info.bounds.width == 200)
     let trackRect = try #require(roundedFills(resting).first)
 
-    graph.startAnimation(
-      surface: surface, id: ProgressView.indeterminatePhaseTrackID, from: 0, to: 1,
-      animation: .linear(duration: 1), at: 0)
+    /// What the renderer draws at `phase`.
+    func drawn(at phase: Double) -> [DrawOp] {
+      SequoiaProgressRenderer().render(
+        label: "Syncing", value: .indeterminate(phase: phase), size: .regular, appearsActive: true,
+        frame: node.info.bounds, theme: .light
+      ).drawOps
+    }
+    func tick(_ time: Double) -> [DrawOp] {
+      #expect(graph.tickAnimations(surface: surface, at: time))
+      return graph.render(surface: surface, in: surfaceSize)
+    }
+    // Mounted, the track runs from the first tick: the sweep waits out of the track, to the left of it, at phase 0,
+    // and nothing jumps at the first tick.
     #expect(graph.hasActiveAnimations(for: surface))
-    // The sweep starts where the bar rested: no jump at the first frame.
-    #expect(graph.render(surface: surface, in: surfaceSize) == resting)
+    #expect(resting == drawn(at: 0))
+    #expect(tick(0) == resting)
+    let waiting = try #require(roundedFills(resting).last)
+    #expect(waiting.maxX == trackRect.x)
+    #expect(waiting.height == trackRect.height)
 
-    #expect(graph.tickAnimations(surface: surface, at: 0.5))
+    // A quarter second in it is a quarter of the way, rightwards; at the half it is over the middle of the track; at
+    // the second the sweep has wrapped back to phase 0, and it goes on from there as long as the view is mounted.
+    let quarter = tick(0.25)
+    #expect(quarter == drawn(at: 0.25))
+    #expect(try #require(roundedFills(quarter).last).x > waiting.x)
+    let middle = tick(0.5)
+    #expect(middle == drawn(at: 0.5))
+    #expect(midX(try #require(roundedFills(middle).last)) == midX(trackRect))
+    #expect(tick(1) == resting)
+    #expect(tick(1.25) == quarter)
+    #expect(tick(600.5) == middle)
     #expect(graph.hasActiveAnimations(for: surface))
-    let middle = try #require(roundedFills(graph.render(surface: surface, in: surfaceSize)).last)
-    #expect(midX(middle) == midX(trackRect))
-
-    // The track ends at 1, which is where the sweep wrapped back to, and nothing ticks after it.
-    #expect(graph.tickAnimations(surface: surface, at: 1))
-    #expect(!graph.hasActiveAnimations(for: surface))
-    #expect(graph.render(surface: surface, in: surfaceSize) == resting)
-    #expect(!graph.tickAnimations(surface: surface, at: 1.5))
-    #expect(!graph.hasActiveAnimations(for: surface))
   }
 
-  @Test func `removing a surface leaves none of its animation tracks behind`() {
+  @Test
+  func
+    `a circular indeterminate ProgressView turns by itself, the same track moving its ticks, and never rests while mounted`()
+    throws
+  {
     let graph = ViewGraph()
-    let surface = graph.addSurface(ProgressView("Syncing").frame(width: 200, height: 12))
-    _ = graph.render(surface: surface, in: surfaceSize)
-    graph.startAnimation(
-      surface: surface, id: ProgressView.indeterminatePhaseTrackID, from: 0, to: 1,
-      animation: .linear(duration: 10), at: 0)
+    let surface = graph.addSurface(ProgressView("Syncing").progressViewStyle(.circular))
+    let resting = graph.render(surface: surface, in: surfaceSize)
+    let node = try #require(
+      graph.accessibilityTree(for: surface).flatMap { findNode(label: "Syncing", in: $0) })
+    #expect(node.info.value == "indeterminate")
+    func drawn(at phase: Double) -> [DrawOp] {
+      SequoiaProgressRenderer().renderCircular(
+        label: "Syncing", value: .indeterminate(phase: phase), size: .regular, appearsActive: true,
+        frame: node.info.bounds, theme: .light
+      ).drawOps
+    }
     #expect(graph.hasActiveAnimations(for: surface))
+    #expect(resting == drawn(at: 0))
+    #expect(graph.tickAnimations(surface: surface, at: 0))
+    #expect(graph.render(surface: surface, in: surfaceSize) == resting)
+    #expect(graph.tickAnimations(surface: surface, at: 0.5))
+    let half = graph.render(surface: surface, in: surfaceSize)
+    #expect(half == drawn(at: 0.5))
+    #expect(half != resting)
+    for time in [1.0, 2.0, 3600.0] {
+      #expect(graph.tickAnimations(surface: surface, at: time))
+      #expect(graph.hasActiveAnimations(for: surface))
+    }
+    #expect(graph.render(surface: surface, in: surfaceSize) == resting)
+  }
 
-    graph.removeSurface(surface)
+  @Test
+  func
+    `an indeterminate ProgressView rests as it turns determinate, and its track ends as it is unmounted`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ProgressView(value: nil).progressViewStyle(.circular))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(graph.hasActiveAnimations(for: surface))
+    #expect(graph.tickAnimations(surface: surface, at: 0.25))
+
+    // Determinate: the track is cancelled, its value gone, the bar drawn for the value, and nothing ticks.
+    graph.updateSurface(surface, with: ProgressView(value: 0.4))
+    #expect(!graph.hasActiveAnimations(for: surface))
+    #expect(!graph.tickAnimations(surface: surface, at: 0.5))
+    let determinate = graph.render(surface: surface, in: surfaceSize)
+    let node = try #require(
+      graph.accessibilityTree(for: surface).flatMap { findNode(role: .group, in: $0) })
+    #expect(node.info.value == "40%")
+    #expect(
+      determinate
+        == SequoiaProgressRenderer().render(
+          label: "", value: .determinate(0.4), size: .regular, appearsActive: true,
+          frame: node.info.bounds, theme: .light
+        ).drawOps)
+
+    // Indeterminate again, then taken away: the track ends with the node, and the surface is at rest.
+    graph.updateSurface(surface, with: ProgressView(value: nil))
+    #expect(graph.hasActiveAnimations(for: surface))
+    graph.updateSurface(surface, with: Text("Done"))
     #expect(!graph.hasActiveAnimations(for: surface))
     #expect(!graph.tickAnimations(surface: surface, at: 1))
-    #expect(graph.drawOps(for: surface).isEmpty)
+    // And a surface removed leaves its tracks behind nowhere.
+    let other = graph.addSurface(ProgressView(value: nil))
+    _ = graph.render(surface: other, in: surfaceSize)
+    #expect(graph.hasActiveAnimations(for: other))
+    graph.removeSurface(other)
+    #expect(!graph.hasActiveAnimations(for: other))
+    #expect(graph.drawOps(for: other).isEmpty)
   }
+}
+
+/// A switch's value, held as an app holds it.
+@Observable @MainActor private final class SwitchModel {
+  var isOn = false
 }

@@ -58,18 +58,31 @@ extension View {
   }
 }
 
+/// How the phase of an indeterminate `ProgressView` moves: `reconcileAnimations(in:)` starts a track of the
+/// primitive's own under `ProgressView.indeterminatePhaseTrackID` as the view mounts, a linear sweep from 0 to 1
+/// repeated for as long as the view is mounted, which the surface's ticker advances, and cancels it as the view turns
+/// determinate or is unmounted. The phase is read back from `PrimitiveInteractionState.animationValues` under the same
+/// identifier: the bar's sweep crosses its track once a second and the spinner turns once a second, values chosen for
+/// them, not ones measured in the macOS 15 Tart VM. A determinate view starts no track.
+@MainActor
+enum ProgressPhaseAnimation {
+  static let sweep = Animation.linear(duration: 1).repeatForever(autoreverses: false)
+}
+
 /// A declarative macOS 15 Sequoia determinate or indeterminate progress indicator backed by
 /// `SequoiaProgressRenderer`: a bar by default, or a spinner of radial ticks under `.circular`.
 ///
 /// `value` out of `total` fills the bar, or the ticks of the spinner from its top clockwise; `nil` shows the
-/// indeterminate sweep of the bar or the turning of the spinner, whose phase
-/// `PrimitiveInteractionState.animationValues` holds under `indeterminatePhaseTrackID`. The look comes from
-/// `progressViewStyle(_:)` in the environment, `.automatic` where none is set, which is the bar, or from `style`
-/// where the view was given one. The view draws no label: `label` is what assistive technology reads, whether
-/// `labelsHidden()` hides the labels of the subtree or not, and a label given as a view is one `Text`.
+/// indeterminate sweep of the bar or the turning of the spinner, moving by itself from the moment the view mounts, as
+/// `ProgressPhaseAnimation` says. The look comes from `progressViewStyle(_:)` in the environment, `.automatic` where
+/// none is set, which is the bar, or from `style` where the view was given one. The view draws no label: `label` is
+/// what assistive technology reads, whether `labelsHidden()` hides the labels of the subtree or not, and a label given
+/// as a view is one `Text`.
 @MainActor
 public struct ProgressView: CustomPrimitiveView {
-  /// Animation track identifier read for indeterminate sweep phase (`0...1`).
+  /// The identifier the phase of the indeterminate sweep and of the spinner is read under, `0...1` over one sweep
+  /// or one turn, from `PrimitiveInteractionState.animationValues`: the track `ProgressPhaseAnimation` keeps running
+  /// under it while the view is indeterminate.
   public static let indeterminatePhaseTrackID = AnimationTrackID("sequoia.progress.indeterminate")
 
   public var label: String
@@ -143,6 +156,18 @@ public struct ProgressView: CustomPrimitiveView {
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
     render(frame: frame, environment: environment, interaction: interaction).accessibility
+  }
+
+  /// Keeps the phase of an indeterminate view moving, as `ProgressPhaseAnimation` says; a determinate view has no
+  /// track.
+  public func reconcileAnimations(in context: PrimitiveAnimationContext) {
+    guard value == nil else {
+      context.cancel(key: Self.indeterminatePhaseTrackID.rawValue)
+      return
+    }
+    context.start(
+      key: Self.indeterminatePhaseTrackID.rawValue, from: 0, to: 1,
+      animation: ProgressPhaseAnimation.sweep)
   }
 
   /// The look the view draws with: its own `style` where it has one, and else the one of its environment.

@@ -3,10 +3,12 @@ public import PortableSwiftUI
 /// A macOS 15 Sequoia push button that runs `action` when clicked, or pressed with Space or Return while it has the
 /// keyboard focus.
 ///
-/// How it looks comes from `buttonStyle(_:)` in its environment, `.bordered` where none is set, one of the
-/// `SequoiaButtonStyle` looks; `role` marks a button whose action the user may regret (`.destructive`), which
-/// `SequoiaButtonStyle` says the look of. A style of your own, a `ButtonStyle`, is set on the button itself by
-/// `buttonStyle(_:)` on `Button`, and the views its `makeBody(configuration:)` returns are the button.
+/// How it looks comes from `buttonStyle(_:)` in its environment, `.automatic` where none is set, the bordered push
+/// button of the desktop. One of the built-in styles, a `SequoiaBuiltinButtonStyle`, is drawn by `SequoiaButtonRenderer`
+/// with the look it names, and `role` marks a button whose action the user may regret (`.destructive`), which the look
+/// says. A style of your own, any other `ButtonStyle`, is drawn by the views its `makeBody(configuration:)` returns,
+/// over a frame that takes the pointer and the keys for the button and tells the style `isPressed`, as
+/// `StyledButton` says.
 ///
 /// A label that is one `Text` is drawn by `SequoiaButtonRenderer` as the button's title, and the button is as wide as
 /// that title and a button's padding. A label of any other view, or of several, is laid out in a row centered on the
@@ -18,6 +20,7 @@ public struct Button<Label: View>: View {
   public var action: @MainActor () -> Void
   public var label: Label
 
+  @Environment(\.buttonStyle) private var buttonStyle
   @Environment(\.self) private var environment
 
   public init(
@@ -31,14 +34,25 @@ public struct Button<Label: View>: View {
   }
 
   public var body: some View {
+    if let look = (buttonStyle as? any SequoiaBuiltinButtonStyle)?.look {
+      sequoiaButton(look: look)
+    } else {
+      StyledButton(label: label, role: role, action: action, style: buttonStyle)
+    }
+  }
+
+  /// The button as `SequoiaButtonRenderer` draws a built-in one: its title over the chrome in one place where the
+  /// label is one `Text`, and the label in a row over the chrome behind it where it is anything else.
+  @ViewBuilder
+  private func sequoiaButton(look: SequoiaButtonStyle) -> some View {
     if let text = label as? Text {
-      TitleButton(title: text.content, role: role, action: action)
+      TitleButton(title: text.content, role: role, look: look, action: action)
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
       HStack(alignment: .center, spacing: buttonLabelSpacing) { label }
         .padding(.horizontal, metrics.buttonHorizontalPadding)
         .frame(minHeight: metrics.buttonHeight)
-        .background { ButtonChrome(role: role, action: action) }
+        .background { ButtonChrome(role: role, look: look, action: action) }
     }
   }
 }
@@ -58,34 +72,157 @@ extension Button where Label == Text {
   }
 }
 
-extension Button {
-  /// Styles this button with `style`, a style of your own: the views `style.makeBody(configuration:)` returns are
-  /// the button, over its frame, which takes the pointer and the keys for it and runs its action, and is a button to
-  /// assistive technology named by its label where that is one `Text`. `makeBody` is called again as the button is
-  /// pressed and released, with `configuration.isPressed` as it is then. The style is generic over the label it is
-  /// given, so `.buttonStyle(MyStyle())` names no type: `MyStyle<Label>` is found from the button's label.
-  ///
-  /// Unlike a `SequoiaButtonStyle`, which `View.buttonStyle(_:)` sets on any view for the buttons inside it, a style
-  /// of your own is set on the `Button` itself, as it is part of the button's view.
-  public func buttonStyle<S: ButtonStyle<Label>>(_ style: S) -> some View {
-    StyledButton(label: label, role: role, action: action, style: style)
+/// What a `ButtonStyle` is given for one button: the button's `label`, of any type of view held in an `AnyView`, its
+/// `role`, and whether it `isPressed`, which is so from the press on it to the release, and again while a held pointer
+/// is dragged back over it.
+@MainActor
+public struct ButtonStyleConfiguration {
+  public var label: AnyView
+  public var role: ButtonRole?
+  public var isPressed: Bool
+
+  public init(label: AnyView, role: ButtonRole?, isPressed: Bool) {
+    self.label = label
+    self.role = role
+    self.isPressed = isPressed
   }
 }
 
-/// A `Button` of a style of its own, `Style`: the views `Style.makeBody(configuration:)` returns, over a
+/// A style for `Button` views: the views `makeBody(configuration:)` returns are the button, drawn over a frame that
+/// takes the pointer and the keys for it and runs its action, as `Button` says. `makeBody` is called again as the
+/// button is pressed and released, with `isPressed` as it is then. The style says nothing of the type of the label,
+/// which it reads from the configuration.
+///
+/// A style is set on a button itself or on any view around it by `buttonStyle(_:)`, which reaches the buttons inside
+/// through the environment, the nearest one around a button winning. The built-in styles conform too, and `Button`
+/// draws a button of one of them itself, as a `SequoiaBuiltinButtonStyle` says; a style of your own is made by
+/// `StyledButton`. A style that is `Equatable` is compared with the one set before it, so that the views under it are
+/// reconciled again only where it differs.
+@MainActor
+public protocol ButtonStyle {
+  associatedtype Body: View
+  @ViewBuilder @MainActor func makeBody(configuration: ButtonStyleConfiguration) -> Body
+}
+
+/// What the built-in `ButtonStyle` views of this module say: the look `SequoiaButtonRenderer` draws a button of the
+/// style with, its label and the press taken by the button's own primitives, `TitleButton` and `ButtonChrome`. A
+/// `Button` draws itself so for a style of this protocol, which keeps the drawing of the controls as the golden images
+/// hold it, and by `makeBody(configuration:)` for any other style.
+@MainActor
+public protocol SequoiaBuiltinButtonStyle: ButtonStyle {
+  /// The look of a button of this style.
+  var look: SequoiaButtonStyle { get }
+}
+
+extension SequoiaBuiltinButtonStyle {
+  /// A button of this style with the configuration's label and role, which runs nothing: what a view that calls a
+  /// built-in style's `makeBody` itself gets. `isPressed` is not read, as the look draws the press from the pointer.
+  public func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+    Button(role: configuration.role, action: {}) { configuration.label }.buttonStyle(self)
+  }
+}
+
+/// The style a `Button` takes where none is set: `.automatic`, the bordered push button of the macOS 15 Sequoia desktop.
+public struct DefaultButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .automatic }
+}
+
+/// A button with a bezel on the control fill.
+public struct BorderedButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .bordered }
+}
+
+/// A button filled with the accent, whatever its role.
+public struct BorderedProminentButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .borderedProminent }
+}
+
+/// A button with no fill until it is hovered or pressed.
+public struct PlainButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .plain }
+}
+
+/// A button that is its title alone over a faint tint while hovered or pressed.
+public struct BorderlessButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .borderless }
+}
+
+/// A button whose title is in the accent color, underlined while it is hovered or pressed.
+public struct LinkButtonStyle: SequoiaBuiltinButtonStyle, Hashable {
+  public init() {}
+
+  public var look: SequoiaButtonStyle { .link }
+}
+
+extension ButtonStyle where Self == DefaultButtonStyle {
+  /// The bordered push button of the macOS 15 Sequoia desktop.
+  public static var automatic: DefaultButtonStyle { DefaultButtonStyle() }
+}
+
+extension ButtonStyle where Self == BorderedButtonStyle {
+  /// A button with a bezel on the control fill.
+  public static var bordered: BorderedButtonStyle { BorderedButtonStyle() }
+}
+
+extension ButtonStyle where Self == BorderedProminentButtonStyle {
+  /// A button filled with the accent, whatever its role.
+  public static var borderedProminent: BorderedProminentButtonStyle {
+    BorderedProminentButtonStyle()
+  }
+}
+
+extension ButtonStyle where Self == PlainButtonStyle {
+  /// A button with no fill until it is hovered or pressed.
+  public static var plain: PlainButtonStyle { PlainButtonStyle() }
+}
+
+extension ButtonStyle where Self == BorderlessButtonStyle {
+  /// A button that is its title alone over a faint tint while hovered or pressed.
+  public static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
+}
+
+extension ButtonStyle where Self == LinkButtonStyle {
+  /// A button whose title is in the accent color, underlined while it is hovered or pressed.
+  public static var link: LinkButtonStyle { LinkButtonStyle() }
+}
+
+extension AnyView {
+  /// Holds `view`, a view whose type is erased already: what `makeBody(configuration:)` returns for a style held as
+  /// `any ButtonStyle` or `any LabelStyle`, which `AnyView(_:)'s own initializers, taking a view of a concrete type,
+  /// cannot hold.
+  init(holding view: any View) {
+    self.init(EmptyView())
+    content = view
+  }
+}
+
+/// A `Button` of a style of its own, held type-erased as any `ButtonStyle` that is none of the built-in ones: the views
+/// `makeBody(configuration:)` returns, the label in the configuration held in an `AnyView`, over a
 /// `ButtonPressSurface` behind them that takes the pointer and the keys for the button, runs its action and tells
 /// `isPressed` back, so that the style's views are made again as the button is pressed and released.
 @MainActor
-struct StyledButton<Label: View, Style: ButtonStyle<Label>>: View {
+struct StyledButton<Label: View>: View {
   var label: Label
   var role: ButtonRole?
   var action: @MainActor () -> Void
-  var style: Style
+  var style: any ButtonStyle
   @State private var isPressed = false
 
   var body: some View {
-    style.makeBody(
-      configuration: ButtonStyleConfiguration(label: label, role: role, isPressed: isPressed)
+    AnyView(
+      holding: style.makeBody(
+        configuration: ButtonStyleConfiguration(
+          label: AnyView(label), role: role, isPressed: isPressed))
     )
     .background {
       ButtonPressSurface(
@@ -94,6 +231,28 @@ struct StyledButton<Label: View, Style: ButtonStyle<Label>>: View {
         accessibilityLabel: (label as? Text)?.content ?? "")
     }
   }
+}
+
+/// The focus ring a `SequoiaButtonStyle` button draws around itself while it has the keyboard focus, around `frame`:
+/// nothing where the control is not focused, disabled or in a window that is not active.
+@MainActor
+func pressSurfaceFocusRing(
+  in frame: Rect, environment: EnvironmentValues, interaction: PrimitiveInteractionState
+) -> [DrawOp] {
+  guard controlState(from: interaction).showsFocusRing else { return [] }
+  let theme = resolvedSequoiaTheme(in: environment)
+  let outset = theme.radii.focusRingOutset
+  return [
+    .strokeSquircle(
+      Rect(
+        x: frame.x - outset,
+        y: frame.y - outset,
+        width: frame.width + outset * 2,
+        height: frame.height + outset * 2),
+      cornerRadius: theme.radii.control(for: environment.controlSize) + outset,
+      lineWidth: theme.radii.focusRingLineWidth,
+      theme.colors.focusRing)
+  ]
 }
 
 /// What takes the pointer, the keys and the accessibility of a button of a style of its own, behind the style's
@@ -121,21 +280,7 @@ struct ButtonPressSurface: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    let state = controlState(from: interaction)
-    guard state.showsFocusRing else { return [] }
-    let theme = resolvedSequoiaTheme(in: environment)
-    let outset = theme.radii.focusRingOutset
-    return [
-      .strokeSquircle(
-        Rect(
-          x: frame.x - outset,
-          y: frame.y - outset,
-          width: frame.width + outset * 2,
-          height: frame.height + outset * 2),
-        cornerRadius: theme.radii.control(for: environment.controlSize) + outset,
-        lineWidth: theme.radii.focusRingLineWidth,
-        theme.colors.focusRing)
-    ]
+    pressSurfaceFocusRing(in: frame, environment: environment, interaction: interaction)
   }
 
   func accessibility(
@@ -180,9 +325,9 @@ struct ButtonPressSurface: CustomPrimitiveView {
 struct TitleButton: CustomPrimitiveView {
   var title: String
   var role: ButtonRole?
+  /// The built-in look the title and the chrome are drawn in, which the style of the environment names.
+  var look: SequoiaButtonStyle
   var action: @MainActor () -> Void
-
-  @Environment(\.buttonStyle) private var buttonStyle
   @State private var measurerBox = TextMeasurerBox()
 
   var isFocusable: Bool { true }
@@ -202,7 +347,7 @@ struct TitleButton: CustomPrimitiveView {
       let textStyle = TextStyle(
         families: theme.typography.families,
         size: metrics.fontSize,
-        weight: SequoiaButtonRenderer().titleWeight(for: buttonStyle, role: role),
+        weight: SequoiaButtonRenderer().titleWeight(for: look, role: role),
         color: theme.colors.labelPrimary)
       textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     }
@@ -246,7 +391,7 @@ struct TitleButton: CustomPrimitiveView {
   ) -> RenderedControl {
     SequoiaButtonRenderer().render(
       title: title,
-      style: buttonStyle,
+      style: look,
       role: role,
       size: environment.controlSize,
       state: controlState(from: interaction),
@@ -262,9 +407,9 @@ struct TitleButton: CustomPrimitiveView {
 @MainActor
 struct ButtonChrome: CustomPrimitiveView {
   var role: ButtonRole?
+  /// The built-in look the chrome is drawn in, which the style of the environment names.
+  var look: SequoiaButtonStyle
   var action: @MainActor () -> Void
-
-  @Environment(\.buttonStyle) private var buttonStyle
 
   var isFocusable: Bool { true }
 
@@ -313,7 +458,7 @@ struct ButtonChrome: CustomPrimitiveView {
   ) -> RenderedControl {
     SequoiaButtonRenderer().render(
       title: "",
-      style: buttonStyle,
+      style: look,
       role: role,
       size: environment.controlSize,
       state: controlState(from: interaction),

@@ -528,15 +528,11 @@ struct ControlViewsTests {
         .flatMap { findAccessibilityNode(label: "Syncing", in: $0) })
     #expect(indNode.info.value == "indeterminate")
 
-    graph.startAnimation(
-      surface: indeterminateSurface,
-      id: ProgressView.indeterminatePhaseTrackID,
-      from: 0,
-      to: 1,
-      animation: .linear(duration: 1.0),
-      at: 0)
+    // The view sweeps by itself: its track starts at the first tick and has carried the sweep on by the next.
+    #expect(graph.hasActiveAnimations(for: indeterminateSurface))
+    #expect(graph.tickAnimations(surface: indeterminateSurface, at: 0))
     #expect(graph.tickAnimations(surface: indeterminateSurface, at: 0.5))
-    let midOps = graph.drawOps(for: indeterminateSurface)
+    let midOps = graph.render(surface: indeterminateSurface, in: Size(width: 240, height: 40))
     #expect(midOps.snapshot != startOps.snapshot)
 
     // ProgressView is not focusable.

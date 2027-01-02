@@ -325,7 +325,7 @@ struct ToolbarTooltipSearchableTests {
       environment: themed(theme))
     let idleOps = graph.render(surface: surface, in: size)
     let tree = try #require(graph.accessibilityTree(for: surface))
-    // The padded text: the root's frame, which the catcher behind it reports too.
+    // The padded text: the root's frame, as the modifier adds no node of its own.
     let bounds = tree.info.bounds
 
     // The same size and place as without the tooltip, the same frame while the pointer is away, and no bubble.
@@ -398,6 +398,73 @@ struct ToolbarTooltipSearchableTests {
     #expect(taps == 0)
     click(graph, surface: surface, at: center(of: bounds))
     #expect(taps == 1)
+    // The pointer is over the tap view, which takes the press: the tooltip shows over it all the same.
+    _ = graph.render(surface: surface, in: Size(width: 200, height: 100))
+    #expect(findNode("Tooltip", in: graph.accessibilityTree(for: surface)) != nil)
+  }
+
+  @Test
+  func
+    `help fires over an interactive Button, stays through a press and hides when the pointer leaves`()
+    throws
+  {
+    var presses = 0
+    let size = Size(width: 200, height: 100)
+    let theme = SequoiaTheme.light
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Button("Save") { presses += 1 }.help("Save changes"), environment: themed(theme))
+    let idle = graph.render(surface: surface, in: size)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    // The button alone is in the tree: the modifier adds no node, and no bubble shows while the pointer is away.
+    #expect(allLabels(tree) == ["", "Save"])
+    #expect(findNode("Tooltip", in: tree) == nil)
+    #expect(textPoint("Save changes", in: idle) == nil)
+    let save = try #require(findNode("Save", in: tree)).info.bounds
+
+    // Over the button, which takes the press itself, the bubble shows: 4 pt under the button and centered on it.
+    hover(graph, surface: surface, at: center(of: save))
+    let hovered = graph.render(surface: surface, in: size)
+    let hoveredTree = try #require(graph.accessibilityTree(for: surface))
+    let bubble = try #require(findNode("Tooltip", in: hoveredTree)).info.bounds
+    // "Save changes" is 12 characters at 11 pt: 79.2 pt, with 7 pt of padding on either side, in a 22 pt line box.
+    #expect(
+      sameRect(
+        bubble,
+        Rect(x: midX(of: save) - (79.2 + 14) / 2, y: save.maxY + 4, width: 79.2 + 14, height: 22)))
+    let text = try #require(textStyle("Save changes", in: hovered))
+    #expect(text.size == 11)
+    #expect(text.color == theme.colors.labelPrimary)
+    #expect(
+      sameRect(
+        try #require(
+          roundedRectFills(of: Color(red: 1, green: 253 / 255, blue: 245 / 255), in: hovered).first),
+        bubble))
+
+    // The button still takes the press under the pointer, and the bubble stays over the press.
+    click(graph, surface: surface, at: center(of: save), timestamp: 1)
+    #expect(presses == 1)
+    _ = graph.render(surface: surface, in: size)
+    #expect(findNode("Tooltip", in: graph.accessibilityTree(for: surface)) != nil)
+
+    // Leaving the button hides it, with the frame the view has without the tooltip; coming back shows it again,
+    // and leaving the surface hides it too.
+    _ = graph.sendPointerEvent(
+      surface: surface, .move(position: Point(x: 10, y: 90), timestamp: 2))
+    #expect(graph.render(surface: surface, in: size) == idle)
+    hover(graph, surface: surface, at: Point(x: save.x, y: save.y))
+    _ = graph.render(surface: surface, in: size)
+    #expect(findNode("Tooltip", in: graph.accessibilityTree(for: surface)) != nil)
+    _ = graph.sendPointerEvent(surface: surface, .leave)
+    #expect(graph.render(surface: surface, in: size) == idle)
+
+    // A disabled view is not hovered, so a tooltip set inside the `.disabled` shows none over it.
+    let disabled = ViewGraph()
+    let disabledSurface = disabled.addSurface(
+      Button("Save") {}.help("Save changes").disabled(true), environment: themed(theme))
+    let disabledIdle = disabled.render(surface: disabledSurface, in: size)
+    hover(disabled, surface: disabledSurface, at: center(of: save))
+    #expect(disabled.render(surface: disabledSurface, in: size) == disabledIdle)
   }
 
   @Test

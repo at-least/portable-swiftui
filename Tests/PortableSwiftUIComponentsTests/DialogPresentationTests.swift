@@ -183,6 +183,9 @@ private final class DialogModel {
   var behindClicks = 0
   /// Whether the alert was still up when its Delete button's action ran.
   var alertUpWhenDeleteRan: Bool? = nil
+  /// The titles of the buttons of the alert whose actions are a `ForEach`, and those picked.
+  var choices: [String] = []
+  var picked: [String] = []
 }
 
 /// How many times the `presenting data:` closures of a host built their views.
@@ -411,6 +414,23 @@ private struct WideButtonsAlertHost: View {
   }
 }
 
+/// An alert over "Behind" whose actions are a `ForEach` over `model.choices`, each a button picking its title, the
+/// one titled "Edit" disabled.
+@MainActor
+private struct ForEachAlertHost: View {
+  @Bindable var model: DialogModel
+
+  var body: some View {
+    Button("Behind") { model.behindClicks += 1 }
+      .alert("Open with…", isPresented: $model.showAlert) {
+        ForEach(model.choices, id: \.self) { choice in
+          Button(choice) { model.picked.append(choice) }
+            .disabled(choice == "Edit")
+        }
+      }
+  }
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -556,6 +576,57 @@ struct DialogPresentationTests {
     #expect(model.deletes == 1)
     #expect(!model.showAlert)
     #expect(!hasNode("Cancel", in: graph.accessibilityTree(for: surface)))
+  }
+
+  @Test
+  func
+    `the actions of an alert are read from a ForEach, each button keeping its state and its place`()
+    throws
+  {
+    let model = DialogModel()
+    model.choices = ["Open", "Edit", "Share"]
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ForEachAlertHost(model: model))
+    _ = graph.render(surface: surface, in: surfaceSize)
+
+    model.showAlert = true
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    let card = try #require(cardRect(in: ops))
+    // One button per element of the data, in a row at the trailing edge in the order of the data, and none other.
+    #expect(!hasNode("OK", in: tree))
+    let open = try requireNode("Open", in: tree)
+    let edit = try requireNode("Edit", in: tree)
+    let share = try requireNode("Share", in: tree)
+    #expect(open.info.role == .button)
+    #expect(open.info.actions == [.press, .focus])
+    #expect(edit.info.actions.isEmpty, "the disabled element is a button that cannot be picked")
+    #expect(share.info.actions == [.press, .focus])
+    #expect(share.info.bounds.maxX == card.maxX - padding)
+    #expect(edit.info.bounds.maxX + buttonSpacing == share.info.bounds.x)
+    #expect(open.info.bounds.maxX + buttonSpacing == edit.info.bounds.x)
+    #expect(open.info.bounds.y == edit.info.bounds.y)
+
+    // A press on the disabled one reaches nothing and leaves the alert up; Share dismisses it and runs.
+    click(graph, surface: surface, at: center(of: edit.info.bounds))
+    #expect(model.showAlert)
+    #expect(model.picked.isEmpty)
+    click(graph, surface: surface, at: center(of: share.info.bounds))
+    #expect(!model.showAlert)
+    #expect(model.picked == ["Share"])
+    #expect(!hasNode("Share", in: graph.accessibilityTree(for: surface)))
+
+    // Shown again over other data, the buttons are those of the data then, and Tab and Return pick the first.
+    model.choices = ["Move", "Copy"]
+    model.showAlert = true
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let again = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Move", in: again))
+    #expect(hasNode("Copy", in: again))
+    #expect(!hasNode("Open", in: again))
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(model.picked == ["Share", "Move"])
   }
 
   @Test

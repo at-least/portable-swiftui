@@ -82,14 +82,17 @@ public struct NavigationPath: Equatable, Sendable {
 /// `NavigationLink(value:)` pushes to, the path of the stack, the level of the view (0 in the root page, one more in
 /// each page a destination shows), and the page the view is shown as, whose title `.navigationTitle(_:)` sets.
 ///
-/// A `.navigationDestination(for:)` site registers itself for its type at the level of its page, and shows its
-/// destination in place of the view it is applied to while the path holds an entry of its type from that level on and
-/// the entry on top of the path is shown through it: because that entry is of its type, or because the entry is of a
-/// type whose site is mounted deeper, in the destination the site shows, which shows its page inside that one. So a
-/// site applied to the root of a page replaces the whole page with each page pushed from inside it, a chain of sites
-/// on the root each answers its own type, and where a type is declared at two levels the one closer to the root shows
-/// it, as the one deeper is mounted only inside the page the other shows. The destination of an entry is mounted anew
-/// for each entry, under the entry's identity. `NavigationStack` says it.
+/// A `.navigationDestination(for:)` site registers itself, with a builder of its destination, for its type at the
+/// level of its page, and shows its destination in place of the view it is applied to while the entry on top of the
+/// path is of its type: the page of that entry is mounted under the entry's identity. Where the entry on top is of
+/// another type whose site is registered in a page deeper than this one, the outermost site that is passed through
+/// shows that site's page whole in its own place, built by the builder the site registered: a destination declared
+/// inside a page replaces the page as one declared on the page's root does, and the page it was declared in is
+/// mounted anew when the entry is popped. So a site applied to the root of a page replaces the whole page with each
+/// page pushed from inside it, a chain of sites on the root each answers its own type, and where a type is declared
+/// at two levels the one closer to the root shows it, as the one deeper is mounted only inside the page the other
+/// shows. The destination of an entry is mounted anew for each entry, under the entry's identity. `NavigationStack`
+/// says it.
 ///
 /// The stack writes a new context each time its path changes, and what differs in it makes the views inside
 /// re-evaluate: the page by identity, the rest by value.
@@ -100,22 +103,33 @@ struct NavigationStackContext: Equatable, Sendable {
   let page: NavigationPageInfo
 
   /// The entry a `.navigationDestination(for: type)` at this level shows its destination for, with its index in the
-  /// path: the last entry of the type from the level on, while the entry on top of the path is shown through the
-  /// site, as this type's own entry or as one of a type mounted deeper; `nil` where the site shows its content.
+  /// path: the entry on top of the path where it is of that type and this page is shown, which a site inside a page
+  /// shown for an entry leaves to the site that shows the page; `nil` where the site shows its content, or the page
+  /// of a deeper site as `deeperPage` says.
   @MainActor
   func presented<Destination: Hashable & Sendable>(as type: Destination.Type)
     -> (value: Destination, index: Int)?
   {
-    guard let top = path.last else { return nil }
-    for index in stride(from: path.elements.count - 1, through: level, by: -1) {
-      if let value = path.elements[index].value as? Destination {
-        let isShownThroughSite =
-          index == path.elements.count - 1
-          || coordinator.hasMountedSite(for: top.valueType, below: level)
-        return isShownThroughSite ? (value, index) : nil
-      }
-    }
-    return nil
+    guard path.count > level, let value = path.last?.value as? Destination else { return nil }
+    return (value, path.count - 1)
+  }
+
+  /// The page a `.navigationDestination(for:)` at this level shows where the entry on top of the path is of a type
+  /// its own destination is not for: the view the site for that type registered at a page deeper than this one
+  /// builds for the entry, with the context of the entry's page and under its identity; `nil` where no such site is
+  /// registered, and the site shows its content. The outermost site passed through shows the page, and the sites
+  /// inside it, in the page it showed until then, are unmounted with that page and kept, to show that page again as
+  /// the entry is popped.
+  @MainActor
+  func deeperPage() -> AnyView? {
+    guard let top = path.last, path.count > level,
+      let page = coordinator.deeperDestination(for: top, below: level)
+    else { return nil }
+    let index = path.count - 1
+    return AnyView(
+      page
+        .environment(\.navigationStackContext, showing(entryIndex: index))
+        .id(pageKey(at: index)))
   }
 
   /// The context of the page a destination shows for the entry at `index` of the path: the level past that entry,
@@ -227,14 +241,18 @@ struct NavigationPages {
   }
 }
 
-/// A `.navigationDestination(for:)` site as the coordinator of its stack keeps it: the type it answers for, and
-/// whether the view holding it is mounted. The site of a page a deeper page is shown over is kept, unmounted, while
-/// its entry is in the path: a link in the deeper page still finds its type, as a link finds a type declared in the
-/// root from every page.
+/// A `.navigationDestination(for:)` site as the coordinator of its stack keeps it: the type it answers for, whether
+/// the view holding it is mounted, and the view it shows for a value of that type, which it gives whatever the view
+/// is mounted or not. The site of a page a deeper page is shown over is kept, unmounted, while its entry is in the
+/// path: a link in the deeper page still finds its type, as a link finds a type declared in the root from every
+/// page.
 private struct NavigationDestinationSite {
   let id: UUID
   let type: ObjectIdentifier
   var isMounted: Bool
+  /// The destination the site shows for a value of its type, as its `.navigationDestination(for: destination:)`
+  /// builds it, the type of the view erased.
+  var destination: @MainActor (any Hashable) -> AnyView
 }
 
 /// The `.navigationDestination(for:)` sites of a stack registered at each level, 0 for the root page and one more for
@@ -246,13 +264,19 @@ private struct NavigationDestinationSites {
   /// below kept, unmounted.
   var shownLevel = 0
 
-  /// Registers the site `id` for `type` at `level`, or marks it mounted again.
-  mutating func register(_ id: UUID, for type: Any.Type, at level: Int) {
+  /// Registers the site `id` for `type` at `level` with `destination`, or marks it mounted again with that destination.
+  mutating func register(
+    _ id: UUID, for type: Any.Type, at level: Int,
+    destination: @escaping @MainActor (any Hashable) -> AnyView
+  ) {
     var sites = byLevel[level] ?? []
     if let index = sites.firstIndex(where: { $0.id == id }) {
       sites[index].isMounted = true
+      sites[index].destination = destination
     } else {
-      sites.append(NavigationDestinationSite(id: id, type: ObjectIdentifier(type), isMounted: true))
+      sites.append(
+        NavigationDestinationSite(
+          id: id, type: ObjectIdentifier(type), isMounted: true, destination: destination))
     }
     byLevel[level] = sites
   }
@@ -276,12 +300,18 @@ private struct NavigationDestinationSites {
     }
   }
 
-  /// Whether a mounted site for `type` is registered at a page deeper than `level`.
-  func hasMountedSite(for type: Any.Type, below level: Int) -> Bool {
+  /// The site for `type` registered at the shallowest page deeper than `level`, mounted or kept unmounted, which a
+  /// site passed through at `level` shows the page of an entry of that type with; `nil` where none is registered
+  /// there. A site kept unmounted is one whose page a deeper page was shown in place of: its page is shown again
+  /// as that entry is popped, through this site.
+  func site(for type: Any.Type, below level: Int) -> NavigationDestinationSite? {
     let wanted = ObjectIdentifier(type)
-    return byLevel.contains { at, sites in
-      at > level && sites.contains { $0.type == wanted && $0.isMounted }
-    }
+    return
+      byLevel
+      .filter { $0.key > level }
+      .sorted { $0.key < $1.key }
+      .flatMap(\.value)
+      .first { $0.type == wanted }
   }
 
   mutating func dropLevels(above level: Int) {
@@ -373,9 +403,13 @@ final class NavigationStackCoordinator: Observable {
     pages.info(at: path.count, value: path.last)
   }
 
-  /// Registers the `.navigationDestination(for: type)` of the site `id` shown at `level`.
-  func register(site id: UUID, for type: Any.Type, at level: Int) {
-    sites.register(id, for: type, at: level)
+  /// Registers the `.navigationDestination(for: type)` of the site `id` shown at `level`, which shows `destination`
+  /// for a value of the type.
+  func register(
+    site id: UUID, for type: Any.Type, at level: Int,
+    destination: @escaping @MainActor (any Hashable) -> AnyView
+  ) {
+    sites.register(id, for: type, at: level, destination: destination)
   }
 
   /// Forgets the site `id` of `level` as its view unmounts; a page below the one on top keeps its sites.
@@ -389,9 +423,10 @@ final class NavigationStackCoordinator: Observable {
     sites.hasSite(for: type, atOrBelow: level)
   }
 
-  /// Whether a mounted `.navigationDestination(for: type)` is registered at a page deeper than `level`.
-  func hasMountedSite(for type: Any.Type, below level: Int) -> Bool {
-    sites.hasMountedSite(for: type, below: level)
+  /// The view the site for the type of `value` registered at a page deeper than `level` shows for it, or `nil` where
+  /// none is registered there: the page of the entry, which the outermost site passed through at `level` shows whole.
+  func deeperDestination(for value: NavigationPathElement, below level: Int) -> AnyView? {
+    sites.site(for: value.valueType, below: level)?.destination(value.value)
   }
 }
 
@@ -410,14 +445,16 @@ final class NavigationStackCoordinator: Observable {
 /// A `NavigationLink(value:)` inside the stack appends its value to the path, where a `.navigationDestination(for:)`
 /// for the value's type is registered inside the stack, at the link's page or a page below it; without one, or
 /// outside any stack, the link does nothing. A `.navigationDestination(for: destination:)` shows `destination(value)`
-/// in place of the view it is applied to, for the last entry of its type in the path from its level on, as
-/// `NavigationStackContext` says which site shows: applied to the page's root, it replaces the page whole, and the
-/// destinations chained there each answer their own type and stay registered while another shows; applied to a view
-/// inside the page, it takes that view's place alone, and the views around it stay. A page is mounted anew for each
-/// entry of the path under the entry's identity: its `@State` starts over, and `onDisappear` and `onAppear` fire as
-/// one page leaves and the next comes. A destination's own destinations answer for the entries pushed after the one
-/// it shows, so that a page of another type pushed from inside it shows in its place inside it, and the title and
-/// subtitle of a page are those its own mounted modifiers set, as `NavigationPageInfo` says.
+/// for the entry of its type on top of the path, as the page of that entry, in place of the view it is applied to:
+/// applied to the page's root, it replaces the page whole, and the destinations chained there each answer their own
+/// type and stay registered while another shows. Applied to a view inside a page, it is registered with the stack with
+/// a builder of its destination, and the page it shows for an entry replaces the whole page too: the outermost
+/// destination passed through, the one on the page's root, shows that page in its own place, built by the builder, so
+/// that the views around the site do not stay beside the destination, as `NavigationStackContext` says which site
+/// shows where there are several. A page is mounted anew for each entry of the path under the entry's identity: its
+/// `@State` starts over, and `onDisappear` and `onAppear` fire as one page leaves and the next comes. A destination's
+/// own destinations answer for the entries pushed after the one it shows, and the title and subtitle of a page are
+/// those its own mounted modifiers set, as `NavigationPageInfo` says.
 ///
 /// A stack that manages its own path keeps one; a stack given a `Binding<NavigationPath>` or a `Binding` to an array
 /// pushes to and pops from the bound one, and a change made to it from outside is shown as made from inside.
@@ -912,11 +949,14 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
 // MARK: - Destinations, titles, and links
 
 /// The `.navigationDestination(for: destination:)` of a view in a `NavigationStack`, a site: the view is shown while
-/// the path holds no entry of `Destination` the site shows, and `destination(value)` in its place for the entry
-/// `NavigationStackContext` says, with the page of that entry in the environment, where the title of the destination
-/// is set. The site registers itself for the type and its page's level as its body is evaluated, before the views
-/// inside it are, so that a link pushed from an `onAppear` inside the content finds it; it is forgotten as the site
-/// unmounts, unless a deeper page is on top, whose links still find the type.
+/// the entry on top of the path is not of `Destination`, or is one a site deeper shows the page of; and
+/// `destination(value)` in its place for the entry on top of the path of `Destination`, with the page of that entry in
+/// the environment, where the title of the destination is set. Where the entry on top is of another type whose site
+/// is registered at a page deeper than this one, this site, the outermost passed through, shows that site's page
+/// whole in its place, as `NavigationStackContext.deeperPage()` builds it. The site registers itself, with a builder of
+/// its destination, for the type and its page's level as its body is evaluated, before the views inside it are, so
+/// that a link pushed from an `onAppear` inside the content finds it; it is forgotten as the site unmounts, unless a
+/// deeper page is on top, whose links still find the type.
 @MainActor
 private struct NavigationDestinationModifier<Destination: Hashable & Sendable, Dest: View>:
   ViewModifier
@@ -932,6 +972,8 @@ private struct NavigationDestinationModifier<Destination: Hashable & Sendable, D
         destination(shown.value)
           .environment(\.navigationStackContext, context.showing(entryIndex: shown.index))
           .id(context.pageKey(at: shown.index))
+      } else if let context, let page = context.deeperPage() {
+        page
       } else {
         content
       }
@@ -942,20 +984,30 @@ private struct NavigationDestinationModifier<Destination: Hashable & Sendable, D
     }
   }
 
-  /// The context of the stack around, with this site registered in it for `Destination` at its page's level; `nil`
-  /// outside any stack.
+  /// The context of the stack around, with this site registered in it for `Destination` at its page's level and with
+  /// a builder of its destination; `nil` outside any stack.
   private func registeredContext() -> NavigationStackContext? {
     guard let context else { return nil }
-    context.coordinator.register(site: siteID, for: Destination.self, at: context.level)
+    let destination = destination
+    context.coordinator.register(
+      site: siteID, for: Destination.self, at: context.level
+    ) { value in
+      guard let value = value as? Destination else {
+        fatalError(
+          "PortableSwiftUI: a .navigationDestination(for: \(Destination.self)) site was asked for the destination of a "
+            + "value of \(type(of: value)); a site is asked for the values of its own type alone.")
+      }
+      return AnyView(destination(value))
+    }
     return context
   }
 }
 
 extension View {
   /// Associates `destination` with values of `Destination` pushed onto the `NavigationStack` around this view: while
-  /// the stack's path holds such a value from this view's level on and the entry on top is shown through this site,
-  /// `destination(value)` is shown in place of this view, and the view again once none is left, mounted anew.
-  /// `NavigationStack` says which site answers where there are several.
+  /// the entry of `Destination` is on top of the stack's path, `destination(value)` is shown as the page of that
+  /// entry in place of this view, and the view again once none is left, mounted anew. Applied inside a page, the
+  /// destination shows as the whole page too. `NavigationStack` says which site answers where there are several.
   public func navigationDestination<D: Hashable & Sendable, C: View>(
     for data: D.Type,
     @ViewBuilder destination: @escaping @MainActor (D) -> C

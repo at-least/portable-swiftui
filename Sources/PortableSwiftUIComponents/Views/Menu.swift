@@ -114,11 +114,13 @@ public struct Divider: CustomPrimitiveView {
 /// line of a menu that does nothing is; a `Divider` is a separator. A `Section` is read as its header, its content
 /// and its footer, one after another. A nested `Menu` is read as a disabled item titled by its label over the entries
 /// of its content, as no submenu is shown yet. A `Group`, a stack, an `if`, an optional, the `TupleView` of several
-/// views, the `body` of a view of its own and the modifiers a view can carry around any of these are looked through,
-/// as `optionChildren(of:)` finds them. Of those modifiers, `.disabled(_:)` alone changes what is read, through
-/// `EnvironmentTransformingView.apply(to:)`: an item is disabled where the environment around it leaves it, so a
-/// `.disabled(false)` inside a `.disabled(true)` enables nothing, as it does not in the graph. A `ForEach`, a view
-/// tagged with `.tag(_:)` and any other view the graph reconciles itself is refused, naming what was found.
+/// views, an `AnyView`, the `body` of a view of its own and the modifiers a view can carry around any of these are
+/// looked through, as `optionChildren(of:)` finds them; and a `ForEach` is read as the view of each of its elements,
+/// in order, as `optionChildren(of:)` gives them through `ForEachContentEnumerable`. Of those modifiers,
+/// `.disabled(_:)` alone changes what is read, through `EnvironmentTransformingView.apply(to:)`: an item is disabled
+/// where the environment around it leaves it, so a `.disabled(false)` inside a `.disabled(true)` enables nothing, as
+/// it does not in the graph. A view tagged with `.tag(_:)` and any other view the graph reconciles itself is refused,
+/// naming what was found.
 @MainActor
 enum MenuContentReader {
   static func entries(of content: any View) -> [MenuEntry] {
@@ -168,13 +170,19 @@ enum MenuContentReader {
         entries.append(.item(MenuItem(title, isDisabled: true) {}))
       }
       appendEntries(of: menu.menuContent, environment: innerEnvironment, into: &entries)
+    case is any ForEachContentEnumerable:
+      for element in optionChildren(of: content) {
+        appendEntries(of: element, environment: innerEnvironment, into: &entries)
+      }
     case is any TaggedOptionSource:
       fatalError(
-        "PortableSwiftUI: a ForEach, or a view tagged with .tag(_:), in the content of a Menu or of a contextMenu "
-          + "cannot be shown in a menu, as a menu reads its items by value; write the Buttons one by one, in a Group "
-          + "or in the body of a view of their own")
+        "PortableSwiftUI: a view tagged with .tag(_:), in the content of a Menu or of a contextMenu, cannot be shown "
+          + "in a menu, as a menu reads its items by value and a tagged view is an option of a Picker; write the "
+          + "Buttons one by one, in a Group or in the body of a view of their own")
     default:
-      if content is any ContentWrappingView || content is any StructuralContentView {
+      if content is any ContentWrappingView || content is any AnyContentWrappingView
+        || content is any StructuralContentView
+      {
         for child in wrappingChildren(of: content) {
           appendEntries(of: child, environment: innerEnvironment, into: &entries)
         }
@@ -347,18 +355,21 @@ extension View {
 
 // MARK: - The trigger
 
-/// The button that opens a `Menu`: a `SequoiaButtonRenderer` button titled by the menu's label, or the chrome of one
-/// behind a label of any other view, as `TitleButton` and `ButtonChrome` are a `Button`'s, with the menu's indicator
-/// after the title: a chevron pointing down, as the popup button of a `Picker` shows, in the accent color, which
-/// `menuIndicator(.hidden)` leaves out. How the button looks comes from `menuStyle(_:)` in its environment, `.button`
-/// where none is set, a push button as `buttonStyle(_:)` draws it, or `.borderlessButton`, a `.borderless` button
-/// whatever `buttonStyle(_:)` says. A click, Space or Return opens the menu and a click closes it; opened by the
-/// keyboard, the menu highlights its first item that can be picked. While the menu is open the button is drawn pressed
-/// and tells "expanded" as its value.
+/// The button that opens a `Menu` under one of the built-in `ButtonStyle` views: a `SequoiaButtonRenderer` button
+/// titled by the menu's label, or the chrome of one behind a label of any other view, as `TitleButton` and
+/// `ButtonChrome` are a `Button`'s, with the menu's indicator after the title: a chevron pointing down, as the popup
+/// button of a `Picker` shows, in the accent color, which `menuIndicator(.hidden)` leaves out. How the button looks
+/// comes from `menuStyle(_:)` in its environment, `.button` where none is set, the look the `buttonStyle(_:)` around
+/// the menu names, or `.borderlessButton`, a `.borderless` button whatever `buttonStyle(_:)` says. A click, Space or
+/// Return opens the menu and a click closes it; opened by the keyboard, the menu highlights its first item that can be
+/// picked. While the menu is open the button is drawn pressed and tells "expanded" as its value.
 @MainActor
 struct MenuTrigger: CustomPrimitiveView {
   /// The title drawn in the button, or `nil` behind a label of any other view.
   var title: String?
+  /// The built-in look the `buttonStyle(_:)` around the menu names, which the button is drawn in under the `.button`
+  /// look of `menuStyle(_:)`.
+  var look: SequoiaButtonStyle
   var isPresented: Binding<Bool>
   var highlightedIndex: Binding<Int?>
   var firstEnabledIndex: Int?
@@ -379,7 +390,7 @@ struct MenuTrigger: CustomPrimitiveView {
     let textStyle = TextStyle(
       families: theme.typography.families,
       size: metrics.fontSize,
-      weight: SequoiaButtonRenderer().titleWeight(for: environment.buttonStyle),
+      weight: SequoiaButtonRenderer().titleWeight(for: look, role: nil),
       color: theme.colors.labelPrimary)
     let textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     // The indicator, where there is one, takes the checkmark column of a picker's popup button after the title.
@@ -459,7 +470,7 @@ struct MenuTrigger: CustomPrimitiveView {
     let theme = resolvedSequoiaTheme(in: environment)
     let button = SequoiaButtonRenderer().render(
       title: title ?? "",
-      style: Self.buttonStyle(for: environment),
+      style: Self.look(for: environment, builtIn: look),
       role: nil,
       size: environment.controlSize,
       state: state,
@@ -478,10 +489,100 @@ struct MenuTrigger: CustomPrimitiveView {
       drawOps: button.drawOps + indicator, accessibility: button.accessibility)
   }
 
-  /// The `SequoiaButtonStyle` the button is drawn with: the one of the environment for a push button, and `.borderless`
-  /// for a `.borderlessButton` menu.
-  private static func buttonStyle(for environment: EnvironmentValues) -> SequoiaButtonStyle {
-    environment.menuStyle == .borderlessButton ? .borderless : environment.buttonStyle
+  /// The `SequoiaButtonStyle` the button is drawn with: `builtIn`, the look of the `buttonStyle(_:)` around the menu,
+  /// for a push button, and `.borderless` for a `.borderlessButton` menu.
+  private static func look(
+    for environment: EnvironmentValues, builtIn: SequoiaButtonStyle
+  ) -> SequoiaButtonStyle {
+    environment.menuStyle == .borderlessButton ? .borderless : builtIn
+  }
+}
+
+/// The button of a `Menu` under a `ButtonStyle` of one's own, which is none of the built-in ones: the views the
+/// style's `makeBody(configuration:)` returns for the menu's label, told pressed while the menu is presented, over a
+/// `MenuPressSurface` behind them that opens the menu as `MenuTrigger` does.
+@MainActor
+struct StyledMenuTrigger<Label: View>: View {
+  var label: Label
+  var style: any ButtonStyle
+  var isPresented: Binding<Bool>
+  var highlightedIndex: Binding<Int?>
+  var firstEnabledIndex: Int?
+
+  var body: some View {
+    AnyView(
+      holding: style.makeBody(
+        configuration: ButtonStyleConfiguration(
+          label: AnyView(label), role: nil, isPressed: isPresented.wrappedValue))
+    )
+    .background {
+      MenuPressSurface(
+        isPresented: isPresented,
+        highlightedIndex: highlightedIndex,
+        firstEnabledIndex: firstEnabledIndex,
+        accessibilityLabel: (label as? Text)?.content ?? "")
+    }
+  }
+}
+
+/// What takes the pointer, the keys and the accessibility of the button of a `Menu` of a style of its own, behind the
+/// style's views: it draws nothing but the focus ring a `SequoiaButtonStyle` button draws around itself while it has
+/// the keyboard focus, is as large as the style's views, and opens the menu on a click, and on Space or Return with
+/// its first item highlighted, as `MenuTrigger` does. It is a button to assistive technology, named by the label where
+/// that is one `Text`, whose value is "expanded" while the menu is presented and "collapsed" else.
+@MainActor
+struct MenuPressSurface: CustomPrimitiveView {
+  var isPresented: Binding<Bool>
+  var highlightedIndex: Binding<Int?>
+  var firstEnabledIndex: Int?
+  var accessibilityLabel: String
+
+  var isFocusable: Bool { true }
+
+  func sizeThatFits(
+    _ proposal: ProposedViewSize,
+    environment: EnvironmentValues,
+    textMeasurer: any TextMeasurer
+  ) -> Size {
+    proposal.replacingUnspecifiedDimensions(by: Size(width: 0, height: 0))
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> [DrawOp] {
+    pressSurfaceFocusRing(in: frame, environment: environment, interaction: interaction)
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> AccessibilityInfo {
+    AccessibilityInfo(
+      role: .button,
+      label: accessibilityLabel,
+      value: isPresented.wrappedValue ? "expanded" : "collapsed",
+      bounds: frame,
+      actions: interaction.isDisabled ? [] : [.press, .focus])
+  }
+
+  func handlePointer(_ action: PointerAction, in frame: Rect) {
+    if case .clicked(_, .primary, _, _) = action {
+      open(highlightingFirstItem: false)
+    }
+  }
+
+  func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
+    guard key == .space || key == .enter else { return false }
+    open(highlightingFirstItem: true)
+    return true
+  }
+
+  private func open(highlightingFirstItem: Bool) {
+    highlightedIndex.wrappedValue = highlightingFirstItem ? firstEnabledIndex : nil
+    isPresented.wrappedValue.toggle()
   }
 }
 
@@ -880,15 +981,20 @@ struct MenuEntryRow: CustomPrimitiveView {
 /// `.borderlessButton`, its title and indicator over a faint tint while hovered or pressed.
 ///
 /// The content is read by `MenuContentReader`: a `Button` is an item, a `Text` a disabled item, a `Divider` a
-/// separator, a `Section` its header, content and footer, and a nested `Menu` a disabled item over its entries. While
-/// the menu is open the keyboard focus ring holds its rows alone, so `Tab` moves the focus from the button into the
-/// menu, where Down, Up, Home, End, Return and Space act as `MenuList` says.
+/// separator, a `Section` its header, content and footer, a `ForEach` the views of its elements and a nested `Menu`
+/// a disabled item over its entries. While the menu is open the keyboard focus ring holds its rows alone, so `Tab`
+/// moves the focus from the button into the menu, where Down, Up, Home, End, Return and Space act as `MenuList` says.
+///
+/// The button takes the `buttonStyle(_:)` around it: under one of the built-in styles it is drawn as the paragraph
+/// above says, with that style's look; under a style of your own, a `ButtonStyle`, the style makes the button as it
+/// makes a `Button`'s, told pressed while the menu is presented, and the frame behind its views opens the menu.
 @MainActor
 public struct Menu<Label: View, Content: View>: View {
   public var content: Content
   public var label: Label
 
   @Environment(\.self) private var environment
+  @Environment(\.buttonStyle) private var buttonStyle
   @State private var isPresented = false
   @State private var highlightedIndex: Int?
 
@@ -908,9 +1014,27 @@ public struct Menu<Label: View, Content: View>: View {
   @ViewBuilder
   private func trigger(for entries: [MenuEntry]) -> some View {
     let firstEnabledIndex = MenuEntryRow.enabledItemIndices(in: entries).first
+    if let look = (buttonStyle as? any SequoiaBuiltinButtonStyle)?.look {
+      builtInTrigger(look: look, firstEnabledIndex: firstEnabledIndex)
+    } else {
+      StyledMenuTrigger(
+        label: label,
+        style: buttonStyle,
+        isPresented: $isPresented,
+        highlightedIndex: $highlightedIndex,
+        firstEnabledIndex: firstEnabledIndex
+      )
+    }
+  }
+
+  /// The trigger of the `.button` look, drawn by `MenuTrigger` with `look`: the button titled by a label of one
+  /// `Text`, or the chrome behind a label of any other view.
+  @ViewBuilder
+  private func builtInTrigger(look: SequoiaButtonStyle, firstEnabledIndex: Int?) -> some View {
     if let text = label as? Text {
       MenuTrigger(
         title: text.content,
+        look: look,
         isPresented: $isPresented,
         highlightedIndex: $highlightedIndex,
         firstEnabledIndex: firstEnabledIndex
@@ -931,6 +1055,7 @@ public struct Menu<Label: View, Content: View>: View {
         .background {
           MenuTrigger(
             title: nil,
+            look: look,
             isPresented: $isPresented,
             highlightedIndex: $highlightedIndex,
             firstEnabledIndex: firstEnabledIndex

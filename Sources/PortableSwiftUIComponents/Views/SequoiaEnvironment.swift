@@ -12,7 +12,7 @@ private struct ControlSizeKey: EnvironmentKey {
 
 @MainActor
 private struct ButtonStyleKey: EnvironmentKey {
-  static let defaultValue = SequoiaButtonStyle.bordered
+  static let defaultValue: any ButtonStyle = DefaultButtonStyle()
 }
 
 @MainActor
@@ -48,8 +48,11 @@ extension EnvironmentValues {
     set { self[ControlSizeKey.self] = newValue }
   }
 
-  /// The default style applied to `Button` views in this subtree.
-  public var buttonStyle: SequoiaButtonStyle {
+  /// The style of the `Button` views of this subtree, as the `buttonStyle(_:)` around them sets it: `.automatic`
+  /// where none is set, the bordered push button of the macOS 15 Sequoia desktop. A style that is `Equatable`, as the
+  /// built-in ones are, is compared with the one set before it, so that a view under it is reconciled again only where
+  /// the style differs; one that is not is taken as new each time the view that sets it is reconciled.
+  public var buttonStyle: any ButtonStyle {
     get { self[ButtonStyleKey.self] }
     set { self[ButtonStyleKey.self] = newValue }
   }
@@ -133,8 +136,12 @@ extension View {
     environment(\.controlSize, size)
   }
 
-  /// Sets the style for `Button` views within this view's subtree.
-  public func buttonStyle(_ style: SequoiaButtonStyle) -> EnvironmentModifierView<Self> {
+  /// Sets the style of the `Button` views of this view's subtree, the nearest style around a button winning: one of
+  /// the built-in ones, `.automatic`, `.bordered`, `.borderedProminent`, `.plain`, `.borderless` or `.link`, or a style
+  /// of your own, a `ButtonStyle`, with which `Button` says how a button draws itself. The button of a `Menu` of the
+  /// `.button` look takes the built-in style around it too, and a style of your own makes its button as it makes a
+  /// `Button`'s.
+  public func buttonStyle<S: ButtonStyle>(_ style: S) -> EnvironmentModifierView<Self> {
     environment(\.buttonStyle, style)
   }
 

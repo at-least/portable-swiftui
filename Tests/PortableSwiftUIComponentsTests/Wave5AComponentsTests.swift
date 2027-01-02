@@ -111,6 +111,10 @@ private func findNode(
   firstNode(in: root) { $0.info.role == role && $0.info.label == label && $0.info.value == value }
 }
 
+private func hasNode(_ label: String, in root: AccessibilityNode) -> Bool {
+  firstNode(in: root) { $0.info.label == label } != nil
+}
+
 private func labels(in root: AccessibilityNode) -> [String] {
   [root.info.label] + root.children.flatMap { labels(in: $0) }
 }
@@ -236,10 +240,10 @@ extension Mounted {
 // MARK: - Styles of the tests' own
 
 /// A label style that colors the title red and puts the icon after it, 12 pt away.
-private struct TrailingIconLabelStyle<Title: View, Icon: View>: LabelStyle {
+private struct TrailingIconLabelStyle: LabelStyle {
   private let red = Color(red: 1, green: 0, blue: 0)
 
-  func makeBody(configuration: LabelStyleConfiguration<Title, Icon>) -> some View {
+  func makeBody(configuration: LabelStyleConfiguration) -> some View {
     HStack(spacing: 12) {
       configuration.title.foregroundStyle(red)
       configuration.icon.foregroundStyle(red)
@@ -249,12 +253,12 @@ private struct TrailingIconLabelStyle<Title: View, Icon: View>: LabelStyle {
 
 /// A button style of a capsule around its label, filled with the accent color and gray while pressed, which tells
 /// its role by a red capsule.
-private struct CapsuleButtonStyle<Label: View>: ButtonStyle {
+private struct CapsuleButtonStyle: ButtonStyle {
   private let normal = Color(red: 0, green: 0.478, blue: 1)
   private let pressed = Color(red: 0.5, green: 0.5, blue: 0.5)
   private let destructive = Color(red: 1, green: 0, blue: 0)
 
-  func makeBody(configuration: ButtonStyleConfiguration<Label>) -> some View {
+  func makeBody(configuration: ButtonStyleConfiguration) -> some View {
     let fill =
       configuration.role == .destructive
       ? destructive : (configuration.isPressed ? pressed : normal)
@@ -281,7 +285,8 @@ struct Wave5AComponentsTests {
     #expect(TitleOnlyLabelStyle().resolved == .titleOnly)
     #expect(IconOnlyLabelStyle().resolved == .iconOnly)
     let env = EnvironmentValues()
-    #expect(env.labelStyle == .automatic)
+    #expect(env.labelStyle is DefaultLabelStyle, "the environment's style is .automatic by default")
+    #expect(env.buttonStyle is DefaultButtonStyle, "and so is the environment's button style")
     // The nearest style around a label wins: iconOnly here, inside titleOnly.
     let styled = render(
       Label("Star", systemImage: "star").labelStyle(.iconOnly).labelStyle(.titleOnly))
@@ -771,6 +776,146 @@ struct Wave5AComponentsTests {
     #expect(!locked.key(.tab))
   }
 
+  @Test
+  func
+    `a ButtonStyle of the test's own set on a container makes the buttons inside it, the nearest style around a button winning`()
+    throws
+  {
+    var presses = 0
+    var edits = 0
+    let normal = Color(red: 0, green: 0.478, blue: 1)
+    let pressed = Color(red: 0.5, green: 0.5, blue: 0.5)
+    let theme = SequoiaTheme.light
+    var mounted = render(
+      VStack(spacing: 10) {
+        Button("Save") { presses += 1 }
+        Button("Edit") { edits += 1 }.buttonStyle(.bordered)
+        Button("Open") {}
+          .buttonStyle(CapsuleButtonStyle())
+          .buttonStyle(CapsuleButtonStyle())
+      }
+      .buttonStyle(CapsuleButtonStyle()))
+    let save = try #require(findNode(role: .button, label: "Save", in: mounted.tree))
+    let edit = try #require(findNode(role: .button, label: "Edit", in: mounted.tree))
+    let open = try #require(findNode(role: .button, label: "Open", in: mounted.tree))
+    // Save and Open are the style's capsules, the style set on the container and on Open itself alike; Edit, with a
+    // built-in style set on itself nearer than the container's, is the bordered push button, as wide as its title and
+    // a button's padding and as tall as a button, on the control fill.
+    #expect(squircleFills(of: normal, in: mounted.ops) == [save.info.bounds, open.info.bounds])
+    // "Save" and "Edit" are 31.2 pt wide at the default measurer.
+    #expect(save.info.bounds.width == 2 * 12 + 31.2)
+    #expect(save.info.bounds.height == 2 * 6 + 17)
+    #expect(open.info.bounds.size == save.info.bounds.size)
+    #expect(textStyles(of: "Save", in: mounted.ops).first?.color == Color.white)
+    #expect(edit.info.bounds.size == Size(width: 2 * 8.5 + 31.2, height: 20))
+    #expect(
+      squircleFills(of: theme.colors.controlBackground, in: mounted.ops).contains(edit.info.bounds))
+    #expect(textStyles(of: "Edit", in: mounted.ops).first?.color == theme.colors.labelPrimary)
+
+    // The style is told the press of a button in the container: held on Save, its capsule is gray, and the release
+    // runs the action; Edit runs on a click as any bordered button.
+    let point = center(of: save.info.bounds)
+    _ = mounted.press(at: point)
+    #expect(squircleFills(of: pressed, in: mounted.ops) == [save.info.bounds])
+    #expect(squircleFills(of: normal, in: mounted.ops) == [open.info.bounds])
+    _ = mounted.release(at: point)
+    #expect(presses == 1)
+    #expect(squircleFills(of: normal, in: mounted.ops) == [save.info.bounds, open.info.bounds])
+    _ = mounted.click(at: center(of: edit.info.bounds))
+    #expect(edits == 1)
+    // Keys reach a button of the container's style too: Tab to Save, Space runs it.
+    #expect(mounted.key(.tab))
+    _ = mounted.render()
+    #expect(hasFocusRing(in: mounted.ops, color: theme.colors.focusRing))
+    #expect(mounted.key(.space))
+    #expect(presses == 2)
+  }
+
+  @Test
+  func
+    `a LabelStyle of the test's own set on a container makes the labels inside it, the nearest style around a label winning`()
+    throws
+  {
+    let red = Color(red: 1, green: 0, blue: 0)
+    let mounted = render(
+      VStack(spacing: 10) {
+        Label("One", systemImage: "star")
+        Label("Two", systemImage: "star").labelStyle(.titleOnly)
+        Label("Three", systemImage: "star").labelStyle(TrailingIconLabelStyle())
+      }
+      .labelStyle(TrailingIconLabelStyle()))
+    // The stack adds no node: the window's children are the labels' views in order.
+    #expect(labels(in: mounted.tree) == ["", "One", "star", "Two", "Three", "star"])
+    let children = mounted.tree.children
+    let oneTitle = children[0]
+    let oneIcon = children[1]
+    let twoTitle = children[2]
+    let threeTitle = children[3]
+    let threeIcon = children[4]
+    // One and Three put the title first and the icon 12 pt after it, in the red the style names: the style of the
+    // container reaches One, and the one set on Three itself is the same. Two, with the built-in `.titleOnly` set on
+    // itself nearer than the container's style, shows the title alone, "Two" being 23.4 pt wide.
+    #expect(oneTitle.info.label == "One")
+    #expect(threeTitle.info.label == "Three")
+    #expect(oneTitle.info.bounds.maxX + 12 == oneIcon.info.bounds.x)
+    #expect(threeTitle.info.bounds.maxX + 12 == threeIcon.info.bounds.x)
+    #expect(textStyles(of: "One", in: mounted.ops).map(\.color) == [red])
+    #expect(textStyles(of: "Three", in: mounted.ops).map(\.color) == [red])
+    #expect(twoTitle.info.bounds.width == 3 * 7.8)
+    #expect(
+      ops(mentioning: SequoiaTheme.light.colors.labelPrimary, in: mounted.ops).filter {
+        texts(in: [$0]).isEmpty
+      }.isEmpty,
+      "no icon is drawn in the label color: both icons are red")
+  }
+
+  @Test
+  func
+    `a Menu takes the ButtonStyle around it: under a style of the test's own its button is the style's`()
+    throws
+  {
+    var duplicates = 0
+    let normal = Color(red: 0, green: 0.478, blue: 1)
+    let pressed = Color(red: 0.5, green: 0.5, blue: 0.5)
+    var mounted = render(
+      Menu("Actions") { Button("Duplicate") { duplicates += 1 } }
+        .buttonStyle(CapsuleButtonStyle()))
+    let trigger = try #require(findNode(role: .button, label: "Actions", in: mounted.tree))
+    // The button of the menu is the style's capsule, titled in white, telling "collapsed".
+    #expect(squircleFills(of: normal, in: mounted.ops) == [trigger.info.bounds])
+    #expect(textStyles(of: "Actions", in: mounted.ops).first?.color == Color.white)
+    #expect(trigger.info.value == "collapsed")
+    #expect(trigger.info.actions == [.press, .focus])
+    // A click opens the menu as before: the button is told pressed while the menu is up, and Escape closes it.
+    _ = mounted.click(at: center(of: trigger.info.bounds))
+    #expect(hasNode("Duplicate", in: mounted.tree))
+    #expect(squircleFills(of: pressed, in: mounted.ops) == [trigger.info.bounds])
+    #expect(
+      findNode(role: .button, label: "Actions", in: mounted.tree)?.info.value == "expanded")
+    #expect(mounted.key(.escape))
+    _ = mounted.render()
+    #expect(!hasNode("Duplicate", in: mounted.tree))
+    #expect(squircleFills(of: normal, in: mounted.ops) == [trigger.info.bounds])
+    // Space on the focused button opens the menu with its first item highlighted, and Return on the focused row picks
+    // it.
+    #expect(mounted.key(.tab))
+    #expect(mounted.key(.space))
+    _ = mounted.render()
+    #expect(findNode(role: .button, label: "Actions", in: mounted.tree)?.info.value == "expanded")
+    #expect(mounted.key(.tab))
+    _ = mounted.render()
+    let duplicate = try #require(findNode(role: .button, label: "Duplicate", in: mounted.tree))
+    #expect(
+      squircleFills(of: SequoiaTheme.light.colors.accent, in: mounted.ops)
+        == [
+          Rect(
+            x: duplicate.info.bounds.x + 4, y: duplicate.info.bounds.y,
+            width: duplicate.info.bounds.width - 8, height: duplicate.info.bounds.height)
+        ])
+    #expect(mounted.key(.enter))
+    #expect(duplicates == 1)
+  }
+
   // MARK: 5. inline picker, menuStyle and menuIndicator
 
   @Test
@@ -1241,12 +1386,11 @@ struct Wave5AComponentsTests {
     #expect(rotateDegrees(in: mounted.ops).count == 5 * 8)
     let syncOps = Array(mounted.ops[0..<40])
     #expect(ops(mentioning: SequoiaTrackColors.of(theme).filled, in: syncOps).count == 1)
-    // The phase the animation track holds turns the spinner: a quarter turn on, the third tick from the top, at
-    // 90 degrees, leads at full opacity.
-    mounted.graph.startAnimation(
-      surface: mounted.surface, id: ProgressView.indeterminatePhaseTrackID, from: 0, to: 1,
-      animation: .linear(duration: 1.0), at: 0)
+    // The view turns by itself, by the track it starts: its track begins at the first tick, and a quarter of a second
+    // on the phase is a quarter turn, the third tick from the top, at 90 degrees, leading at full opacity.
+    #expect(mounted.graph.hasActiveAnimations(for: mounted.surface))
     let before = mounted.ops.snapshot
+    #expect(mounted.graph.tickAnimations(surface: mounted.surface, at: 0))
     #expect(mounted.graph.tickAnimations(surface: mounted.surface, at: 0.25))
     _ = mounted.render()
     #expect(mounted.ops.snapshot != before)

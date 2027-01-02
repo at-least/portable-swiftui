@@ -19,9 +19,9 @@ enum TooltipMetrics: Sendable {
   static let lightFill = sequoiaSRGB(0xFFFDF5)
 }
 
-/// The modifier behind `.help`: the content with a hover catcher behind it and, while the pointer is over the
-/// catcher, the tooltip bubble under the content, laid out by `TooltipLayout` so that neither changes the
-/// content's size.
+/// The modifier behind `.help`: the content and, while the pointer is over it, the tooltip bubble under it, laid out
+/// by `TooltipLayout` so that neither changes the content's size. `.onHover` tells whether the pointer is over the
+/// view, a control or a view with a tap gesture inside it included, which takes the press in its place.
 @MainActor
 struct HelpModifier: ViewModifier {
   var text: String
@@ -29,11 +29,10 @@ struct HelpModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     LayoutModifierView(
-      content: TupleView(
-        content.background { HoverCatcher(isHovered: $isHovered) },
-        tooltip
-      ),
-      layout: TooltipLayout())
+      content: TupleView(content, tooltip),
+      layout: TooltipLayout()
+    )
+    .onHover { isHovered = $0 }
   }
 
   @ViewBuilder
@@ -48,13 +47,14 @@ extension View {
   /// Shows `text` as a tooltip while the pointer is over this view: a bubble of 4 pt corner radius under the
   /// view, 4 pt below it and centered on it, its text in 11 pt, over a warm white in the Light theme and
   /// `SequoiaColors.surfaceElevated` in Dark, edged with `SequoiaColors.controlBorder` and casting a soft shadow.
-  /// An empty text shows nothing. Nothing of it takes a press: the view is laid out as it is without it, and what
-  /// the view draws is drawn as before.
+  /// An empty text shows nothing. Nothing of it takes a press: the view is laid out as it is without it, what
+  /// the view draws is drawn as before, and a control or a tap gesture inside the view takes the press as it
+  /// does. The tooltip shows over a control inside the view too; it goes as the pointer leaves the view or the
+  /// surface, and a disabled view is never hovered, so it shows none.
   ///
-  /// The catcher lies behind the view, so a control or a tap gesture inside the view is hovered in its place and
-  /// no tooltip shows over that part of the view; and the bubble is drawn with the view, so a view after it in
-  /// the same container draws over the bubble. A toolbar draws its strip after the view under it, so the tooltip
-  /// of an item in a toolbar is over that view.
+  /// The bubble is drawn with the view, so a view after it in the same container draws over the bubble. A toolbar
+  /// draws its strip after the view under it, so the tooltip of an item in a toolbar is over that view. The
+  /// modifier adds no accessibility node of its own, and the bubble is a group named "Tooltip".
   public func help(_ text: String) -> some View {
     modifier(HelpModifier(text: text))
   }
@@ -80,43 +80,6 @@ struct TooltipLayout: Layout {
     bubble.place(
       at: Point(x: bounds.x + (bounds.width - size.width) / 2, y: bounds.maxY + TooltipMetrics.gap),
       anchor: .topLeading, proposal: .unspecified)
-  }
-}
-
-/// Behind the content of a `.help`, as wide and tall as it: tells whether the pointer is over it, and takes no
-/// other pointer action. It draws nothing and is a group without a name to a screen reader.
-@MainActor
-struct HoverCatcher: CustomPrimitiveView {
-  var isHovered: Binding<Bool>
-
-  func sizeThatFits(
-    _ proposal: ProposedViewSize, environment: EnvironmentValues, textMeasurer: any TextMeasurer
-  ) -> Size {
-    let size = proposal.replacingUnspecifiedDimensions(by: Size(width: 0, height: 0))
-    return Size(width: max(0, size.width), height: max(0, size.height))
-  }
-
-  func draw(
-    in frame: Rect, environment: EnvironmentValues, interaction: PrimitiveInteractionState
-  ) -> [DrawOp] {
-    []
-  }
-
-  func accessibility(
-    in frame: Rect, environment: EnvironmentValues, interaction: PrimitiveInteractionState
-  ) -> AccessibilityInfo {
-    AccessibilityInfo(role: .group, label: "", value: nil, bounds: frame, actions: [])
-  }
-
-  func handlePointer(_ action: PointerAction, in frame: Rect) {
-    switch action {
-    case .hoverEntered:
-      isHovered.wrappedValue = true
-    case .hoverExited:
-      isHovered.wrappedValue = false
-    default:
-      break
-    }
   }
 }
 
