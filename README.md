@@ -36,7 +36,7 @@ struct CounterApp: App {
   dependencies: [.product(name: "SwiftUI", package: "portable-swiftui")])
 ```
 
-A file that uses a type of Foundation, such as `Date`, imports `Foundation` itself. Every `WindowGroup` opens its window at the launch.
+A file that uses a type of Foundation, such as `Date`, imports `Foundation` itself. Every `WindowGroup` and `Window` opens its window at the launch; `Settings` opens by `openWindow(id: "settings")`.
 
 Then run SwiftPM through the script that comes with it. It fetches the pinned Impeller, checks its SHA256 and tells SwiftPM where it is; no flag is needed in your own `Package.swift`. On Linux, install `libwayland-dev`, `libxkbcommon-dev`, `libfontconfig-dev`, and `libvulkan-dev` with `pkg-config`, and the fonts `fonts-noto-cjk` and `fonts-noto-color-emoji`, without which an app does not start: [debian/packages.txt](debian/packages.txt) names the packages on Debian 13.
 

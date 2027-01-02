@@ -27,6 +27,8 @@ public final class ViewWindowHost {
   /// The modifier keys down in the window, as its last `.modifiersChanged` event said them; none once the window is
   /// deactivated, until the platform reports again.
   public private(set) var currentModifiers: KeyModifiers = []
+  /// Called with `currentModifiers` each time an event changes it, before that event is dispatched.
+  public var onModifiersChanged: (@MainActor (KeyModifiers) -> Void)?
 
   init<Content: View>(
     application: Application,
@@ -92,7 +94,11 @@ public final class ViewWindowHost {
       return
     }
 
-    currentModifiers = Self.currentModifiers(after: event, held: currentModifiers)
+    let modifiers = Self.currentModifiers(after: event, held: currentModifiers)
+    if modifiers != currentModifiers {
+      currentModifiers = modifiers
+      onModifiersChanged?(modifiers)
+    }
     if Self.dispatchEvent(
       event,
       to: graph,

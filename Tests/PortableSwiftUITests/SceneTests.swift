@@ -113,6 +113,54 @@ private func shown(_ window: WindowSceneDescriptor) -> [String] {
   return labels(graph, graph.addSurface(window.makeView()))
 }
 
+private struct AllScenesApp: App {
+  var body: some Scene {
+    WindowGroup("Main") { Named(name: "main") }
+    Window("About", id: "about") { Named(name: "about") }
+    WindowGroup("Document", id: "document", for: Int.self) { @MainActor $number in
+      Named(name: "document \(number.map { "\($0)" } ?? "none")")
+    }
+    WindowGroup(id: "note", for: String.self) { @MainActor $text in Named(name: text ?? "no note") }
+    Settings { Named(name: "settings") }
+  }
+}
+
+private struct ResizableApp: App {
+  var body: some Scene {
+    WindowGroup("Default") { Named(name: "a") }
+    WindowGroup("Inner") { Named(name: "b") }
+      .windowResizability(.contentMinSize)
+      .windowResizability(.contentSize)
+    Window("Outer", id: "c") { Named(name: "c") }
+      .windowResizability(.contentSize)
+  }
+}
+
+private struct PhaseView: View {
+  @Environment(\.scenePhase) private var phase
+  var body: some View {
+    Named(name: "\(phase)")
+  }
+}
+
+private struct OpenerView: View {
+  @Environment(\.openWindow) private var openWindow
+  var body: some View {
+    Named(name: "opener")
+      .onAppear {
+        openWindow(id: "a")
+        openWindow(id: "b", value: 7)
+        openWindow(value: "text")
+      }
+  }
+}
+
+/// The requests an `OpenWindowAction` was called with.
+@MainActor
+private final class Requests {
+  var all: [OpenWindowRequest] = []
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -200,5 +248,64 @@ struct SceneTests {
     let windows = resolveWindowScenes(from: StatefulScene())
     #expect(windows.map(\.title) == ["From the scene's state"])
     #expect(windows.flatMap(shown) == ["From the scene's state"])
+  }
+
+  @Test func windowAndValueGroupsOpenAtTheLaunchAndSettingsDoesNot() {
+    let all = resolveScenes(from: AllScenesApp()).windows
+    #expect(all.map(\.kind) == [.group, .single, .group, .group, .settings])
+    #expect(all.map(\.id) == [nil, "about", "document", "note", "settings"])
+    #expect(all.map(\.title) == ["Main", "About", "Document", "", "Settings"])
+    let int = ObjectIdentifier(Int.self)
+    let string = ObjectIdentifier(String.self)
+    #expect(all.map(\.valueType) == [nil, nil, int, string, nil])
+
+    let launched = resolveWindowScenes(from: AllScenesApp())
+    #expect(launched.map(\.id) == [nil, "about", "document", "note"])
+    #expect(launched.flatMap(shown) == ["main", "about", "document none", "no note"])
+    #expect(all.filter { $0.id == "settings" }.flatMap(shown) == ["settings"])
+  }
+
+  @Test func aValueGroupsWindowShowsItsValueAndFollowsAChangeOfIt() throws {
+    let scene = try #require(
+      resolveScenes(from: AllScenesApp()).windows.first { $0.id == "document" })
+    let presented = PresentedWindowValue(AnyHashable(3))
+    let graph = ViewGraph()
+    let root = scene.makeViewPresenting(presented)
+    let surface = graph.addSurface(root)
+    #expect(labels(graph, surface) == ["document 3"])
+
+    presented.value = AnyHashable(4)
+    _ = graph.update()
+    #expect(labels(graph, surface) == ["document 4"])
+  }
+
+  @Test func windowResizabilityReachesEachWindowInsideAndTheInnerOneWins() {
+    #expect(
+      resolveWindowScenes(from: ResizableApp()).map(\.resizability)
+        == [.automatic, .contentMinSize, .contentSize])
+  }
+
+  @Test func theScenePhaseIsActiveUntilItsSurfaceSaysOtherwise() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(PhaseView())
+    #expect(EnvironmentValues().scenePhase == .active)
+    #expect(labels(graph, surface) == ["active"])
+
+    graph.updateSurfaceEnvironment(surface) { $0.scenePhase = .inactive }
+    _ = graph.update()
+    #expect(labels(graph, surface) == ["inactive"])
+  }
+
+  @Test func openWindowHandsEachOfItsCallsToItsHandler() {
+    let requests = Requests()
+    let action = OpenWindowAction { requests.all.append($0) }
+    let graph = ViewGraph()
+    _ = graph.addSurface(OpenerView().environment(\.openWindow, action))
+
+    #expect(requests.all.map(\.id) == ["a", "b", nil])
+    #expect(requests.all.map { $0.value.map { "\($0)" } } == [nil, "7", "text"])
+    #expect(
+      requests.all.map(\.valueType)
+        == [nil, ObjectIdentifier(Int.self), ObjectIdentifier(String.self)])
   }
 }
