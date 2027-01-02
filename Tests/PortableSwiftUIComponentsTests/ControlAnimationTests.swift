@@ -32,11 +32,18 @@ private func findNode(role: AccessibilityRole, in root: AccessibilityNode) -> Ac
 }
 
 /// The rectangles `ops` fills with rounded corners, in order: a progress bar's track, then its
-/// sweep indicator.
+/// sweep indicator, each a gradient of one color so that it snaps to device pixels.
 private func roundedFills(_ ops: [DrawOp]) -> [Rect] {
   ops.compactMap { op in
-    guard case .fillRoundedRect(let rect, _, _) = op else { return nil }
-    return rect
+    switch op {
+    case .fillRoundedRect(let rect, _, _):
+      rect
+    case .fillLinearGradient(let rect, _, _, _, _, let stops)
+    where stops.allSatisfy({ $0.color == stops.first?.color }):
+      rect
+    default:
+      nil
+    }
   }
 }
 

@@ -122,10 +122,12 @@ public struct SequoiaSliderRenderer: Sendable {
     let trackColors = SequoiaTrackColors.of(theme)
     let knobColors = SliderKnobColors.of(theme.colorScheme)
 
+    // Each part of the track is a gradient of one color, not continuous, so that its edges are put on the same whole
+    // device pixels as the hairline inside it, at any scale: a `.small` track starts a quarter of a point down.
     var ops: [DrawOp] = []
     let unfilledTrack =
       state.isDisabled ? scaleAlpha(trackColors.unfilled, by: 0.5) : trackColors.unfilled
-    ops.append(.fillRoundedRect(trackRect, cornerRadius: trackRadius, unfilledTrack))
+    ops.append(sequoiaFlatFill(trackRect, cornerRadius: trackRadius, unfilledTrack))
     ops.append(
       .innerBorder(
         trackRect, cornerRadius: trackRadius, continuous: false, width: sequoiaHairlineWidth,
@@ -148,7 +150,7 @@ public struct SequoiaSliderRenderer: Sendable {
         y: trackRect.y,
         width: filledWidth,
         height: trackH)
-      ops.append(.fillRoundedRect(activeRect, cornerRadius: trackRadius, activeFill))
+      ops.append(sequoiaFlatFill(activeRect, cornerRadius: trackRadius, activeFill))
     }
 
     let knobRadius = knob.width * 0.5

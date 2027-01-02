@@ -73,8 +73,10 @@ public struct SequoiaProgressRenderer: Sendable {
     let trackColors = SequoiaTrackColors.of(theme)
     let fillColor = appearsActive ? trackColors.filled : theme.colors.trackInactive
 
+    // Each fill of the track is a gradient of one color, so that its edges are put on the same whole device pixels as
+    // the hairline inside it, at any scale.
     var ops: [DrawOp] = [
-      .fillRoundedRect(trackRect, cornerRadius: trackRadius, trackColors.unfilled),
+      sequoiaFlatFill(trackRect, cornerRadius: trackRadius, trackColors.unfilled),
       .innerBorder(
         trackRect, cornerRadius: trackRadius, continuous: false, width: sequoiaHairlineWidth,
         stops: trackColors.unfilledBorder),
@@ -93,7 +95,7 @@ public struct SequoiaProgressRenderer: Sendable {
           height: trackH)
         ops.append(.save)
         ops.append(.clipRoundedRect(trackRect, cornerRadius: trackRadius, continuous: false))
-        ops.append(.fillRoundedRect(fillRect, cornerRadius: trackRadius, fillColor))
+        ops.append(sequoiaFlatFill(fillRect, cornerRadius: trackRadius, fillColor))
         ops.append(.restore)
       }
       accessibilityValue = "\(Int((clamped * 100).rounded()))%"
@@ -111,7 +113,7 @@ public struct SequoiaProgressRenderer: Sendable {
           height: trackH)
         ops.append(.save)
         ops.append(.clipRoundedRect(trackRect, cornerRadius: trackRadius, continuous: false))
-        ops.append(.fillRoundedRect(indicatorRect, cornerRadius: trackRadius, fillColor))
+        ops.append(sequoiaFlatFill(indicatorRect, cornerRadius: trackRadius, fillColor))
         ops.append(.restore)
       }
       accessibilityValue = "indeterminate"

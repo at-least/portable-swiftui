@@ -33,37 +33,44 @@ import Testing
     [GradientStop(color: srgb(top), location: 0), GradientStop(color: srgb(bottom), location: 1)]
   }
 
-  /// The fill of the regular slider's knob: one color, drawn as a gradient so that it is put on whole device pixels.
-  private func knobFill(_ color: Color) -> DrawOp {
+  /// The fill of a track, of a part of one or of a knob: one color, drawn as a gradient from the top of `rect` to
+  /// its bottom within the rounded rectangle, so that `SceneEncoder` puts its edges on the same whole device pixels as
+  /// the hairline inside it, at any scale.
+  private func trackFill(_ rect: Rect, radius: Double, _ color: Color) -> DrawOp {
     .fillLinearGradient(
-      Self.knob, cornerRadius: 10, continuous: false, start: Point(x: 90, y: 1),
-      end: Point(x: 90, y: 21),
+      rect, cornerRadius: radius, continuous: false, start: Point(x: rect.x, y: rect.y),
+      end: Point(x: rect.x, y: rect.maxY),
       stops: [GradientStop(color: color, location: 0), GradientStop(color: color, location: 1)])
+  }
+
+  /// The fill of the regular slider's knob.
+  private func knobFill(_ color: Color) -> DrawOp {
+    trackFill(Self.knob, radius: 10, color)
   }
 
   @Test func `a slider's tracks take the measured colors of each appearance`() {
     let light = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .light
     ).drawOps
-    #expect(light[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8)))
+    #expect(light[0] == trackFill(Self.track, radius: 2, srgb(0xE8E8E8)))
     #expect(
       light[1]
         == .innerBorder(
           Self.track, cornerRadius: 2, continuous: false, width: 0.5,
           stops: stops(0xDFDFDF, 0xE2E2E2)))
-    #expect(light[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x0A82FF)))
+    #expect(light[2] == trackFill(Self.halfTrack, radius: 2, srgb(0x0A82FF)))
     #expect(light.count == 6)
 
     let dark = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, frame: Self.sliderFrame, theme: .dark
     ).drawOps
-    #expect(dark[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F)))
+    #expect(dark[0] == trackFill(Self.track, radius: 2, srgb(0x3F3F3F)))
     #expect(
       dark[1]
         == .innerBorder(
           Self.track, cornerRadius: 2, continuous: false, width: 0.5,
           stops: stops(0x353535, 0x484848)))
-    #expect(dark[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x177BE5)))
+    #expect(dark[2] == trackFill(Self.halfTrack, radius: 2, srgb(0x177BE5)))
     #expect(dark.count == 6)
   }
 
@@ -77,7 +84,7 @@ import Testing
     // The unfilled track keeps its bytes at half its opacity, and the filled part at 0.35 of its
     // own.
     #expect(
-      lightDisabled[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8).opacity(0.5))
+      lightDisabled[0] == trackFill(Self.track, radius: 2, srgb(0xE8E8E8).opacity(0.5))
     )
     #expect(
       lightDisabled[1]
@@ -86,13 +93,13 @@ import Testing
           stops: stops(0xDFDFDF, 0xE2E2E2)))
     #expect(
       lightDisabled[2]
-        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x0A82FF).opacity(0.35)))
+        == trackFill(Self.halfTrack, radius: 2, srgb(0x0A82FF).opacity(0.35)))
 
     let darkDisabled = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, state: .disabled, frame: Self.sliderFrame, theme: .dark
     ).drawOps
     #expect(
-      darkDisabled[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F).opacity(0.5)))
+      darkDisabled[0] == trackFill(Self.track, radius: 2, srgb(0x3F3F3F).opacity(0.5)))
     #expect(
       darkDisabled[1]
         == .innerBorder(
@@ -100,28 +107,27 @@ import Testing
           stops: stops(0x353535, 0x484848)))
     #expect(
       darkDisabled[2]
-        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, srgb(0x177BE5).opacity(0.35)))
+        == trackFill(Self.halfTrack, radius: 2, srgb(0x177BE5).opacity(0.35)))
 
     let lightInactive = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, state: ControlState(appearsActive: false),
       frame: Self.sliderFrame,
       theme: .light
     ).drawOps
-    #expect(lightInactive[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0xE8E8E8)))
+    #expect(lightInactive[0] == trackFill(Self.track, radius: 2, srgb(0xE8E8E8)))
     #expect(
       lightInactive[2]
-        == .fillRoundedRect(
-          Self.halfTrack, cornerRadius: 2, SequoiaTheme.light.colors.trackInactive))
+        == trackFill(Self.halfTrack, radius: 2, SequoiaTheme.light.colors.trackInactive))
 
     let darkInactive = SequoiaSliderRenderer().render(
       label: "Volume", value: 0.5, state: ControlState(appearsActive: false),
       frame: Self.sliderFrame,
       theme: .dark
     ).drawOps
-    #expect(darkInactive[0] == .fillRoundedRect(Self.track, cornerRadius: 2, srgb(0x3F3F3F)))
+    #expect(darkInactive[0] == trackFill(Self.track, radius: 2, srgb(0x3F3F3F)))
     #expect(
       darkInactive[2]
-        == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, SequoiaTheme.dark.colors.trackInactive)
+        == trackFill(Self.halfTrack, radius: 2, SequoiaTheme.dark.colors.trackInactive)
     )
   }
 
@@ -216,13 +222,13 @@ import Testing
     ).drawOps
     #expect(
       lightHalf == [
-        .fillRoundedRect(Self.barTrack, cornerRadius: 3, srgb(0xE8E8E8)),
+        trackFill(Self.barTrack, radius: 3, srgb(0xE8E8E8)),
         .innerBorder(
           Self.barTrack, cornerRadius: 3, continuous: false, width: 0.5,
           stops: stops(0xDFDFDF, 0xE2E2E2)),
         .save,
         .clipRoundedRect(Self.barTrack, cornerRadius: 3, continuous: false),
-        .fillRoundedRect(Self.halfBar, cornerRadius: 3, srgb(0x0A82FF)),
+        trackFill(Self.halfBar, radius: 3, srgb(0x0A82FF)),
         .restore,
       ])
 
@@ -231,13 +237,13 @@ import Testing
     ).drawOps
     #expect(
       darkHalf == [
-        .fillRoundedRect(Self.barTrack, cornerRadius: 3, srgb(0x3F3F3F)),
+        trackFill(Self.barTrack, radius: 3, srgb(0x3F3F3F)),
         .innerBorder(
           Self.barTrack, cornerRadius: 3, continuous: false, width: 0.5,
           stops: stops(0x353535, 0x484848)),
         .save,
         .clipRoundedRect(Self.barTrack, cornerRadius: 3, continuous: false),
-        .fillRoundedRect(Self.halfBar, cornerRadius: 3, srgb(0x177BE5)),
+        trackFill(Self.halfBar, radius: 3, srgb(0x177BE5)),
         .restore,
       ])
 
@@ -267,7 +273,7 @@ import Testing
       #expect(sweep[1] == hairline)
       #expect(
         sweep[4]
-          == .fillRoundedRect(Rect(x: -2.5, y: 3, width: 70, height: 6), cornerRadius: 3, fill))
+          == trackFill(Rect(x: -2.5, y: 3, width: 70, height: 6), radius: 3, fill))
 
       let inactive = SequoiaProgressRenderer().render(
         label: "Download", value: .determinate(0.5), appearsActive: false,
@@ -275,7 +281,7 @@ import Testing
       ).drawOps
       #expect(inactive[0] == track)
       #expect(inactive[1] == hairline)
-      #expect(inactive[4] == .fillRoundedRect(Self.halfBar, cornerRadius: 3, gray))
+      #expect(inactive[4] == trackFill(Self.halfBar, radius: 3, gray))
     }
   }
 
@@ -299,12 +305,103 @@ import Testing
 
     #expect(
       ops[0]
-        == .fillRoundedRect(
-          Rect(x: 10, y: 16, width: 200, height: 6), cornerRadius: 3, srgb(0xE8E8E8)))
+        == trackFill(Rect(x: 10, y: 16, width: 200, height: 6), radius: 3, srgb(0xE8E8E8)))
     #expect(
       ops[4]
-        == .fillRoundedRect(
-          Rect(x: 10, y: 16, width: 100, height: 6), cornerRadius: 3, srgb(0x0A82FF)))
+        == trackFill(Rect(x: 10, y: 16, width: 100, height: 6), radius: 3, srgb(0x0A82FF)))
+  }
+
+  /// Every part of a track, and a knob, is a gradient of one color in a rounded rectangle that is not
+  /// `continuous`, like the hairline inside the track: `SceneEncoder` puts the edges of a `fillLinearGradient` and of
+  /// an `innerBorder` on the same whole device pixels, where a `fillRoundedRect` is drawn at its points and so comes
+  /// apart from the hairline at a fractional scale and in a `.small` slider, whose track starts a quarter of a point
+  /// down. The filled part shares the top and bottom edges of the track and its radius, in a frame at a fractional
+  /// place, at every size and in both appearances; nothing in a slider or a bar is a flat `fillRoundedRect`.
+  @Test(arguments: ControlSize.allCases)
+  func `every part of a track is a one-color gradient on the pixels of the hairline inside it`(
+    size: ControlSize
+  ) {
+    for (theme, unfilled, filled, hairline) in [
+      (SequoiaTheme.light, srgb(0xE8E8E8), srgb(0x0A82FF), stops(0xDFDFDF, 0xE2E2E2)),
+      (SequoiaTheme.dark, srgb(0x3F3F3F), srgb(0x177BE5), stops(0x353535, 0x484848)),
+    ] {
+      let name = "\(theme.colorScheme) \(size)"
+      let metrics = theme.metrics(for: size)
+
+      // A slider in a frame at a fractional place: its track, the hairline inside it, then the filled part as far as
+      // the knob's middle.
+      let frame = Rect(x: 10.25, y: 7.5, width: 216, height: metrics.sliderHeight)
+      let trackRadius = metrics.sliderTrackHeight * 0.5
+      let trackRect = Rect(
+        x: frame.x, y: frame.y + (frame.height - metrics.sliderTrackHeight) * 0.5,
+        width: frame.width, height: metrics.sliderTrackHeight)
+      let slider = SequoiaSliderRenderer().render(
+        label: "Volume", value: 0.35, size: size, frame: frame, theme: theme
+      ).drawOps
+      #expect(
+        slider[0] == trackFill(trackRect, radius: trackRadius, unfilled), "\(name): unfilled track")
+      #expect(
+        slider[1]
+          == .innerBorder(
+            trackRect, cornerRadius: trackRadius, continuous: false, width: 0.5, stops: hairline),
+        "\(name): hairline")
+      let knobDiameter = metrics.sliderKnobDiameter
+      let knobX = frame.x + (frame.width - knobDiameter) * 0.35
+      let filledRect = Rect(
+        x: trackRect.x, y: trackRect.y, width: knobX + knobDiameter * 0.5 - frame.x,
+        height: metrics.sliderTrackHeight)
+      #expect(
+        slider[2] == trackFill(filledRect, radius: trackRadius, filled), "\(name): filled track")
+
+      // A progress bar in such a frame too: its track, the hairline, then the filled half clipped to the track.
+      let barFrame = Rect(x: 10.25, y: 7.5, width: 200, height: metrics.progressHeight)
+      let barRadius = metrics.progressTrackHeight * 0.5
+      let barTrack = Rect(
+        x: barFrame.x, y: barFrame.y + (barFrame.height - metrics.progressTrackHeight) * 0.5,
+        width: barFrame.width, height: metrics.progressTrackHeight)
+      let halfBar = Rect(
+        x: barTrack.x, y: barTrack.y, width: barTrack.width * 0.5, height: barTrack.height)
+      let half = SequoiaProgressRenderer().render(
+        label: "Download", value: .determinate(0.5), size: size, frame: barFrame, theme: theme
+      ).drawOps
+      #expect(
+        half == [
+          trackFill(barTrack, radius: barRadius, unfilled),
+          .innerBorder(
+            barTrack, cornerRadius: barRadius, continuous: false, width: 0.5, stops: hairline),
+          .save,
+          .clipRoundedRect(barTrack, cornerRadius: barRadius, continuous: false),
+          trackFill(halfBar, radius: barRadius, filled),
+          .restore,
+        ],
+        "\(name): half")
+      let indicatorWidth = max(barTrack.height * 2, barTrack.width * 0.35)
+      let sweep = SequoiaProgressRenderer().render(
+        label: "Download", value: .indeterminate(phase: 0.25), size: size, frame: barFrame,
+        theme: theme
+      ).drawOps
+      #expect(
+        sweep[4]
+          == trackFill(
+            Rect(
+              x: barTrack.x - indicatorWidth + (barTrack.width + indicatorWidth) * 0.25,
+              y: barTrack.y, width: indicatorWidth, height: barTrack.height),
+            radius: barRadius, filled),
+        "\(name): sweep")
+
+      // Every fill of a slider and of a bar is a gradient of one color in a rounded rectangle of the track's kind.
+      for op in slider + half + sweep {
+        if case .fillRoundedRect = op {
+          Issue.record(
+            "\(name): a flat fillRoundedRect, expected a one-color fillLinearGradient: \(op)")
+          continue
+        }
+        guard case .fillLinearGradient(_, _, let continuous, _, _, let stops) = op else { continue }
+        #expect(!continuous, "\(name): \(op)")
+        #expect(stops.count == 2, "\(name): \(op)")
+        #expect(stops.first?.color == stops.last?.color, "\(name): \(op)")
+      }
+    }
   }
 
   /// A slider and a progress bar of an accent other than blue fill the filled part of their track with the theme's
@@ -336,7 +433,7 @@ import Testing
       let accent = AccentColor.purple.color(for: base.colorScheme)
 
       #expect(
-        slider(.normal, theme)[2] == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, accent),
+        slider(.normal, theme)[2] == trackFill(Self.halfTrack, radius: 2, accent),
         "\(scheme) slider")
       #expect(
         slider(.normal, theme)[2] != slider(.normal, base)[2],
@@ -346,16 +443,15 @@ import Testing
       #expect(slider(.normal, theme)[1] == slider(.normal, base)[1], "\(scheme) slider: hairline")
       #expect(
         slider(.disabled, theme)[2]
-          == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, scaleAlpha(accent, by: 0.35)),
+          == trackFill(Self.halfTrack, radius: 2, scaleAlpha(accent, by: 0.35)),
         "\(scheme) disabled slider")
       #expect(
         slider(ControlState(appearsActive: false), theme)[2]
-          == .fillRoundedRect(Self.halfTrack, cornerRadius: 2, base.colors.trackInactive),
+          == trackFill(Self.halfTrack, radius: 2, base.colors.trackInactive),
         "\(scheme) inactive slider")
 
       #expect(
-        bar(.determinate(0.5), theme: theme)[4]
-          == .fillRoundedRect(Self.halfBar, cornerRadius: 3, accent),
+        bar(.determinate(0.5), theme: theme)[4] == trackFill(Self.halfBar, radius: 3, accent),
         "\(scheme) progress bar")
       #expect(
         bar(.determinate(0.5), theme: theme)[4] != bar(.determinate(0.5), theme: base)[4],
@@ -365,11 +461,11 @@ import Testing
         "\(scheme) progress bar: unfilled track and hairline")
       #expect(
         bar(.indeterminate(phase: 0.25), theme: theme)[4]
-          == .fillRoundedRect(sweepRect, cornerRadius: 3, accent),
+          == trackFill(sweepRect, radius: 3, accent),
         "\(scheme) progress bar sweep")
       #expect(
         bar(.determinate(0.5), appearsActive: false, theme: theme)[4]
-          == .fillRoundedRect(Self.halfBar, cornerRadius: 3, base.colors.trackInactive),
+          == trackFill(Self.halfBar, radius: 3, base.colors.trackInactive),
         "\(scheme) inactive progress bar")
 
       let blue = SequoiaTheme(colorScheme: base.colorScheme, accentColor: .blue)
