@@ -760,15 +760,20 @@ struct DesktopNotificationSystemTests {
       try await handler.deliver(request)
     }
     guard case .deliveryFailed(let notDelivered) = delivery else {
-      Issue.record("expected .deliveryFailed, got \(delivery)")
+      Issue.record(
+        "DesktopNotificationHandler.system(environment: \(environment)).deliver(\(request)) threw \(delivery), wanted .deliveryFailed"
+      )
       return
     }
     #expect(notDelivered.contains(found))
+    let withdrawnID = "a"
     let withdrawal = try await #require(throws: DesktopNotificationError.self) {
-      try await handler.withdraw("a")
+      try await handler.withdraw(withdrawnID)
     }
     guard case .withdrawalFailed(let notWithdrawn) = withdrawal else {
-      Issue.record("expected .withdrawalFailed, got \(withdrawal)")
+      Issue.record(
+        "DesktopNotificationHandler.system(environment: \(environment)).withdraw(\"\(withdrawnID)\") threw \(withdrawal), wanted .withdrawalFailed"
+      )
       return
     }
     #expect(notWithdrawn.contains(found))
