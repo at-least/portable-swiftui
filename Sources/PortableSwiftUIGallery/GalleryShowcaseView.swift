@@ -50,7 +50,8 @@ enum SwiftHighlighter {
     comment: Color(red: 0.55, green: 0.58, blue: 0.62))
 
   static let keywords: Set<String> = [
-    "assoc", "async", "await", "break", "case", "class", "continue", "defer", "do", "else", "enum",
+    "associatedtype", "async", "await", "break", "case", "class", "continue", "defer", "do", "else",
+    "enum",
     "extension",
     "false", "fileprivate", "for", "func", "guard", "if", "import", "in", "init", "inout",
     "internal", "is", "let",
@@ -83,17 +84,22 @@ enum SwiftHighlighter {
         spans.append(TextHighlightSpan(range: index..<bytes.count, color: palette.comment))
         break
       }
-      // A string literal, a quote after a backslash being part of it.
+      // A string literal, ending at the quote no backslash escapes; a backslash escapes the byte after it, another
+      // backslash too, so the quote after two backslashes ends the string.
       if byte == quote {
         var end = index + 1
-        while end < bytes.count, bytes[end] != quote || bytes[end - 1] == backslash { end += 1 }
+        while end < bytes.count,
+          bytes[end] != quote || quoteIsEscaped(at: end, opening: index, in: bytes)
+        {
+          end += 1
+        }
         end = min(end + 1, bytes.count)
         spans.append(TextHighlightSpan(range: index..<end, color: palette.string))
         index = end
         continue
       }
-      // A word: a keyword, or nothing.
-      if isLetter(byte) {
+      // A word, which an underscore may start as Swift lets one: a keyword, or nothing.
+      if isLetter(byte) || byte == underscore {
         var end = index
         while end < bytes.count,
           isLetter(bytes[end]) || isDigit(bytes[end]) || bytes[end] == underscore
@@ -126,6 +132,16 @@ enum SwiftHighlighter {
   }
 
   private static func isDigit(_ byte: UInt8) -> Bool { (48...57).contains(byte) }
+
+  /// Whether the quote at `offset`, in the string literal that opens at `opening`, is escaped: an odd number of
+  /// backslashes precedes it.
+  private static func quoteIsEscaped(at offset: Int, opening: Int, in bytes: [UInt8]) -> Bool {
+    var backslashes = 0
+    while offset - backslashes - 1 > opening, bytes[offset - backslashes - 1] == backslash {
+      backslashes += 1
+    }
+    return backslashes % 2 == 1
+  }
 
   /// The source the editor shows: a page of a stack, as SwiftUI spells it.
   static let sample = """
@@ -203,6 +219,14 @@ public struct GalleryShowcaseRootView: View {
 
   public init(initialColorScheme: ColorScheme = .light) {
     self._colorScheme = State(wrappedValue: initialColorScheme)
+  }
+
+  /// The root view of the showcase's window, as `main.swift` opens it with `--showcase`: the page in Light, with the
+  /// program's environment variables in `EnvironmentValues.openURLSystemEnvironment`, which the about page's `Link`
+  /// hands the system that opens its URL; Windows finds its programs through `SystemRoot` among them.
+  package static func windowRootView(environment: [String: String]) -> some View {
+    GalleryShowcaseRootView(initialColorScheme: .light)
+      .environment(\.openURLSystemEnvironment, environment)
   }
 
   public var body: some View {
@@ -425,10 +449,14 @@ public struct GalleryShowcaseRootView: View {
     .frame(height: 28)
   }
 
-  /// The title of the column the table is sorted by first: "Component" by name, "Layer" where nothing sorts it.
+  /// The title of the column the table is sorted by first, whichever order it sorts in: "Component" by name, "Layer"
+  /// where nothing sorts it.
   private var sortedColumnName: String {
     guard let first = sortOrder.first else { return "Layer" }
-    return first == KeyPathComparator<Component>(\.year) ? "Year" : "Component"
+    // A comparator equals one of its key path and order, so each column's is asked in the order `first` sorts in.
+    if first == KeyPathComparator<Component>(\.year, order: first.order) { return "Year" }
+    if first == KeyPathComparator<Component>(\.layer, order: first.order) { return "Layer" }
+    return "Component"
   }
 
   // MARK: - About page
