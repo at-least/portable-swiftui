@@ -33,6 +33,7 @@ enum Probe: String, CaseIterable {
   case cursorAndAlpha = "cursor-and-alpha"
   case sessionLock = "session-lock"
   case sessionLockCallbacks = "session-lock-callbacks"
+  case layerShell = "layer-shell"
 
   @MainActor
   func run() throws {
@@ -60,6 +61,7 @@ enum Probe: String, CaseIterable {
     case .cursorAndAlpha: try driveCursorAndAlpha()
     case .sessionLock: try driveSessionLock()
     case .sessionLockCallbacks: try driveSessionLockReleasedByCallbacks()
+    case .layerShell: try driveLayerShell()
     }
   }
 }

@@ -33,6 +33,9 @@ public final class Application {
     private var wlKeyboard: OpaquePointer?
     private var dataDeviceManager: OpaquePointer?
     var sessionLockManager: OpaquePointer?
+    var layerShell: OpaquePointer?
+    /// The layer surfaces not yet closed.
+    var layerSurfaces: [ObjectIdentifier: LayerSurface] = [:]
     /// The `wl_output` proxies, by the name of their registry global.
     var outputs: [UInt32: OpaquePointer] = unsafe [:]
     /// Held until it is released, as the compositor's events point at it.
@@ -154,6 +157,15 @@ public final class Application {
     #endif
   }
 
+  /// Whether the compositor has layer surfaces (`zwlr_layer_shell_v1`), which `makeLayerSurface(_:)` needs.
+  public var supportsLayerShell: Bool {
+    #if os(Linux)
+      return unsafe layerShell != nil
+    #else
+      return false
+    #endif
+  }
+
   /// Creates a new top-level window sized in logical points. Where `isTransparent`, the swapchain asks the window
   /// system to blend what is behind the window into each pixel by the alpha drawn there; the titlebar is drawn as on any
   /// window. A window system that offers a surface no alpha shows the window opaque. Without it the swapchain keeps the
@@ -233,6 +245,7 @@ public final class Application {
         windows = [:]
         sessionLock?.abandon()
         sessionLock = nil
+        for surface in layerSurfaces.values { surface.close() }
         // Release the Impeller context before process exit so its threads terminate cleanly before driver teardown.
         madeContext = nil
         tearDownWayland()
@@ -270,6 +283,7 @@ public final class Application {
         let needWrite = unsafe try flushDisplay(display)
         if isStopped || windows.values.contains(where: \.canDraw)
           || sessionLock?.surfaces.contains(where: \.canDraw) == true
+          || layerSurfaces.values.contains(where: \.canDraw)
         {
           unsafe wl_display_cancel_read(display)
           continue
@@ -449,6 +463,9 @@ public final class Application {
       for surface in sessionLock?.surfaces ?? [] {
         try surface.drawIfNeeded()
       }
+      for surface in layerSurfaces.values {
+        try surface.drawIfNeeded()
+      }
     }
 
     /// Returns once the compositor has processed every request sent so far.
@@ -487,6 +504,17 @@ public final class Application {
       if let mgr = unsafe sessionLockManager {
         unsafe ext_session_lock_manager_v1_destroy(mgr)
         unsafe sessionLockManager = nil
+      }
+      if let shell = unsafe layerShell {
+        // The `destroy` request came with version 3; before it the proxy is freed on this side alone.
+        if unsafe zwlr_layer_shell_v1_get_version(shell)
+          >= UInt32(ZWLR_LAYER_SHELL_V1_DESTROY_SINCE_VERSION)
+        {
+          unsafe zwlr_layer_shell_v1_destroy(shell)
+        } else {
+          unsafe wl_proxy_destroy(shell)
+        }
+        unsafe layerShell = nil
       }
       if let ti = unsafe textInput {
         unsafe zwp_text_input_v3_destroy(ti)
@@ -610,6 +638,10 @@ public final class Application {
         let bound = unsafe wl_registry_bind(
           registry, name, swift_ext_session_lock_manager_v1_interface(), min(version, 1))
         unsafe sessionLockManager = unsafe bound.map { OpaquePointer($0) }
+      case "zwlr_layer_shell_v1":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_zwlr_layer_shell_v1_interface(), min(version, 4))
+        unsafe layerShell = unsafe bound.map { OpaquePointer($0) }
       case "wl_output":
         let bound = unsafe wl_registry_bind(
           registry, name, swift_wl_output_interface(), min(version, 4))
