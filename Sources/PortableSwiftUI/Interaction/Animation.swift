@@ -9,6 +9,9 @@ public struct Animation: Hashable, Sendable {
     case spring(duration: Double, bounce: Double)
     case delayed(Animation, by: Double)
     case sped(Animation, by: Double)
+    /// `animation` played once more at the end of each leg, `count` legs in all where that is not `nil`, each leg after
+    /// the first backward where `autoreverses`.
+    case repeated(Animation, count: Int?, autoreverses: Bool)
   }
 
   private let curve: Curve
@@ -69,6 +72,42 @@ public struct Animation: Hashable, Sendable {
     Animation(curve: .sped(self, by: speed))
   }
 
+  /// This animation played `repeatCount` times, the value going to its target and back in each where `autoreverses`,
+  /// and to its target again from where it started in each where not. A count of 0 or less is over at once, at the
+  /// target. Where `autoreverses`, the last leg ends where the value started, and the target is shown the moment the
+  /// repeat is over.
+  public func repeatCount(_ repeatCount: Int, autoreverses: Bool = true) -> Animation {
+    Animation(curve: .repeated(self, count: repeatCount, autoreverses: autoreverses))
+  }
+
+  /// This animation played again at the end of each leg for as long as it runs, the value going to its target and back
+  /// where `autoreverses`, and to its target again from where it started where not. It runs until it is cancelled or
+  /// the view it moves is taken away.
+  public func repeatForever(autoreverses: Bool = true) -> Animation {
+    Animation(curve: .repeated(self, count: nil, autoreverses: autoreverses))
+  }
+
+  /// The time one leg of this animation takes, from where the value is to its target: the `duration` of a timing
+  /// curve and of a spring, with a delay before it and a speed applied. An animation that settles at once takes no
+  /// time, and one that never advances is not finite. A repeat takes the time of all its legs, and is not finite where
+  /// it never ends.
+  var duration: Double {
+    switch curve {
+    case .linear(let duration), .easeIn(let duration), .easeOut(let duration),
+      .easeInOut(let duration), .spring(let duration, _):
+      return duration
+    case .delayed(let animation, let delay):
+      guard delay.isFinite else { return delay }
+      return max(0, delay) + animation.duration
+    case .sped(let animation, let speed):
+      guard speed.isFinite, speed > 0 else { return 0 }
+      return animation.duration / speed
+    case .repeated(let animation, let count, let autoreverses):
+      guard let count else { return .infinity }
+      return Double(max(0, count)) * (autoreverses ? 2 : 1) * animation.duration
+    }
+  }
+
   /// Evaluates normalized progress (`0` at start, `1` at target; springs may overshoot) and whether the animation has
   /// settled at `elapsed` seconds since start.
   public func evaluate(elapsed: Double) -> AnimationEvaluation {
@@ -103,7 +142,40 @@ public struct Animation: Hashable, Sendable {
         return AnimationEvaluation(progress: 1, isFinished: true)
       }
       return animation.evaluate(elapsed: elapsed * speed)
+    case .repeated(let animation, let count, let autoreverses):
+      return evaluateRepeated(animation, count: count, autoreverses: autoreverses, elapsed: elapsed)
     }
+  }
+
+  /// The animation `animation` in the leg of its repeat that `elapsed` is in. A backward leg plays it from where the
+  /// leg before ended, the time run backward, so that no curve steps at the turn, a spring that has not settled
+  /// included.
+  private func evaluateRepeated(
+    _ animation: Animation, count: Int?, autoreverses: Bool, elapsed: Double
+  ) -> AnimationEvaluation {
+    let leg = animation.duration
+    // A repeat of no leg, a count of 0 or less, is over at once.
+    if let count, count <= 0 {
+      return AnimationEvaluation(progress: 1, isFinished: true)
+    }
+    guard leg.isFinite, leg > 0 else {
+      return AnimationEvaluation(progress: 1, isFinished: true)
+    }
+    if elapsed <= 0 {
+      return AnimationEvaluation(progress: 0, isFinished: false)
+    }
+    if let count {
+      let total = Double(count) * (autoreverses ? 2 : 1) * leg
+      if elapsed + max(leg, 1.0) * 1e-9 >= total {
+        return AnimationEvaluation(progress: 1, isFinished: true)
+      }
+    }
+    // How far into its leg it is, and whether that leg runs backward: the legs alternate, the first forward.
+    let inLeg = elapsed.truncatingRemainder(dividingBy: leg)
+    let legIndex = ((elapsed - inLeg) / leg).rounded()
+    let backward = autoreverses && legIndex.truncatingRemainder(dividingBy: 2) == 1
+    let progress = animation.evaluate(elapsed: backward ? leg - inLeg : inLeg).progress
+    return AnimationEvaluation(progress: progress, isFinished: false)
   }
 
   private func evaluateTimed(
@@ -269,6 +341,15 @@ public struct AnimationTicker: Hashable, Sendable {
   /// Cancels an active track if present.
   public mutating func cancel(id: AnimationTrackID) {
     removeTrack(id)
+  }
+
+  /// Whether a track `id` is active from `from` to `to` with `animation`: the track `start(id:from:to:animation:at:)`
+  /// takes away and starts over.
+  func isRunning(
+    _ id: AnimationTrackID, from: Double, to: Double, animation: Animation
+  ) -> Bool {
+    guard let track = tracks.first(where: { $0.id == id }) else { return false }
+    return track.from == from && track.to == to && track.animation == animation
   }
 
   /// Cancels all active tracks so `isAnimating` becomes `false`.

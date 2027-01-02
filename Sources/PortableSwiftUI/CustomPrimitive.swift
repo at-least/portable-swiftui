@@ -147,6 +147,12 @@ public protocol CustomPrimitiveView: View {
   /// Tells this input that it is no longer the one the input method is attached to: focus moved elsewhere, or the window
   /// went inactive. A composition it was showing is one the input method has dropped.
   func handleTextInputEnded()
+
+  /// Starts, keeps and cancels the animation tracks this primitive owns, as a spinner's phase or a pulse, which `draw`
+  /// and `accessibility` read from `PrimitiveInteractionState.animationValues`. Called each time the graph reconciles
+  /// this primitive, and in no other case. A track runs until it ends, until it is cancelled, or until the node is
+  /// unmounted, which cancels every track the primitive started.
+  func reconcileAnimations(in context: PrimitiveAnimationContext)
 }
 
 extension CustomPrimitiveView {
@@ -207,6 +213,8 @@ extension CustomPrimitiveView {
   public func handleDeleteSurroundingText(beforeUTF8: Int, afterUTF8: Int) -> Bool { false }
 
   public func handleTextInputEnded() {}
+
+  public func reconcileAnimations(in context: PrimitiveAnimationContext) {}
 
   public var body: Never {
     fatalError("PortableSwiftUI: CustomPrimitiveView is a primitive view and has no body.")
@@ -273,6 +281,7 @@ extension CustomPrimitiveView {
         primitive.handleTextInputEnded()
       })
     node.paintSpec = .primitive
+    primitive.reconcileAnimations(in: PrimitiveAnimationContext(node: node, graph: graph))
     node.intrinsicAccessibility = primitive.accessibility(
       in: node.frame,
       environment: environment,
@@ -281,6 +290,37 @@ extension CustomPrimitiveView {
         appearsActive: environment.appearsActive),
       textMeasurer: measurer)
     graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// What a `CustomPrimitiveView` starts, reads and cancels the animation tracks of its own node by, in
+/// `reconcileAnimations(in:)`: as the phase of a spinner, or a pulse a control gives. The tracks are the surface's, ticked
+/// by `ViewGraph.tickAnimations(surface:at:)` with every other, and belong to the primitive's node alone. `draw` and
+/// `accessibility` read each value from `PrimitiveInteractionState.animationValues` under `AnimationTrackID(key)`, over
+/// a track of the surface of the same ID. The unmount of the node cancels them.
+@MainActor
+public struct PrimitiveAnimationContext {
+  let node: Node
+  let graph: ViewGraph
+
+  /// Starts the track `key` from `from` to `to` with `animation`, in place of one the node has for `key`, at the time of
+  /// the last tick and at the next one where the surface is at rest. A track of `key` that runs from `from` to `to` with
+  /// `animation` already is left to go on, so that a `reconcileAnimations(in:)` that starts the same track at each
+  /// reconcile does not start it over; one to start over is cancelled first.
+  public func start(key: String, from: Double, to: Double, animation: Animation) {
+    graph.startPrimitiveAnimation(key, of: node, from: from, to: to, animation: animation)
+  }
+
+  /// Ends the track `key` wherever it is and takes its value away: `value(for:)` is `nil` after.
+  public func cancel(key: String) {
+    graph.cancelPrimitiveAnimation(key, of: node)
+  }
+
+  /// The value of the track `key` at its last tick: the one it starts from before its first, and its target where it has
+  /// ended. `nil` where the node has none, as before the first start and after a cancel.
+  public func value(for key: String) -> Double? {
+    graph.surfaces[node.surfaceID]?.animationValues[
+      graph.primitiveAnimationTrackID(key, of: node)]
   }
 }
 

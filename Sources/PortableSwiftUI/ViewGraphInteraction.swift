@@ -3,8 +3,9 @@ extension ViewGraph {
   /// Dispatches a pointer event through the surface's `PointerDispatcher`, invoking matched
   /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`. A press of the
   /// secondary button also runs the `onSecondaryClick` of the frontmost view around the press that has one, wherever a
-  /// view inside takes the press as its own. Marks the surface needing layout and wakes the host on hover or press
-  /// transitions.
+  /// view inside takes the press as its own. A move, a press and a release tell each `.onHover` view whether the pointer
+  /// is over it, a cancel and a leave tell each that it is not. Marks the surface needing layout and wakes the host on
+  /// hover or press transitions.
   ///
   /// The topmost presentation showing content takes the event first: one inside it reaches its controls alone; a
   /// press outside a popover dismisses it and nothing else sees it; a press on a sheet's scrim reaches nothing and
@@ -16,6 +17,7 @@ extension ViewGraph {
     if let topmost, case .down = event, let position = pointerEventPosition(event),
       topmost.isPressOutsidePopover(at: position)
     {
+      updateHover(with: event, in: entry, hitRoot: topmost.content)
       dismissPresentation(topmost.node)
       return []
     }
@@ -63,10 +65,18 @@ extension ViewGraph {
     if case .down(.secondary, let position, _) = event,
       let target = secondaryClickTarget(at: position, in: hitRoot)
     {
-      // The place is given in the space the view is laid out in, as a control is given the places it is pressed at.
+      // The places are given in the space the view is laid out in, as a control is given the places it is pressed at,
+      // in the view's own, from the origin of its frame, and in the surface's.
+      let drawn = target.drawnNode
+      let layoutPoint = drawn.surfaceTransform.unapplied(to: position)
       target.secondaryClickAction?(
-        target.drawnNode.surfaceTransform.unapplied(to: position))
+        SecondaryClickPlaces(
+          surfacePoint: position,
+          layoutPoint: layoutPoint,
+          viewLocalPoint: Point(x: layoutPoint.x - drawn.frame.x, y: layoutPoint.y - drawn.frame.y))
+      )
     }
+    updateHover(with: event, in: entry, hitRoot: hitRoot)
 
     let stateChanged =
       previousHovered != entry.pointerDispatcher.hoveredTarget
@@ -212,6 +222,11 @@ extension ViewGraph {
     InteractionID("primitive-\(node.id.rawValue)")
   }
 
+  /// The ID of the track `key` the primitive `node` started by `PrimitiveAnimationContext`: the key, under the node.
+  internal func primitiveAnimationTrackID(_ key: String, of node: Node) -> AnimationTrackID {
+    AnimationTrackID("\(node.id.rawValue).primitive.\(key)")
+  }
+
   internal func interactionState(
     for node: Node,
     in entry: SurfaceEntry
@@ -227,7 +242,23 @@ extension ViewGraph {
         && node.lastEnvironment.appearsActive,
       isDisabled: !node.lastEnvironment.isEnabled,
       appearsActive: effectiveAppearsActive,
-      animationValues: entry.animationValues)
+      animationValues: primitiveAnimationValues(of: node, in: entry))
+  }
+
+  /// The animation values the primitive `node` draws and is read by: those of the surface's tracks, by track ID, with
+  /// the tracks the node started by `PrimitiveAnimationContext` under their keys alone, which stand over a track of the
+  /// surface of the same ID.
+  private func primitiveAnimationValues(
+    of node: Node, in entry: SurfaceEntry
+  ) -> [AnimationTrackID: Double] {
+    guard !node.primitiveAnimationKeys.isEmpty else { return entry.animationValues }
+    var values = entry.animationValues
+    for key in node.primitiveAnimationKeys {
+      if let value = entry.animationValues[primitiveAnimationTrackID(key, of: node)] {
+        values[AnimationTrackID(key)] = value
+      }
+    }
+    return values
   }
 
   /// Brings the surface's pointer dispatcher and focus ring in step with the tree as laid out. While a presentation
@@ -257,6 +288,7 @@ extension ViewGraph {
     if let change = entry.focusManager.setRing(focusRing) {
       notifyTextInputFocusEnded(for: change.previous, in: entry)
     }
+    exitNoLongerHovered(in: entry, root: root)
   }
 
   internal func buildHitTarget(
@@ -434,6 +466,125 @@ extension ViewGraph {
       return node
     }
     return nil
+  }
+
+  // MARK: - Hover
+
+  /// Brings the `.onHover` views of `entry` in step with `event` over the content `hitRoot`: a move, a press and a
+  /// release have the pointer at their place, over the views whose content draws it, and a cancel and a leave have it
+  /// nowhere.
+  private func updateHover(with event: PointerEvent, in entry: SurfaceEntry, hitRoot: Node) {
+    guard let position = pointerEventPosition(event) else {
+      entry.pointerPosition = nil
+      setHovered([], entering: false, in: entry)
+      return
+    }
+    entry.pointerPosition = position
+    setHovered(hoveredNodes(at: position, in: hitRoot), entering: true, in: entry)
+  }
+
+  /// Tells `false` the `.onHover` views of `entry` the pointer is no longer over, as the tree changed under it: a view
+  /// taken away, moved or clipped from under the pointer, or a presentation showing content over it. A view the pointer
+  /// is newly over is told `true` by the next pointer event, not here.
+  private func exitNoLongerHovered(in entry: SurfaceEntry, root: Node) {
+    guard let position = entry.pointerPosition, !entry.hoveredNodeIDs.isEmpty else { return }
+    let hitRoot = activePresentations(in: root).last?.content ?? root
+    setHovered(hoveredNodes(at: position, in: hitRoot), entering: false, in: entry)
+  }
+
+  /// Has `hovered` as the `.onHover` views of `entry` the pointer is over. A view among them that was not is told `true`
+  /// where `enters`, the outermost first, and is kept for the next pointer event to tell where not; a view told it is
+  /// hovered that is no longer among them is told `false`, the innermost first.
+  private func setHovered(_ hovered: [Node], entering: Bool, in entry: SurfaceEntry) {
+    let previous = Set(entry.hoveredNodeIDs)
+    let current = Set(hovered.map(\.id))
+    var kept: [NodeID] = []
+    var entered: [Node] = []
+    for node in hovered where previous.contains(node.id) || entering {
+      kept.append(node.id)
+      if !previous.contains(node.id) { entered.append(node) }
+    }
+    let exited = entry.hoveredNodeIDs.filter { !current.contains($0) }
+    guard !entered.isEmpty || !exited.isEmpty else { return }
+    entry.hoveredNodeIDs = kept
+    for id in exited.reversed() { nodesByID[id]?.hoverAction?(false) }
+    for node in entered { node.hoverAction?(true) }
+  }
+
+  /// The `.onHover` nodes at or under `node` whose content draws the point `position`, the outermost first: each node
+  /// with a `hoverAction` whose `drawnBounds` hold the point. The frontmost view taking presses, as a control or a view
+  /// with `.onTapGesture`, hides nothing from it. A disabled subtree is not visited, and the point is taken inside the
+  /// clips of the views around it.
+  private func hoveredNodes(at position: Point, in node: Node) -> [Node] {
+    var hovered: [Node] = []
+    appendHoveredNodes(
+      at: position, in: node, ancestorClip: nil, ancestorDisabled: false, into: &hovered)
+    return hovered
+  }
+
+  private func appendHoveredNodes(
+    at position: Point,
+    in node: Node,
+    ancestorClip: Rect?,
+    ancestorDisabled: Bool,
+    into hovered: inout [Node]
+  ) {
+    let effectiveClip: Rect?
+    if let clip = node.surfaceClip {
+      if let ancestorClip {
+        guard let merged = ancestorClip.intersection(clip) else { return }
+        effectiveClip = merged
+      } else {
+        effectiveClip = clip
+      }
+    } else {
+      effectiveClip = ancestorClip
+    }
+    if let effectiveClip, !effectiveClip.contains(position) {
+      return
+    }
+    let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
+    guard !isDisabled else { return }
+    if node.hoverAction != nil, node.drawnBounds.contains(position) {
+      hovered.append(node)
+    }
+    for child in node.children {
+      appendHoveredNodes(
+        at: position, in: child, ancestorClip: effectiveClip, ancestorDisabled: isDisabled,
+        into: &hovered)
+    }
+  }
+
+  // MARK: - Tracks a primitive starts
+
+  /// Starts the track `key` of the primitive `node` from `from` to `to` with `animation`, at the time of the last tick and
+  /// at the next one where the surface is at rest, unless a track of that key runs so already, which is left to go on.
+  internal func startPrimitiveAnimation(
+    _ key: String, of node: Node, from: Double, to: Double, animation: Animation
+  ) {
+    guard let entry = surfaces[node.surfaceID] else { return }
+    let trackID = primitiveAnimationTrackID(key, of: node)
+    guard !entry.animationTicker.isRunning(trackID, from: from, to: to, animation: animation) else {
+      return
+    }
+    if !node.primitiveAnimationKeys.contains(key) { node.primitiveAnimationKeys.append(key) }
+    let start = entry.clockForNewTrack()
+    entry.animationTicker.start(
+      id: trackID, from: from, to: to, animation: animation, at: start)
+    entry.setAnimationValue(
+      entry.animationTicker.value(for: trackID, at: start ?? 0) ?? to, for: trackID)
+    entry.needsLayout = true
+    wakeHost()
+  }
+
+  /// Ends the track `key` of the primitive `node` wherever it is and takes its value away, as
+  /// `PrimitiveAnimationContext.cancel(key:)` does and the unmount of the node does for each of its tracks.
+  internal func cancelPrimitiveAnimation(_ key: String, of node: Node) {
+    guard let entry = surfaces[node.surfaceID] else { return }
+    let trackID = primitiveAnimationTrackID(key, of: node)
+    entry.animationTicker.cancel(id: trackID)
+    entry.removeAnimationValue(for: trackID)
+    node.primitiveAnimationKeys.removeAll { $0 == key }
   }
 
   /// The controls at and under the exiting nodes of `entry`.

@@ -141,4 +141,44 @@ struct TagTests {
     .taggedOptions()
     #expect(enabled.map(\.isDisabled) == [false, true, false])
   }
+
+  @Test
+  func `a ForEach gives the views of its elements to a reader by value, each read as its own view`()
+  {
+    let rows = ForEach(0..<3) { index in Text("Row \(index)").tag(index) }
+    #expect((rows as any View) is any ForEachContentEnumerable)
+
+    var views: [any View] = []
+    rows.appendElementViews(into: &views)
+    #expect(views.count == 3)
+    // Each element's view is read as the view it is: a tagged `Text` is an option of its own.
+    #expect(views.map { $0.optionTitle() } == ["Row 0", "Row 1", "Row 2"])
+    #expect(views.flatMap { $0.taggedOptions() }.map { $0.tag.base as? Int } == [0, 1, 2])
+
+    // The same views through the readers by value, without the `body` a `ForEach` has none of.
+    #expect(optionChildren(of: rows).map { $0.optionTitle() } == ["Row 0", "Row 1", "Row 2"])
+    #expect(wrappingChildren(of: rows).isEmpty)
+    #expect(rows.taggedOptions().map(\.title) == ["Row 0", "Row 1", "Row 2"])
+
+    // A `ForEach` of views with a body of their own is read through each body.
+    let composites = ForEach([true, false], id: \.self) { CompositeOption(showsFirst: $0) }
+    #expect(optionChildren(of: composites).map { $0.optionTitle() } == ["First", "Second"])
+    var none: [any View] = []
+    ForEach(0..<0, content: { _ in Text("None") }).appendElementViews(into: &none)
+    #expect(none.isEmpty)
+  }
+
+  @Test func `a reader by value looks through an AnyView to the view it holds`() {
+    let anyView = AnyView(Text("Held").tag(1))
+    #expect((anyView as any View) is any AnyContentWrappingView)
+    #expect(optionChildren(of: anyView).map { $0.optionTitle() } == ["Held"])
+    #expect(wrappingChildren(of: anyView).count == 1)
+    #expect(
+      wrappingChildren(of: AnyView(Group { Text("In a group") })).map { $0.optionTitle() } == [
+        "In a group"
+      ])
+    // A `ForEach` and a view the graph reconciles itself are not looked through.
+    #expect(wrappingChildren(of: ForEach(0..<2) { _ in Text("Row") }).isEmpty)
+    #expect(wrappingChildren(of: TestDivider()).isEmpty)
+  }
 }

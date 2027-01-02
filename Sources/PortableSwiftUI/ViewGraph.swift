@@ -105,9 +105,14 @@ internal final class Node {
   var paintSpec: NodePaintSpec = .passthrough
   var primitiveSpec: PrimitiveNodeSpec?
   var tapAction: (@MainActor () -> Void)?
-  /// What a `SecondaryClickView` runs with the place of a press of the secondary pointer button on what it stands
-  /// aside for; `nil` where the view is none.
-  var secondaryClickAction: (@MainActor (Point) -> Void)?
+  /// What a `SecondaryClickView` runs with the places of a press of the secondary pointer button on what it stands
+  /// aside for, in the coordinate spaces of `SecondaryClickPlaces`; `nil` where the view is none.
+  var secondaryClickAction: (@MainActor (SecondaryClickPlaces) -> Void)?
+  /// What a `HoverView` runs with whether the pointer is over what it stands aside for; `nil` where the view is none.
+  var hoverAction: (@MainActor (Bool) -> Void)?
+  /// The keys of the tracks the view started by `PrimitiveAnimationContext`, in the order it first started them, until
+  /// the node is unmounted: the tracks are cancelled under each of them then.
+  var primitiveAnimationKeys: [String] = []
   var scrollAxes: Axis.Set?
   var scrollOffset = Point(x: 0, y: 0)
   var lastScrollContentSize = Size(width: 0, height: 0)
@@ -171,6 +176,7 @@ internal final class Node {
     primitiveSpec = nil
     tapAction = nil
     secondaryClickAction = nil
+    hoverAction = nil
     scrollAxes = nil
     intrinsicAccessibility = nil
     accessibilityOverride = AccessibilityOverride()
@@ -226,6 +232,13 @@ internal final class SurfaceEntry {
   var animatingNodes: [AnimationTrackID: Node] = [:]
   /// The nodes that have exiting nodes.
   var parentsOfExitingNodes: [NodeID: Node] = [:]
+  /// The `HoverView` nodes the pointer is over, the outermost first, over the content the topmost presentation shows, as
+  /// `ViewGraph.sendPointerEvent(surface:_:)` finds them: each was told `true`, and is told `false` as it leaves the
+  /// list. The unmount of a node takes it from here.
+  var hoveredNodeIDs: [NodeID] = []
+  /// Where the pointer last moved, pressed or released in the surface, in its coordinate space; `nil` where the pointer
+  /// left the surface or its press was cancelled, and until it first came.
+  var pointerPosition: Point?
   /// The time of the last tick, which says nothing once the surface is at rest: `forgetClockAtRest()`.
   private var lastTickTime: Double?
 
@@ -277,6 +290,13 @@ internal final class SurfaceEntry {
     }
     animationValues[trackID] = value
   }
+
+  /// Takes the value of the track `trackID` away, as the cancel of a track does, so that no view reads its last value.
+  func removeAnimationValue(for trackID: AnimationTrackID) {
+    if animationValues.removeValue(forKey: trackID) != nil {
+      animationValueOrder.removeAll { $0 == trackID }
+    }
+  }
 }
 
 private final class ObservedDirtyBuffer: Sendable {
@@ -316,7 +336,7 @@ public final class ViewGraph {
   private var nextSurfaceRawID: UInt64 = 1
   private var nextNodeRawID: UInt64 = 1
   internal var surfaces: [SurfaceID: SurfaceEntry] = [:]
-  private var nodesByID: [NodeID: Node] = [:]
+  private(set) var nodesByID: [NodeID: Node] = [:]
   private var dirtyNodeIDs: Set<NodeID> = []
   /// The `.animation(_:value:)` nodes whose value changed in the update that is running.
   private var valueAnimationNodes: [Node] = []
@@ -765,6 +785,17 @@ public final class ViewGraph {
     node.transition = nil
     node.transitionEffects.removeAll()
     node.lastTaskID = nil
+
+    // The tracks the primitive started, and the hover its `.onHover` holds, end with it.
+    if let entry = surfaces[node.surfaceID] {
+      let keys = node.primitiveAnimationKeys
+      node.primitiveAnimationKeys = []
+      for key in keys { cancelPrimitiveAnimation(key, of: node) }
+      if let hovered = entry.hoveredNodeIDs.firstIndex(of: node.id) {
+        entry.hoveredNodeIDs.remove(at: hovered)
+        node.hoverAction?(false)
+      }
+    }
 
     if let onDisappear = node.onDisappearAction {
       node.onDisappearAction = nil
