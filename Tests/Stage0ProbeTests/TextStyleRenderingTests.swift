@@ -183,11 +183,8 @@ struct TextStyleRenderingTests {
 
   @Test func theMeasuredCapHeightIsThatOfTheFamilyTheDesignDraws() throws {
     let (fonts, families) = try FontRegistry.withSystemFallbacks()
-    #if os(Windows)
-      let (monospaced, serif) = ("Consolas", "Georgia")
-    #else
-      let (monospaced, serif) = ("Noto Sans Mono CJK TC", "Noto Serif CJK TC")
-    #endif
+    let (monospaced, serif) =
+      Machine.isWindows ? ("Consolas", "Georgia") : ("Noto Sans Mono CJK TC", "Noto Serif CJK TC")
     let measurer = ImpellerTextMeasurer(fonts: fonts)
     for (design, family) in [(Font.Design.monospaced, monospaced), (.serif, serif)] {
       let metrics = measurer.measureMetrics(
