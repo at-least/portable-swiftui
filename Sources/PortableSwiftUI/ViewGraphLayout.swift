@@ -106,6 +106,8 @@ extension ViewGraph {
       wakeHost()
     }
     for action in actions { action() }
+    // What an action changes is published anew: a `Binding` it switches to is told, though this layout told one before.
+    if !actions.isEmpty { entry.focusedValuesStore.openRound() }
     takeObservedChanges()
     return movedScroll || waitsForUpdate || focusWaits || (!actions.isEmpty && entry.needsLayout)
   }

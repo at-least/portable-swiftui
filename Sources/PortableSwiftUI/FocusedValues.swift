@@ -118,7 +118,7 @@ internal final class FocusedValuesStore: Observable {
   /// round: a reader that is, or holds, that view builds it again by being built.
   private var tellsRepublished = true
 
-  /// Starts a round, which is a layout or a change of focus.
+  /// Starts a round, which is a layout, what follows the actions a layout runs, or a change of focus.
   func openRound() {
     tellsRepublished = true
   }

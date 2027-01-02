@@ -1315,7 +1315,49 @@ struct GesturesAndDragDropTests {
     _ = graph.render(surface: surface, in: canvas)
     let tree = try #require(graph.accessibilityTree(for: surface))
     #expect(tree.children.map(\.info.label) == ["Row"])
+    #expect(tree.children.map(\.info.role) == [.button])
     #expect(tree.children.map(\.info.actions) == [[]])
+  }
+
+  @Test func `a role and no actions named inside a tap of one click stand as named`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      HStack {
+        Text("a")
+        Text("b")
+      }
+      .accessibilityRole(.group).accessibilityLabel("Row").accessibilityActions([])
+      .onTapGesture {})
+    _ = graph.render(surface: surface, in: canvas)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(tree.children.map(\.info.role) == [.group])
+    #expect(tree.children.map(\.info.actions) == [[]])
+    #expect(tree.children.map { $0.children.map(\.info.label) } == [["a", "b"]])
+  }
+
+  @Test func `naming the press inside a tap of one click leaves the view a button`() throws {
+    let views: [(name: String, view: AnyView)] = [
+      (
+        "color",
+        AnyView(
+          Color.red.frame(width: 50, height: 50).accessibilityLabel("Play")
+            .accessibilityActions([.press]).onTapGesture {})
+      ),
+      (
+        "text",
+        AnyView(
+          Text("x").accessibilityLabel("Play").accessibilityActions([.press]).onTapGesture {})
+      ),
+    ]
+    for (name, view) in views {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children.map(\.info.label) == ["Play"], "\(name)")
+      #expect(tree.children.map(\.info.role) == [.button], "\(name)")
+      #expect(tree.children.map(\.info.actions) == [[.press]], "\(name)")
+    }
   }
 
   @Test func `a tap gesture around a view drawn outside its frame ends on it`() {

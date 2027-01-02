@@ -1130,30 +1130,27 @@ public final class ViewGraph {
       current = onlyChild
     }
     if override.isHidden { return [] }
-    // A tap on a wrapper read as one with the view makes it a button too, unless the modifiers name its actions.
-    let isClickedOnce = current.isClickedOnce || (isWrapperClickedOnce && override.actions == nil)
+    // A tap on a wrapper read as one with the view makes it a button too.
+    let isClickedOnce = current.isClickedOnce || isWrapperClickedOnce
 
     let childElements = current.shownChildren.flatMap {
       collectAccessibilityElements(from: $0, in: entry)
     }
-    let press: Set<AccessibilityAction> = isClickedOnce ? [.press] : []
     /// The element the modifiers make for the view as a container, named as they name it.
     func container() -> AccessibilityInfo {
-      var info = override.applied(
+      override.applied(
         to: AccessibilityInfo(
           role: override.role ?? .group, label: override.label ?? "", value: nil,
-          bounds: current.drawnBounds, actions: override.actions ?? []))
-      info.actions.formUnion(press)
-      return info
+          bounds: current.drawnBounds))
     }
     /// The view's own element `info` as the modifiers on its own node change it, with what is under it. The modifiers
     /// a view carries sit on wrappers around it, so they are read by `container()` and the single element below, never
-    /// here.
+    /// here. A tap of one click adds the press before them, so that the actions a modifier names stand as named.
     func element(_ info: AccessibilityInfo) -> CollectedAccessibility {
-      var base = override.applied(to: info)
-      base.actions.formUnion(press)
+      var intrinsic = info
+      if isClickedOnce { intrinsic.actions.insert(.press) }
       return CollectedAccessibility(
-        info: base, children: childElements, actions: actions,
+        info: override.applied(to: intrinsic), children: childElements, actions: actions,
         removedTraits: override.removedTraits)
     }
 

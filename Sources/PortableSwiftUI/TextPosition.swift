@@ -103,10 +103,9 @@ public struct TextPosition: Hashable, Comparable, Sendable {
 
   /// The place in `text`, which has to be the text that the position was made for.
   public func index(in text: String) throws(TextPositionError) -> String.Index {
-    let count = text.unicodeScalars.count
     guard
       let index = text.utf8.index(text.startIndex, offsetBy: utf8.value, limitedBy: text.endIndex)
-    else { throw .outsideText(offset: scalar.value, unit: "Unicode scalar", count: count) }
+    else { throw .outsideText(offset: utf8.value, unit: "UTF-8 byte", count: text.utf8.count) }
     guard let aligned = String.Index(index, within: text.unicodeScalars) else {
       throw .insideScalar(offset: utf8.value, unit: "UTF-8 byte")
     }

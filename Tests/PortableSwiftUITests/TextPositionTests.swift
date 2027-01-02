@@ -99,8 +99,15 @@ let texts = [
 
   @Test func `a position of a longer text is refused by a shorter one`() {
     let position = TextPosition(endOf: "Greet")
-    #expect(throws: TextPositionError.outsideText(offset: 5, unit: "Unicode scalar", count: 2)) {
+    #expect(throws: TextPositionError.outsideText(offset: 5, unit: "UTF-8 byte", count: 2)) {
       try position.index(in: "He")
+    }
+  }
+
+  @Test func `a position past the bytes of another text is refused in bytes alone`() {
+    let position = TextPosition(endOf: "\u{e9}\u{e9}")
+    #expect(throws: TextPositionError.outsideText(offset: 4, unit: "UTF-8 byte", count: 3)) {
+      try position.index(in: "abc")
     }
   }
 

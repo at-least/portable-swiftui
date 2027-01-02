@@ -58,6 +58,73 @@ private struct ReadingPublisher: View {
   }
 }
 
+/// What makes the publisher of a `LaterSwitchingPublisher` switch its Binding within a layout.
+private enum SwitchCause: CaseIterable {
+  case geometryChange
+  case preferenceChange
+  case changeOfGeometryRead
+  case appearanceAfterGeometryRead
+}
+
+private struct WidthKey: PreferenceKey {
+  static var defaultValue: Double { 0 }
+  static func reduce(value: inout Double, nextValue: () -> Double) {
+    value = max(value, nextValue())
+  }
+}
+
+/// A publisher that switches its Binding once the layout finds the surface wide.
+private struct LaterSwitchingPublisher: View {
+  var cause: SwitchCause
+  var model: Model
+  var texts: TwoTexts
+  var handles: TextHandles
+
+  var body: some View {
+    VStack(spacing: 0) {
+      KeyPad(name: "only", log: KeyLog())
+        .focusedValue(
+          \.testText, model.hidden ? Bindable(texts).second : Bindable(texts).first)
+      TextHolder(handles: handles)
+      switcher
+    }
+  }
+
+  @ViewBuilder private var switcher: some View {
+    switch cause {
+    case .geometryChange:
+      Color.red.frame(height: 10)
+        .onGeometryChange(
+          for: Bool.self, of: { $0.size.width > 300 },
+          action: { isWide in
+            if isWide { model.hidden = true }
+          })
+    case .preferenceChange:
+      GeometryReader { proxy in
+        Color.red.preference(key: WidthKey.self, value: proxy.size.width)
+      }
+      .frame(height: 10)
+      .onPreferenceChange(WidthKey.self) { width in
+        if width > 300 { model.hidden = true }
+      }
+    case .changeOfGeometryRead:
+      GeometryReader { proxy in
+        Color.red.onChange(of: proxy.size.width > 300) { _, isWide in
+          if isWide { model.hidden = true }
+        }
+      }
+      .frame(height: 10)
+    case .appearanceAfterGeometryRead:
+      GeometryReader { proxy in
+        if proxy.size.width > 300 {
+          Color.red.onAppear { model.hidden = true }
+        }
+      }
+      .frame(height: 10)
+    }
+  }
+}
+
 private struct TwoPublishers: View {
   var texts: TwoTexts
   var handles: TextHandles
@@ -810,6 +877,28 @@ struct FocusStateAndValuesTests {
     _ = settle(graph, surface)
     model.hidden = true
     _ = settle(graph, surface)
+    try #require(handles.text).wrappedValue = "written"
+    #expect(two.first == "same")
+    #expect(two.second == "written")
+  }
+
+  @Test(arguments: SwitchCause.allCases)
+  fileprivate func `a reader has the Binding switched to within a layout`(cause: SwitchCause)
+    throws
+  {
+    let model = Model()
+    let two = TwoTexts()
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      LaterSwitchingPublisher(cause: cause, model: model, texts: two, handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    try #require(!model.hidden)
+    let wide = Size(width: 400, height: 300)
+    for _ in 0..<4 { _ = graph.render(surface: surface, in: wide) }
+    try #require(model.hidden)
     try #require(handles.text).wrappedValue = "written"
     #expect(two.first == "same")
     #expect(two.second == "written")
