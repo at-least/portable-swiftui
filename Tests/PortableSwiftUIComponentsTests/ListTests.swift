@@ -737,6 +737,61 @@ struct ListTests {
 
   @Test
   func
+    `a Shift-click and a Shift-arrow add the rows of their range that can be selected, and leave a disabled row out`()
+    throws
+  {
+    var selection: Set<Int> = []
+    let binding = Binding<Set<Int>>(get: { selection }, set: { selection = $0 })
+    var modifiers: PrimitiveKeyModifiers = []
+    let graph = ViewGraph()
+    func list() -> some View {
+      List(items, selection: binding) { item in Text(item.name).selectionDisabled(item.id == 32) }
+        .environment(\.pressedKeyModifiers, modifiers)
+    }
+    let surface = graph.addSurface(list())
+    _ = graph.render(surface: surface, in: surfaceSize)
+
+    func clickRow(_ index: Int, held: PrimitiveKeyModifiers = [], timestamp: Double) throws {
+      modifiers = held
+      graph.updateSurface(surface, with: list())
+      _ = graph.render(surface: surface, in: surfaceSize)
+      // Inset rows start 10 pt below the top.
+      click(
+        graph, surface: surface, at: Point(x: 100, y: rowCenterY(index, top: 10)),
+        timestamp: timestamp)
+      modifiers = []
+      graph.updateSurface(surface, with: list())
+      _ = graph.render(surface: surface, in: surfaceSize)
+    }
+
+    // A Shift-click from row 0 to row 5 adds the rows between that can be selected, and not row 2; and the same
+    // from row 5 back to row 0.
+    try clickRow(0, timestamp: 0)
+    try clickRow(5, held: .shift, timestamp: 1)
+    #expect(selection == [30, 31, 33, 34, 35])
+    try clickRow(5, timestamp: 2)
+    #expect(selection == [35])
+    try clickRow(0, held: .shift, timestamp: 3)
+    #expect(selection == [30, 31, 33, 34, 35])
+
+    // Tab focuses row 0 and a plain click on it selects it alone; each Shift-Down extends the selection from row 0
+    // to the next row that can be selected, over the rows between that can be: row 2 is left out while the
+    // extension reaches past it, and row 5 is added by the last one.
+    try clickRow(0, timestamp: 4)
+    #expect(selection == [30])
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31, 33])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31, 33, 34])
+    #expect(graph.sendKey(surface: surface, .down, shift: true))
+    #expect(selection == [30, 31, 33, 34, 35])
+  }
+
+  @Test
+  func
     `Home and End go to the first and the last row that can be selected, Down from a selection of several rows goes on from its last, and Shift extends it`()
     throws
   {
@@ -765,13 +820,13 @@ struct ListTests {
 
     // A click on row 4 selects it and makes it the anchor; the focus stays on row 2, which is not selected, so
     // Shift-Down goes on from the last selected row, to row 6 as row 5 cannot be selected, and extends the
-    // selection from the anchor over the rows between, disabled ones too, as a Shift-click does.
+    // selection from the anchor over the rows between that can be selected, leaving row 5 out as a Shift-click does.
     click(graph, surface: surface, at: Point(x: 100, y: rowCenterY(4, top: 10)), timestamp: 0)
     #expect(selection == [4])
     #expect(graph.sendKey(surface: surface, .down, shift: true))
-    #expect(selection == [4, 5, 6])
+    #expect(selection == [4, 6])
     #expect(graph.sendKey(surface: surface, .down, shift: true))
-    #expect(selection == [4, 5, 6, 7, 8])
+    #expect(selection == [4, 6, 8])
     // A plain Down replaces the selection with the next row after the last selected one.
     #expect(graph.sendKey(surface: surface, .down))
     #expect(selection == [10])
@@ -1131,17 +1186,26 @@ struct ListTests {
     #expect(selection == [31])
     #expect(log.primaries == [[31]])
 
-    // Return on a row with the keyboard focus runs it too: Tab focuses row 0, which is not selected, so Return
-    // selects it first.
+    // Return on a row with the keyboard focus runs the primary action with the rows the selection holds, whichever
+    // row has the focus: Tab focuses row 0, which is not selected, and Return runs it with row 1 alone.
     #expect(graph.sendKey(surface: surface, .tab))
     #expect(graph.sendKey(surface: surface, .enter))
-    #expect(selection == [30])
-    #expect(log.primaries == [[31], [30]])
-    // Down moves the selection to row 1, and Return on the focused row 0 selects row 0 again.
-    #expect(graph.sendKey(surface: surface, .down))
     #expect(selection == [31])
+    #expect(log.primaries == [[31], [31]])
+    // Down moves the selection on from row 1, which is selected, to row 2, the focus staying on row 0; Return on
+    // row 0 runs it with row 2.
+    #expect(graph.sendKey(surface: surface, .down))
+    #expect(selection == [32])
     #expect(graph.sendKey(surface: surface, .enter))
-    #expect(log.primaries == [[31], [30], [30]])
+    #expect(log.primaries == [[31], [31], [32]])
+    // Where nothing is selected, Return selects the focused row first, as a click on it does, and runs it with that
+    // row.
+    selection = []
+    graph.updateSurface(surface, with: list())
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(graph.sendKey(surface: surface, .enter))
+    #expect(selection == [30])
+    #expect(log.primaries == [[31], [31], [32], [30]])
     #expect(log.copied == [32])
   }
 

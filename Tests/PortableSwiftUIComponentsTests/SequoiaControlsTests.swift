@@ -650,10 +650,12 @@ import Testing
       (Point(x: middleX, y: bottom), [Point(x: left, y: top), Point(x: right, y: top)])
     case .left:
       (Point(x: left, y: middleY), [Point(x: right, y: top), Point(x: right, y: bottom)])
+    case .up:
+      (Point(x: middleX, y: top), [Point(x: left, y: bottom), Point(x: right, y: bottom)])
     }
   }
 
-  /// A chevron pointing right, down or left, in a square box and in one shaped for 45-degree legs, with legs a
+  /// A chevron pointing right, down, left or up, in a square box and in one shaped for 45-degree legs, with legs a
   /// `thickness` wide, and one whose legs are as wide as its box: ten ops, five per leg, each leg a rounded rectangle
   /// `thickness` wide and as long as the distance from the vertex to its far cap plus the thickness, starting half of
   /// the thickness before its origin, in a space turned about the vertex, so that both near caps are centered on the
@@ -668,6 +670,9 @@ import Testing
     Chevron(direction: .left, box: Rect(x: 3, y: 5, width: 8, height: 8), thickness: 2),
     Chevron(direction: .left, box: Rect(x: 3, y: 5, width: 4.75, height: 8), thickness: 1.5),
     Chevron(direction: .left, box: Rect(x: 0, y: 0, width: 2, height: 8), thickness: 3),
+    Chevron(direction: .up, box: Rect(x: 3, y: 5, width: 8, height: 8), thickness: 2),
+    Chevron(direction: .up, box: Rect(x: 3, y: 5, width: 8, height: 4.75), thickness: 1.5),
+    Chevron(direction: .up, box: Rect(x: 0, y: 0, width: 8, height: 2), thickness: 3),
   ])
   func `a chevron's legs meet in one cap at the vertex and reach the edges of its box`(
     chevron: Chevron
@@ -721,6 +726,11 @@ import Testing
       #expect(farCaps.allSatisfy { near($0.x + radius, box.maxX) })
       #expect(near(farCaps[0].y - radius, box.y))
       #expect(near(farCaps[1].y + radius, box.maxY))
+    case .up:
+      #expect(near(vertex.y - radius, box.y))
+      #expect(farCaps.allSatisfy { near($0.y + radius, box.maxY) })
+      #expect(near(farCaps[0].x - radius, box.x))
+      #expect(near(farCaps[1].x + radius, box.maxX))
     }
     // The body of each leg lies within the box: each of its four corners, from one cap's center to the other's, a
     // half of the thickness to each side of the leg.

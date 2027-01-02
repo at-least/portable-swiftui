@@ -98,7 +98,8 @@ enum ListRowBadge: Hashable, Sendable {
 struct ListSelectionContextMenu {
   /// The content of the menu for the rows `ids` selects.
   var menu: @MainActor (Set<AnyHashable>) -> any View
-  /// What a double-click on a row, or Return on a row with the keyboard focus, runs with `ids`.
+  /// What a double-click on a row, or Return on a row with the keyboard focus, runs with `ids`: the rows the selection
+  /// holds.
   var primaryAction: (@MainActor (Set<AnyHashable>) -> Void)?
 }
 
@@ -358,9 +359,10 @@ extension View {
   }
 
   /// Keeps this row of a `List` from being selected, by a click or by the arrow keys, while `isDisabled` is
-  /// true: a click on it selects nothing and the arrow keys pass over it. The modifier is read from the modifiers
-  /// around the view the list's `rowContent` closure returns, or around a row, a `ForEach` or a `Section` of a
-  /// `List { ... }`, and one around the list itself holds for every row in it.
+  /// true: a click on it selects nothing, the arrow keys pass over it, and the range a Shift-click or a Shift-arrow
+  /// adds leaves it out. The modifier is read from the modifiers around the view the list's `rowContent` closure
+  /// returns, or around a row, a `ForEach` or a `Section` of a `List { ... }`, and one around the list itself holds
+  /// for every row in it.
   public func selectionDisabled(_ isDisabled: Bool = true) -> EnvironmentModifierView<Self> {
     environment(\.listRowSelectionDisabled, isDisabled)
   }
@@ -369,8 +371,9 @@ extension View {
   /// rows the selection then holds are passed to `menu`, whose `Button`s, `Text`s, `Divider`s and `Section`s become
   /// the entries of the menu, as a `Menu`'s content does. A secondary press on a row that is not selected selects it
   /// first, so the menu is that row's alone; on a selected row it is the whole selection's. `primaryAction`, where
-  /// given, runs with the selection when a row is double-clicked, or when Return is pressed on a row that has the
-  /// keyboard focus.
+  /// given, runs with the rows the selection holds when a row is double-clicked, its click having selected as a
+  /// click does, and when Return is pressed on a row that has the keyboard focus, whatever row has it: where nothing
+  /// is selected then, the focused row is selected first, as a click on it does.
   ///
   /// `forSelectionType` names the type of the rows' ids, which `menu` and `primaryAction` are given: the type the
   /// list's `id:` reads, or `Int` for a list of a range, and the selection's type in a `List(selection:) { ... }`. The list needs a `selection:` binding, as a row of a list
@@ -1225,17 +1228,19 @@ struct ListSlots<Data: RandomAccessCollection>: RandomAccessCollection {
 /// A click on a row selects it where the list has a `selection:` binding: with `Binding<ID?>` the row becomes the
 /// one selected, and a Command-click on the selected row selects none; with `Binding<Set<ID>>` a click selects that
 /// row alone, a Command-click adds the row to the selection or takes it out, and a Shift-click adds the rows from the
-/// one last clicked to this one. The modifier keys are read from `EnvironmentValues.pressedKeyModifiers`. A
-/// selected row is filled with the accent of the theme while the window appears active, with its text in
-/// `SequoiaColors.labelOnAccent`, and with `ListMetrics.inactiveSelectionFill(_:)` otherwise, with its text in
-/// `SequoiaColors.labelPrimary`; where rows selected one after the other are joined, their highlights join too.
+/// one last clicked to this one that can be selected. The modifier keys are read from
+/// `EnvironmentValues.pressedKeyModifiers`. A selected row is filled with the accent of the theme while the window
+/// appears active, with its text in `SequoiaColors.labelOnAccent`, and with `ListMetrics.inactiveSelectionFill(_:)`
+/// otherwise, with its text in `SequoiaColors.labelPrimary`; where rows selected one after the other are joined,
+/// their highlights join too.
 /// Down, Up, Home and End move the selection to the next, the previous, the first or the last row that can be
 /// selected, from the row with the keyboard focus where it is selected and else from the selection, and replace the
-/// selection, or with Shift add to it, from the edge of the selection in the key's direction so that one after another
-/// goes on extending it; the list does not scroll after a selection the keys move out of the viewport.
-/// A row marked `.selectionDisabled(true)`, in the modifiers around its view or by a modifier around the list, is
-/// selected by neither and passed over by the keys. A row shows the badge its `.badge(_:)` sets at its trailing
-/// edge, one set inside a stack being that view's and not the row's, and the list takes a
+/// selection, or with Shift add to it the rows from the anchor to the row they reach that can be selected, starting
+/// from the edge of the selection in the key's direction so that one after another goes on extending it; the list
+/// does not scroll after a selection the keys move out of the viewport. A row marked `.selectionDisabled(true)`, in
+/// the modifiers around its view or by a modifier around the list, is selected by neither, passed over by the keys
+/// and left out of the range a Shift-click or a Shift-arrow adds. A row shows the badge its `.badge(_:)` sets at its
+/// trailing edge, one set inside a stack being that view's and not the row's, and the list takes a
 /// `.contextMenu(forSelectionType:menu:primaryAction:)`.
 ///
 /// For accessibility the list is a group named "List"; each row a group named "Row n", `n` its place among the rows,
@@ -1464,10 +1469,12 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
     selection.replace(values)
   }
 
-  /// Adds to `values` those of the rows from one index to the other.
+  /// Adds to `values` those of the rows from one index to the other that can be selected: a row whose selection is
+  /// disabled is left out, as the arrow keys pass over it.
   private func insert(into values: inout Set<ListValue>, from: Int, to: Int) {
     for rowIndex in Swift.min(from, to)...Swift.max(from, to) {
-      if let value = value(at: rowIndex) { values.insert(value) }
+      guard isSelectable(at: rowIndex), let value = value(at: rowIndex) else { continue }
+      values.insert(value)
     }
   }
 
@@ -1494,10 +1501,10 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
   /// Moves the selection by the arrow key `move` pressed on the row at `focusedIndex`, which has the keyboard focus:
   /// from that row where it is selected, else from the selection, to the next row that can be selected in the key's
   /// direction, or to the first or the last of them by Home and End; where nothing is selected the keys start from
-  /// the first row. The selection becomes that row, or takes it and the rows from the anchor to it where `extends`
-  /// and the list selects several. Where `extends`, Down and Up start from the edge of the selection in the key's
-  /// direction and not from the focused row, so that one Shift-arrow after another goes on from where the one before
-  /// ended, the focus staying on its row.
+  /// the first row. The selection becomes that row, or takes it and the rows from the anchor to it that can be
+  /// selected where `extends` and the list selects several. Where `extends`, Down and Up start from the edge of the
+  /// selection in the key's direction and not from the focused row, so that one Shift-arrow after another goes on
+  /// from where the one before ended, the focus staying on its row.
   private func moveSelection(_ move: ListRowMove, extends: Bool, from focusedIndex: Int) {
     guard let selection else { return }
     // Down and End go toward the end of the data, Up and Home toward its start.
@@ -1575,11 +1582,16 @@ public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowCon
     return MenuContentReader.entries(of: contextMenu.menu(Set(ids.map { AnyHashable($0.value) })))
   }
 
-  /// Runs the list's `primaryAction` with the rows the selection holds, the row at `index` selected first as a
-  /// plain click selects it where it is not.
+  /// Runs the list's `primaryAction` with the rows the selection holds, after a double-click on the row at `index`,
+  /// whose click has selected as a click does, or after Return where that row has the keyboard focus. Return acts on
+  /// what is highlighted and not on the focused row, which the arrow keys leave as they move the selection; where
+  /// nothing is selected then, the row is selected first as a plain click selects it, so that there is a row for the
+  /// action to run on.
   private func activate(at index: Int) {
     guard let primaryAction = environment.listSelectionContextMenu?.primaryAction else { return }
-    selectIfUnselected(at: index)
+    if (selection?.values() ?? []).isEmpty {
+      selectIfUnselected(at: index)
+    }
     primaryAction(Set((selection?.values() ?? []).map { AnyHashable($0.value) }))
   }
 }

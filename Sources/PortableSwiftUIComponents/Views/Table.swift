@@ -563,10 +563,9 @@ struct TableColumnHeader: CustomPrimitiveView {
       let color = theme.colors.labelSecondary
       let thickness = max(1, TableMetrics.sortChevronWidth / 6)
       ops.append(
-        contentsOf: sortOrder == .forward
-          ? SequoiaGlyphs.upwardChevron(in: box, color: color, thickness: thickness)
-          : SequoiaGlyphs.chevron(
-            in: box, direction: .down, color: color, thickness: thickness))
+        contentsOf: SequoiaGlyphs.chevron(
+          in: box, direction: sortOrder == .forward ? .up : .down, color: color,
+          thickness: thickness))
     }
     if drawsTrailingDivider {
       ops.append(
