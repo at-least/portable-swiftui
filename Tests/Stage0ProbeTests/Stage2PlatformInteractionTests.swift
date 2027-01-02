@@ -246,16 +246,25 @@ struct Stage2PlatformInteractionTests {
     #expect(keyboard.handleKey(evdevKeycode: deadKey, pressed: false).isEmpty)
 
     // The key it was waiting for: "é" is committed, and the key after it is itself again.
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("é")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [
+        .keyDown(.e, []), .textCommitted("é"),
+      ])
     _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [
+        .keyDown(.e, []), .textCommitted("e"),
+      ])
     _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
 
     // Shift pressed while the dead key waits keeps it waiting: the shifted key composes "É".
     _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: true)
     _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
     keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0)  // Shift_L
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("É")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [
+        .keyDown(.e, [.shift]), .textCommitted("É"),
+      ])
     _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
     keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0)
 
@@ -264,17 +273,23 @@ struct Stage2PlatformInteractionTests {
     _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
     // <ESC> is xkb keycode 9, evdev 1.
     #expect(keyboard.handleKey(evdevKeycode: 1, pressed: true) == [.keyDown(.escape, [])])
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [
+        .keyDown(.e, []), .textCommitted("e"),
+      ])
     _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
 
     // Control pressed while the dead key waits drops it: the key under Control is not composed, nor is the next one.
     _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: true)
     _ = keyboard.handleKey(evdevKeycode: deadKey, pressed: false)
     keyboard.applyModifiers(depressed: 0x04, latched: 0, locked: 0, group: 0)  // Control_L
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true).isEmpty)
+    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.keyDown(.e, [.control])])
     _ = keyboard.handleKey(evdevKeycode: eKey, pressed: false)
     keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0)
-    #expect(keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [.textCommitted("e")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: eKey, pressed: true) == [
+        .keyDown(.e, []), .textCommitted("e"),
+      ])
   }
 
   @Test func viewWindowHostForwardsPointerHoverPressDragReleaseAndLeave() throws {

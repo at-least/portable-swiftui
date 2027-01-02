@@ -149,8 +149,9 @@ public final class ViewWindowHost {
   }
 
   /// Dispatches a non-closing `WindowEvent` to `graph` on `surfaceID` using monotonic `timestamp`
-  /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) interact with
-  /// `readClipboard` / `writeClipboard`. Returns `true` when actions were produced or graph state
+  /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) that the focused control
+  /// takes interact with `readClipboard` / `writeClipboard`; every other key going down, and every release,
+  /// is routed by `ViewGraph.sendKeyPress`. Returns `true` when actions were produced or graph state
   /// changed and a redraw is needed.
   @discardableResult
   static func dispatchEvent(
@@ -217,10 +218,10 @@ public final class ViewWindowHost {
           break
         }
       }
-      return graph.sendKey(
-        surface: surfaceID,
-        primitiveKey(for: key),
-        modifiers: primitiveModifiers(for: modifiers))
+      return sendKeyPress(key, modifiers, phase: .down, to: graph, surfaceID: surfaceID)
+
+    case .keyUp(let key, let modifiers):
+      return sendKeyPress(key, modifiers, phase: .up, to: graph, surfaceID: surfaceID)
 
     case .textCommitted(let text):
       return graph.sendTextCommitted(surface: surfaceID, text)
@@ -235,7 +236,7 @@ public final class ViewWindowHost {
     case .scroll(let deltaX, let deltaY, at: let point):
       return graph.sendScroll(surface: surfaceID, deltaX: deltaX, deltaY: deltaY, at: point)
 
-    case .keyUp, .modifiersChanged, .chromeChanged, .closeRequested:
+    case .modifiersChanged, .chromeChanged, .closeRequested:
       return false
     }
   }
@@ -335,32 +336,86 @@ public final class ViewWindowHost {
     }
   }
 
-  private static func primitiveKey(for key: Key) -> PrimitiveKey {
-    switch key {
-    case .tab: .tab
-    case .space: .space
-    case .enter: .enter
-    case .escape: .escape
-    case .left: .left
-    case .right: .right
-    case .up: .up
-    case .down: .down
-    case .home: .home
-    case .end: .end
-    case .pageUp: .pageUp
-    case .pageDown: .pageDown
-    case .backspace: .backspace
-    case .delete: .delete
-    case .a: .a
-    case .c: .c
-    case .v: .v
-    case .x: .x
-    case .z: .z
-    }
+  private static func sendKeyPress(
+    _ key: Key,
+    _ modifiers: KeyModifiers,
+    phase: KeyPress.Phases,
+    to graph: ViewGraph,
+    surfaceID: SurfaceID
+  ) -> Bool {
+    let (equivalent, characters) = keyPressCharacters(for: key, modifiers: modifiers)
+    return graph.sendKeyPress(
+      surface: surfaceID,
+      key: equivalent,
+      characters: characters,
+      modifiers: eventModifiers(for: modifiers),
+      phase: phase)
   }
 
-  private static func primitiveModifiers(for modifiers: KeyModifiers) -> PrimitiveKeyModifiers {
-    var result: PrimitiveKeyModifiers = []
+  /// The key equivalent of `key`, and the characters `onKeyPress` is told it typed: the equivalent's own, upper-case
+  /// where Shift is held.
+  static func keyPressCharacters(
+    for key: Key, modifiers: KeyModifiers
+  ) -> (KeyEquivalent, characters: String) {
+    let equivalent: KeyEquivalent =
+      switch key {
+      case .left: .leftArrow
+      case .right: .rightArrow
+      case .up: .upArrow
+      case .down: .downArrow
+      case .home: .home
+      case .end: .end
+      case .pageUp: .pageUp
+      case .pageDown: .pageDown
+      case .backspace: .delete
+      case .delete: .deleteForward
+      case .enter: .return
+      case .escape: .escape
+      case .tab: .tab
+      case .space: .space
+      case .a: "a"
+      case .b: "b"
+      case .c: "c"
+      case .d: "d"
+      case .e: "e"
+      case .f: "f"
+      case .g: "g"
+      case .h: "h"
+      case .i: "i"
+      case .j: "j"
+      case .k: "k"
+      case .l: "l"
+      case .m: "m"
+      case .n: "n"
+      case .o: "o"
+      case .p: "p"
+      case .q: "q"
+      case .r: "r"
+      case .s: "s"
+      case .t: "t"
+      case .u: "u"
+      case .v: "v"
+      case .w: "w"
+      case .x: "x"
+      case .y: "y"
+      case .z: "z"
+      case .digit0: "0"
+      case .digit1: "1"
+      case .digit2: "2"
+      case .digit3: "3"
+      case .digit4: "4"
+      case .digit5: "5"
+      case .digit6: "6"
+      case .digit7: "7"
+      case .digit8: "8"
+      case .digit9: "9"
+      }
+    let characters = String(equivalent.character)
+    return (equivalent, modifiers.contains(.shift) ? characters.uppercased() : characters)
+  }
+
+  static func eventModifiers(for modifiers: KeyModifiers) -> EventModifiers {
+    var result: EventModifiers = []
     if modifiers.contains(.shift) { result.insert(.shift) }
     if modifiers.contains(.control) { result.insert(.control) }
     if modifiers.contains(.option) { result.insert(.option) }

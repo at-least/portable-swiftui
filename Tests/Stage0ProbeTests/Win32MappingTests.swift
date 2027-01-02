@@ -31,8 +31,39 @@ struct Win32MappingTests {
       #expect(Win32KeyMapping.key(forVirtualKey: virtualKey) == expected)
     }
     #expect(Win32KeyMapping.key(forVirtualKey: 0x00) == nil)
-    #expect(Win32KeyMapping.key(forVirtualKey: 0x42) == nil)
+    // The number pad's 0 and F1.
+    #expect(Win32KeyMapping.key(forVirtualKey: 0x60) == nil)
     #expect(Win32KeyMapping.key(forVirtualKey: 0x70) == nil)
+  }
+
+  @Test func win32ReportsEveryLetterAndDigitWithAndWithoutModifiers() {
+    let letters: [Key] = [
+      .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m, .n, .o, .p, .q, .r, .s, .t, .u, .v, .w,
+      .x,
+      .y, .z,
+    ]
+    let digits: [Key] = [
+      .digit0, .digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9,
+    ]
+    let cases =
+      Array(zip(UInt32(0x41)...0x5A, letters)) + Array(zip(UInt32(0x30)...0x39, digits))
+    let held: [(Set<UInt32>, KeyModifiers)] = [
+      ([], []),
+      ([Win32ModifierKeys.vkShift], [.shift]),
+      ([Win32ModifierKeys.vkControl], [.control]),
+      ([Win32ModifierKeys.vkLeftWindows], [.command]),
+    ]
+    for (down, modifiers) in held {
+      var state = Win32KeyboardState()
+      // The first message reports the modifiers, so that the ones below are the key's alone.
+      _ = state.keyDown(virtualKey: 0) { down.contains($0) }
+      for (virtualKey, key) in cases {
+        #expect(
+          state.keyDown(virtualKey: virtualKey) { down.contains($0) } == [.keyDown(key, modifiers)])
+        #expect(
+          state.keyUp(virtualKey: virtualKey) { down.contains($0) } == [.keyUp(key, modifiers)])
+      }
+    }
   }
 
   @Test func hitTestMappingCoversEightWayResizeTrafficLightsTitlebarAndContent() {

@@ -79,7 +79,7 @@ final class ProbeScreen {
       application.clipboard = String(try editor.selection.text(in: editor.text))
       try editor.insert("")
     case .v where isShortcut: try editor.insert(application.clipboard)
-    case .a, .c, .x, .v, .z, .enter, .escape, .tab, .space, .up, .down, .pageUp, .pageDown: break
+    default: break
     }
   }
 
