@@ -278,7 +278,7 @@ public final class SceneEncoder {
         texture, source: sourceRect, destination: Impeller.Rect(rect), sampling: .linear)
     case .text(let text, let style, let point, let width):
       let layout = try TextLayout(text, style: style, width: width, fonts: fonts)
-      builder.draw(layout.paragraph, at: Impeller.Point(point))
+      layout.draw(into: builder, at: Impeller.Point(point))
     }
   }
 
