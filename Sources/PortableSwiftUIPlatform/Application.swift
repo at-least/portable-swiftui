@@ -618,7 +618,7 @@ public final class Application {
         let device = unsafe cursorShapeDevice
       else { return }
       let wanted: PointerCursor =
-        window.isCursorHidden ? .hidden : .shape(window.currentCursorShape)
+        window.isCursorHidden ? .hidden : .shape(window.shownCursorShape)
       guard wanted != sentPointerCursor else { return }
       sentPointerCursor = wanted
       switch wanted {

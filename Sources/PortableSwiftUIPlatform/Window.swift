@@ -55,8 +55,11 @@ public final class Window {
     unowned let application: Application
   #endif
 
-  /// The shape the window last asked for, kept while its cursor is hidden.
+  /// The shape the window last asked for, kept while the chrome or a hidden cursor shows something else.
   package private(set) var currentCursorShape: CursorShape = .default
+  /// What the chrome shows where the pointer last moved; nil over the content.
+  private var chromeCursorShape: CursorShape?
+  var shownCursorShape: CursorShape { chromeCursorShape ?? currentCursorShape }
   /// Whether the pointer shows no cursor while it is over this window.
   public private(set) var isCursorHidden = false
   /// Whether `Application.makeWindow` was asked for a window that blends; it says what a surface without alpha shows.
@@ -400,15 +403,24 @@ public final class Window {
     wake()
   }
 
+  /// Shows `shape` while the pointer is over this window's content; the titlebar and the resize edges show their own.
   public func setCursor(_ shape: CursorShape) {
+    currentCursorShape = shape
+    showCursor()
+  }
+
+  func pointerCursorMoved(to point: PortableSwiftUI.Point) {
+    chromeCursorShape = chromeLayout.chromeCursor(at: point)
+    showCursor()
+  }
+
+  private func showCursor() {
     #if os(Linux)
-      currentCursorShape = shape
       application.updatePointerCursor(for: self)
     #elseif os(Windows)
-      guard shape != currentCursorShape else { return }
-      currentCursorShape = shape
-      guard !isCursorHidden else { return }
-      _ = unsafe SetCursor(win32LoadCursor(for: shape))
+      if let hwnd = unsafe hwnd {
+        unsafe refreshWin32Cursor(hwnd: hwnd)
+      }
     #endif
   }
 
@@ -418,13 +430,7 @@ public final class Window {
   public func setCursorHidden(_ hidden: Bool) {
     guard hidden != isCursorHidden else { return }
     isCursorHidden = hidden
-    #if os(Linux)
-      application.updatePointerCursor(for: self)
-    #elseif os(Windows)
-      if let hwnd = unsafe hwnd {
-        unsafe refreshWin32Cursor(hwnd: hwnd)
-      }
-    #endif
+    showCursor()
   }
 
   /// `VkSwapchainCreateInfoKHR.compositeAlpha` of the swapchain the window is shown from; nil before the first.
@@ -835,7 +841,7 @@ public final class Window {
     func handlePointerEnter(at point: PortableSwiftUI.Point) {
       lastPointerPosition = point
       updateChromeHover(at: point)
-      setCursor(chromeLayout.cursor(at: point))
+      pointerCursorMoved(to: point)
     }
 
     func handlePointerLeave() {
@@ -858,7 +864,7 @@ public final class Window {
     func handlePointerMotion(at point: PortableSwiftUI.Point, seat: OpaquePointer?) {
       lastPointerPosition = point
       updateChromeHover(at: point)
-      setCursor(chromeLayout.cursor(at: point))
+      pointerCursorMoved(to: point)
 
       if let moveSerial = pendingTitlebarMoveSerial, let origin = pendingTitlebarPressPoint,
         let toplevel = unsafe xdgToplevel, let seat = unsafe seat

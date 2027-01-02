@@ -36,6 +36,17 @@ struct CursorShapeMappingTests {
   }
 }
 
+struct ChromeCursorTests {
+  /// A pointer moving over the content leaves the shape a window asked for; over the chrome it shows the chrome's.
+  @Test func theChromeShowsItsOwnShapeAndLeavesTheContentToTheWindow() {
+    let layout = WindowChromeLayout(
+      windowSize: PortableSwiftUI.Size(width: 600, height: 400), state: WindowChromeState())
+    #expect(layout.chromeCursor(at: PortableSwiftUI.Point(x: 300, y: 200)) == nil)
+    #expect(layout.chromeCursor(at: PortableSwiftUI.Point(x: 300, y: 14)) == .default)
+    #expect(layout.chromeCursor(at: PortableSwiftUI.Point(x: 598, y: 398)) == .resizeSE)
+  }
+}
+
 /// The bits of `VkCompositeAlphaFlagBitsKHR`: opaque 1, premultiplied 2, postmultiplied 4, inherit 8.
 struct CompositeAlphaTests {
   @Test(arguments: [UInt32(1), 2, 4, 8], [UInt32(1), 3, 15])

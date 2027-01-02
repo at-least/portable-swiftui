@@ -132,6 +132,14 @@ public enum CursorShape: Hashable, Sendable, CaseIterable {
   }
 }
 
+extension WindowChromeLayout {
+  /// The shape the chrome shows at `point` in place of the one its window asked for; nil over the content.
+  func chromeCursor(at point: PortableSwiftUI.Point) -> CursorShape? {
+    if case .content = hitTest(point) { return nil }
+    return cursor(at: point)
+  }
+}
+
 public enum WindowResizeEdge: Hashable, Sendable, CaseIterable {
   case top
   case bottom

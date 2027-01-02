@@ -303,7 +303,7 @@
 
       case UINT(WM_SETCURSOR):
         if win32LowWord(lParam) == WORD(Win32HitTestMapping.htClient) {
-          _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: currentCursorShape))
+          _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: shownCursorShape))
           return 1
         }
         return nil
@@ -321,8 +321,7 @@
         let point = logicalPointFromClient(lParam: lParam)
         lastPointerPosition = point
         updateWin32ChromeHover(at: point)
-        let shape = chromeLayout.cursor(at: point)
-        setCursor(shape)
+        pointerCursorMoved(to: point)
         if isDraggingContent {
           dispatchEvent(.pointerDragged(win32ContentPoint(from: point)))
         } else if case .content = chromeLayout.hitTest(point) {
@@ -496,7 +495,7 @@
         Win32HitTestMapping.hitTestCode(at: logical, in: chromeLayout)
           == Win32HitTestMapping.htClient
       else { return }
-      _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: currentCursorShape))
+      _ = unsafe SetCursor(isCursorHidden ? nil : win32LoadCursor(for: shownCursorShape))
     }
 
     @unsafe
