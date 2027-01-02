@@ -16,6 +16,7 @@ enum Probe: String, CaseIterable {
   case idle
   case obscured
   case resize
+  case fullscreen
   case shutdown
   case nestedRun = "nested-run"
   case inputMethod = "input-method"
@@ -39,6 +40,7 @@ enum Probe: String, CaseIterable {
     case .idle: try measureIdle()
     case .obscured: try measureObscured()
     case .resize: try measureResize()
+    case .fullscreen: try driveFullscreen()
     case .shutdown: try endWithinTheFirstFrames()
     case .nestedRun: try runInsideTask()
     case .inputMethod: try driveInputMethod()
@@ -297,6 +299,63 @@ private func measureResize() throws {
     print("driver=\(application.videoDriver)")
     print("sizes=\(sizes.count)")
     print("wrong=\(wrong)")
+  }
+}
+
+/// `Window.setFullscreen(_:)` on a real compositor: a request to go fullscreen is answered by a configure of the
+/// output's size with the fullscreen state, which `isFullscreen`, the window's size and the chrome follow, and a request
+/// to leave by one that leaves the size to the window, which takes back the one it had before.
+@MainActor
+private func driveFullscreen() throws {
+  let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
+  let window = try plainWindow(application)
+  var (fullscreenChanges, restoredChanges) = (0, 0)
+  window.onEvent = { event in
+    if case .chromeChanged(let state) = event {
+      if state.isFullscreen { fullscreenChanges += 1 } else { restoredChanges += 1 }
+    }
+  }
+
+  /// Waits until the window is or is not fullscreen, as the compositor answered, then for a frame drawn since
+  /// `framesBefore`, the count before the request.
+  func settle(fullscreen: Bool, framesBefore: Int) async throws {
+    for _ in 0..<200 where window.isFullscreen != fullscreen || window.frameCount == framesBefore {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    guard window.isFullscreen == fullscreen else {
+      throw ProbeError(
+        description:
+          "the window did not become \(fullscreen ? "fullscreen" : "a window again") within 2 seconds"
+      )
+    }
+    guard window.frameCount > framesBefore else {
+      throw ProbeError(description: "no frame was drawn after the window changed")
+    }
+  }
+
+  func report(_ step: String) {
+    let size = window.geometry.size
+    print("\(step)=\(window.isFullscreen)")
+    print("\(step)-size=\(Int(size.width))x\(Int(size.height))")
+    print("\(step)-pixels=\(window.imageSize.map { "\($0.width)x\($0.height)" } ?? "none")")
+    print("\(step)-titlebar=\(window.chromeLayout.state.isTitlebarVisible)")
+  }
+
+  try run(application) {
+    try await waitForFirstFrame(window)
+    report("before")
+    var framesBefore = window.frameCount
+    window.setFullscreen(true)
+    try await settle(fullscreen: true, framesBefore: framesBefore)
+    report("fullscreen")
+    print("fullscreen-changes=\(fullscreenChanges)")
+    print("restored-so-far=\(restoredChanges)")
+    framesBefore = window.frameCount
+    window.setFullscreen(false)
+    try await settle(fullscreen: false, framesBefore: framesBefore)
+    report("after")
+    print("fullscreen-changes-after=\(fullscreenChanges)")
+    print("restored-changes=\(restoredChanges)")
   }
 }
 
