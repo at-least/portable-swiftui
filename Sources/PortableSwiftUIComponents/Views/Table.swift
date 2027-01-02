@@ -768,49 +768,41 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
       onSort: onSort)
   }
 
-  /// A row of `data` with its index there, and which of the rows of its id it is.
+  /// A row of `data` with its index there, and the key the list knows it by.
   private struct IndexedRow {
+    /// What tells a row from the other rows of its id: the id with the row's index in `data`.
     struct Key: Hashable, Sendable {
       var id: Value.ID
-      var occurrence: Int
+      var index: Int
     }
 
     var index: Int
-    var key: Key
     var value: Value
+
+    var key: Key { Key(id: value.id, index: index) }
   }
 
-  /// The rows of `data` for the list, each made as the list mounts it and none before: a row with its index there, and
-  /// with which of the rows of its id it is, counted from the start of `data` as the row is made, a read of the rows
-  /// before it that keeps nothing. However many rows there are, a drawing of the table makes the rows it mounts.
+  /// The rows of `data` for the list, each made as the list mounts it and none before: a row is read from `data` in
+  /// constant time wherever it lies, and nothing is read of the rows before it. However many rows there are, a
+  /// drawing of the table makes the rows it mounts and reads those alone.
   private struct IndexedRows: RandomAccessCollection {
     var data: AnyRandomAccessCollection<Value>
     var startIndex: Int { 0 }
     var endIndex: Int { data.count }
 
     subscript(position: Int) -> IndexedRow {
-      let value = data[data.index(data.startIndex, offsetBy: position)]
-      return IndexedRow(
-        index: position,
-        key: IndexedRow.Key(id: value.id, occurrence: occurrence(of: value.id, before: position)),
-        value: value)
-    }
-
-    /// How many of the rows before `index` are of `id`.
-    private func occurrence(of id: Value.ID, before index: Int) -> Int {
-      var count = 0
-      for offset in 0..<index where data[data.index(data.startIndex, offsetBy: offset)].id == id {
-        count += 1
-      }
-      return count
+      IndexedRow(index: position, value: data[data.index(data.startIndex, offsetBy: position)])
     }
   }
 
-  /// The list of the rows, which knows a row by its id with which of the rows of that id it is, so that rows of one id
-  /// are each their own row and a row keeps its state across the updates that move it. It is one list whatever the
-  /// data, so that an id that comes to repeat, or to repeat no more, from one update to the next leaves the list where
-  /// it was scrolled and its rows as they were. Each row's content is identified by its id alone, which
-  /// `ScrollViewProxy.scrollTo` finds where the row is mounted: the first of the rows of an id where there are several.
+  /// The list of the rows, which knows a row by its id with its index in `data`, so that rows of one id are each their
+  /// own row, and the key of a row is read in constant time however far down the table it is: a list keyed by which
+  /// of the rows of an id a row is would count the rows before it, all of them, as each row is mounted. A row that
+  /// moves in `data`, as a sort moves it, is a row anew to the list, and its cells' `@State` starts over; one that
+  /// stays where it is keeps it. It is one list whatever the data, so that an id that comes to repeat, or to repeat no
+  /// more, from one update to the next leaves the list where it was scrolled and its rows as they were. Each row's
+  /// content is identified by its id alone, which `ScrollViewProxy.scrollTo` finds where the row is mounted: the
+  /// first of the rows of an id where there are several.
   private func rowList(theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
     VirtualizedList(
       IndexedRows(data: data), id: \.key, rowHeight: TableMetrics.rowHeight,
