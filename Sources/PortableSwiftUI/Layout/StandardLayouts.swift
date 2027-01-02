@@ -306,6 +306,8 @@ private enum StackLayoutEngine {
       let priority: Double
       let minSize: Double
       let flexibility: Double
+      /// 0 for a rigid child, 1 for one of a finite flexibility, 2 for one of an infinite flexibility.
+      let tier: Int
     }
 
     var probes: [ChildProbe] = []
@@ -322,13 +324,19 @@ private enum StackLayoutEngine {
         flex = max(0, maxMain - minMain)
       }
       probes.append(
-        ChildProbe(index: i, priority: subview.priority, minSize: minMain, flexibility: flex))
+        ChildProbe(
+          index: i, priority: subview.priority, minSize: minMain, flexibility: flex,
+          tier: Self.flexibilityTier(of: flex)))
     }
 
-    // Order by priority descending, then flexibility ascending, then original index for determinism.
+    // Order by priority descending, then by tier, rigid before finite before infinite, then flexibility ascending
+    // within the tier, then original index for determinism.
     probes.sort { lhs, rhs in
       if lhs.priority != rhs.priority {
         return lhs.priority > rhs.priority
+      }
+      if lhs.tier != rhs.tier {
+        return lhs.tier < rhs.tier
       }
       if lhs.flexibility != rhs.flexibility {
         return lhs.flexibility < rhs.flexibility
@@ -338,19 +346,18 @@ private enum StackLayoutEngine {
 
     var remainingSpace = max(0, proposedMain - totalSpacing)
 
-    // The children are sized by priority group from the highest, and in a group by flexibility from the least: the
-    // children of one flexibility share what is left for the group equally, and are all sized before those of a
-    // greater flexibility, which divide what remains among themselves. So a Text, of a finite flexibility, takes its
-    // ideal width beside a Spacer, of the infinite one, where the space left less the minimums of the children after it
-    // holds it; two Spacers share equally; two Texts of one flexibility that together exceed the space share it equally
-    // and wrap alike.
+    // The children are sized by priority group from the highest, and in a group by tier from the rigid: the children of
+    // one tier share what is left for the group equally, and are all sized before those of the tier after it, which
+    // divide what remains among themselves. So a Text, of a finite flexibility, takes its ideal width beside a Spacer,
+    // of the infinite one, where the space left less the minimums of the children after it holds it; two Spacers share
+    // equally; two Texts, however their flexibilities differ, share equally and wrap alike.
     var groupStart = 0
     while groupStart < count {
       let currentPriority = probes[groupStart].priority
-      let currentFlexibility = probes[groupStart].flexibility
+      let currentTier = probes[groupStart].tier
       var groupEnd = groupStart + 1
       while groupEnd < count, probes[groupEnd].priority == currentPriority,
-        probes[groupEnd].flexibility == currentFlexibility
+        probes[groupEnd].tier == currentTier
       {
         groupEnd += 1
       }
@@ -384,6 +391,13 @@ private enum StackLayoutEngine {
 
       groupStart = groupEnd
     }
+  }
+
+  /// The tier of a flexibility: a rigid child's, 0, is one; a finite one's another; an infinite one's the last.
+  private static func flexibilityTier(of flexibility: Double) -> Int {
+    if flexibility == 0 { return 0 }
+    if flexibility.isFinite { return 1 }
+    return 2
   }
 
   private static func computeGaps(subviews: LayoutSubviews, spacing: Double?) -> [Double] {

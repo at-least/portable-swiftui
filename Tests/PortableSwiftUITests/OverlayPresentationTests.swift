@@ -103,15 +103,26 @@ private final class Logs {
   let corner = ControlLog()
 }
 
-/// A view reading `EnvironmentValues.dismiss`, which its control calls when clicked.
+/// A view reading `EnvironmentValues.dismiss`, which its control calls when clicked. A control that takes no focus
+/// leaves the focus where it was, on a text input of the sheet.
 @MainActor
 private struct DismissingContent: View {
   @Environment(\.dismiss) private var dismiss
   var log = ControlLog()
+  var focusable = true
 
   var body: some View {
-    TestControl(label: "Dismiss", log: log, onClick: { dismiss() })
+    TestControl(label: "Dismiss", focusable: focusable, log: log, onClick: { dismiss() })
   }
+}
+
+/// A model with a flag for each of three presentations chained on one view.
+@Observable
+@MainActor
+private final class ChainedModel {
+  var showSheet = false
+  var showAlert = false
+  var showDialog = false
 }
 
 /// The content of the sheet in most tests: a title and two controls, in a card 132 x 133 points.
@@ -135,6 +146,17 @@ private struct SheetCard: View {
 private struct ChromeContent: View, PresentationChromeView {
   var body: some View {
     Rectangle().fill(Color.blue).frame(width: 100, height: 100)
+  }
+}
+
+/// A view that tells, as its accessibility value, how many presentations deep it is shown.
+@MainActor
+private struct DepthReader: View {
+  @Environment(\.presentationDepth) private var depth
+  let label: String
+
+  var body: some View {
+    EmptyView().accessibilityLabel(label).accessibilityValue("\(depth)")
   }
 }
 
@@ -303,11 +325,9 @@ private func click(_ graph: ViewGraph, surface: SurfaceID, at point: Point, time
 }
 
 @MainActor
-private func binding(
-  to model: PresentationModel, _ keyPath: ReferenceWritableKeyPath<PresentationModel, Bool>
-)
-  -> Binding<Bool>
-{
+private func binding<Model: AnyObject>(
+  to model: Model, _ keyPath: ReferenceWritableKeyPath<Model, Bool>
+) -> Binding<Bool> {
   Binding(get: { model[keyPath: keyPath] }, set: { model[keyPath: keyPath] = $0 })
 }
 
@@ -659,6 +679,181 @@ struct OverlayPresentationTests {
     #expect(graph.sendKey(surface: surface, .tab))
     let cornerAfterClose = try requireNode("Corner", in: graph.accessibilityTree(for: surface))
     #expect(isFocused(cornerAfterClose), "Corner is focused")
+  }
+
+  @Test
+  func
+    `dismissing a sheet tells the text input of its content at once that it is no longer the input method's`()
+    throws
+  {
+    // By Escape, by a control of the sheet reading `EnvironmentValues.dismiss`, and by the binding turning false.
+    for way in 0..<3 {
+      let model = PresentationModel()
+      let logs = Logs()
+      let dismissLog = ControlLog()
+      let graph = ViewGraph()
+      let surface = graph.addSurface(
+        PresentationHost(
+          model: model, logs: logs,
+          sheetContent: {
+            VStack(spacing: 12) {
+              TestControl(label: "SheetField", isTextInput: true, log: logs.sheetFirst)
+              DismissingContent(log: dismissLog, focusable: false)
+            }
+          },
+          popoverContent: { EmptyView() }))
+      model.showSheet = true
+      _ = graph.render(surface: surface, in: surfaceSize)
+      let field = try requireNode("SheetField", in: graph.accessibilityTree(for: surface)).info
+        .bounds
+      click(graph, surface: surface, at: center(of: field))
+      #expect(graph.activeTextInputSession(for: surface) != nil, "way \(way)")
+      #expect(logs.sheetFirst.textInputEndedCount == 0, "way \(way)")
+
+      switch way {
+      case 0: #expect(graph.sendKey(surface: surface, .escape), "way \(way)")
+      case 1:
+        let dismiss = try requireNode("Dismiss", in: graph.accessibilityTree(for: surface)).info
+          .bounds
+        click(graph, surface: surface, at: center(of: dismiss))
+      default:
+        model.showSheet = false
+        #expect(logs.sheetFirst.textInputEndedCount == 0, "way \(way)")
+        _ = graph.update()
+      }
+      // At once, before any layout, and once.
+      #expect(!model.showSheet, "way \(way)")
+      #expect(logs.sheetFirst.textInputEndedCount == 1, "way \(way)")
+      #expect(graph.focusedID(for: surface) == nil, "way \(way)")
+      #expect(graph.activeTextInputSession(for: surface) == nil, "way \(way)")
+      _ = graph.render(surface: surface, in: surfaceSize)
+      #expect(logs.sheetFirst.textInputEndedCount == 1, "way \(way)")
+    }
+  }
+
+  // MARK: Chained
+
+  @Test func `of sheets chained on one view the outermost modifier is on top, over one scrim`()
+    throws
+  {
+    let model = ChainedModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.white.frame(width: 100, height: 40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: binding(to: model, \.showSheet)) {
+          TestControl(label: "Sheet", width: 100, height: 40)
+        }
+        .sheet(isPresented: binding(to: model, \.showAlert)) {
+          TestControl(label: "Alert", width: 120, height: 50)
+        }
+        .sheet(isPresented: binding(to: model, \.showDialog)) {
+          TestControl(label: "Dialog", width: 140, height: 60)
+        })
+    model.showSheet = true
+    model.showAlert = true
+    model.showDialog = true
+    let ops = graph.render(surface: surface, in: surfaceSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    // The window's one child is the modal container of the sheet on top, the dialog's.
+    #expect(allLabels(tree) == ["", "Sheet", "Dialog"])
+    #expect(graph.mountedNodeCount(for: surface) > 0)
+    // The scrim is drawn once, right behind the card on top; the two cards below it are drawn under that one scrim.
+    #expect(ops.filter(isScrim).count == 1)
+    let scrimIndex = try #require(ops.firstIndex(where: isScrim))
+    let dialogCard = try requireNode("Dialog", in: tree).info.bounds
+    #expect(rect(of: ops[scrimIndex + 1]) == dialogCard)
+    #expect(
+      ops.filter(isPlainCardFill).map { rect(of: $0) } == [
+        Rect(x: 150, y: 130, width: 100, height: 40), Rect(x: 140, y: 125, width: 120, height: 50),
+        dialogCard,
+      ])
+
+    // Escape dismisses the one on top first, the outermost modifier, then the next, then the last.
+    #expect(graph.sendKey(surface: surface, .escape))
+    #expect(!model.showDialog)
+    #expect(model.showAlert)
+    #expect(model.showSheet)
+    #expect(graph.sendKey(surface: surface, .escape))
+    #expect(!model.showAlert)
+    #expect(model.showSheet)
+    #expect(graph.sendKey(surface: surface, .escape))
+    #expect(!model.showSheet)
+    #expect(!graph.sendKey(surface: surface, .escape))
+  }
+
+  /// A content that brings its own chrome, wrapped as a modifier, an `if` or an `if let` wraps it: in a `Group` with
+  /// a padding, in an `if` that holds, or in an `if let` of a value that is there.
+  @ViewBuilder
+  private static func wrappedChrome(_ way: Int) -> some View {
+    switch way {
+    case 0: Group { ChromeContent() }.padding(8)
+    case 1: if true { ChromeContent() }
+    default: if let content = Optional(ChromeContent()) { content }
+    }
+  }
+
+  @Test
+  func
+    `modifiers and an if around a PresentationChromeView keep a sheet from drawing a plain card`()
+    throws
+  {
+    let model = PresentationModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.white.frame(width: 50, height: 50)
+        .sheet(isPresented: binding(to: model, \.showSheet)) {
+          ChromeContent().frame(width: 240)
+        })
+    model.showSheet = true
+    let framed = graph.render(surface: surface, in: surfaceSize)
+    #expect(framed.filter(isScrim).map { rect(of: $0) } == [surfaceBounds])
+    #expect(!framed.contains(where: isPlainCardFill))
+
+    // Through a `Group` with a padding, an `if`, and an `if let`.
+    for wrapped in 0..<3 {
+      let wrappedGraph = ViewGraph()
+      let wrappedModel = PresentationModel()
+      let wrappedSurface = wrappedGraph.addSurface(
+        Color.white.frame(width: 50, height: 50)
+          .sheet(isPresented: binding(to: wrappedModel, \.showSheet)) {
+            Self.wrappedChrome(wrapped)
+          })
+      wrappedModel.showSheet = true
+      let ops = wrappedGraph.render(surface: wrappedSurface, in: surfaceSize)
+      #expect(ops.filter(isScrim).count == 1, "way \(wrapped)")
+      #expect(!ops.contains(where: isPlainCardFill), "way \(wrapped)")
+    }
+  }
+
+  @Test func `content a presentation shows reads a presentationDepth one deeper than its host`()
+    throws
+  {
+    let model = PresentationModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      DepthReader(label: "base")
+        .frame(width: 40, height: 20)
+        .sheet(isPresented: binding(to: model, \.showSheet)) {
+          VStack {
+            DepthReader(label: "sheet")
+            Color.white.frame(width: 40, height: 20)
+              .popover(isPresented: binding(to: model, \.showPopover)) {
+                DepthReader(label: "popover")
+              }
+          }
+        })
+    func depth(_ label: String) throws -> String? {
+      try requireNode(label, in: graph.accessibilityTree(for: surface)).info.value
+    }
+    #expect(try depth("base") == "0")
+    model.showSheet = true
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(try depth("sheet") == "1")
+    model.showPopover = true
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(try depth("sheet") == "1")
+    #expect(try depth("popover") == "2")
   }
 
   // MARK: Popovers

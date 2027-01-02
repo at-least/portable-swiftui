@@ -115,6 +115,24 @@ public protocol CustomPrimitiveView: View {
   /// input method whatever `textInputSurroundingText()` returns.
   var textInputPurpose: TextInputPurpose { get }
 
+  /// Draws as `draw(in:environment:interaction:)` does, with `textMeasurer`, the one of the graph, for a primitive that
+  /// lays text out as it draws. One that does overrides this alone; the other is then not called.
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp]
+
+  /// Is read as `accessibility(in:environment:interaction:)` is, with `textMeasurer`, the one of the graph, for a
+  /// primitive that lays text out as it is read. One that does overrides this alone; the other is then not called.
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo
+
   /// The text around the caret for the input method, or `nil` to give it none. Read each time the session is synced.
   func textInputSurroundingText() -> TextInputSurroundingText?
 
@@ -133,6 +151,24 @@ public protocol CustomPrimitiveView: View {
 
 extension CustomPrimitiveView {
   public var isFocusable: Bool { false }
+
+  public func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp] {
+    draw(in: frame, environment: environment, interaction: interaction)
+  }
+
+  public func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo {
+    accessibility(in: frame, environment: environment, interaction: interaction)
+  }
 
   public var acceptsTextInput: Bool { false }
 
@@ -189,11 +225,13 @@ extension CustomPrimitiveView {
     node.primitiveSpec = PrimitiveNodeSpec(
       isFocusable: primitive.isFocusable,
       acceptsTextInput: primitive.acceptsTextInput,
-      draw: { frame, env, interaction in
-        primitive.draw(in: frame, environment: env, interaction: interaction)
+      draw: { frame, env, interaction, textMeasurer in
+        primitive.draw(
+          in: frame, environment: env, interaction: interaction, textMeasurer: textMeasurer)
       },
-      accessibility: { frame, env, interaction in
-        primitive.accessibility(in: frame, environment: env, interaction: interaction)
+      accessibility: { frame, env, interaction, textMeasurer in
+        primitive.accessibility(
+          in: frame, environment: env, interaction: interaction, textMeasurer: textMeasurer)
       },
       handlePointer: { action, frame in
         primitive.handlePointer(action, in: frame)
@@ -240,7 +278,8 @@ extension CustomPrimitiveView {
       environment: environment,
       interaction: PrimitiveInteractionState(
         isDisabled: !environment.isEnabled,
-        appearsActive: environment.appearsActive))
+        appearsActive: environment.appearsActive),
+      textMeasurer: measurer)
     graph.finalizeChildren(of: node, activeKeys: [])
   }
 }
@@ -249,9 +288,13 @@ extension CustomPrimitiveView {
 internal struct PrimitiveNodeSpec {
   var isFocusable: Bool
   var acceptsTextInput: Bool
-  var draw: @MainActor (Rect, EnvironmentValues, PrimitiveInteractionState) -> [DrawOp]
+  /// Draws the primitive, given the graph's text measurer.
+  var draw:
+    @MainActor (Rect, EnvironmentValues, PrimitiveInteractionState, any TextMeasurer) -> [DrawOp]
+  /// Reads the primitive's accessibility, given the graph's text measurer.
   var accessibility:
-    @MainActor (Rect, EnvironmentValues, PrimitiveInteractionState) -> AccessibilityInfo
+    @MainActor (Rect, EnvironmentValues, PrimitiveInteractionState, any TextMeasurer) ->
+      AccessibilityInfo
   var handlePointer: @MainActor (PointerAction, Rect) -> Void
   var handleKey: @MainActor (PrimitiveKey, PrimitiveKeyModifiers) -> Bool
   var handleTextCommitted: @MainActor (String) -> Bool

@@ -191,14 +191,18 @@ extension Node {
 
   /// Where the surface draws what the node stands aside for, which is where it is pressed and read by assistive
   /// technology: a tap or a label set around an offset or a scale follows it as one set inside does.
-  var drawnBounds: Rect {
+  var drawnBounds: Rect { drawnNode.surfaceFrame }
+
+  /// The node that draws what the node stands aside for: itself, or through the wrappers of one child each that lay
+  /// nothing out and clip nothing, the one at the end of them, whose space is the one the node's content is laid out in.
+  var drawnNode: Node {
     var drawn = self
     while case .transparent = drawn.layoutSpec, !drawn.clipsChildren, drawn.childOrder.count == 1,
       let onlyChild = drawn.childrenByKey[drawn.childOrder[0]]
     {
       drawn = onlyChild
     }
-    return drawn.surfaceFrame
+    return drawn
   }
 }
 

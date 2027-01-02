@@ -1,4 +1,3 @@
-import Dispatch
 import Observation
 import PortableSwiftUI
 import Synchronization
@@ -13,18 +12,6 @@ extension EnvironmentValues {
     get { self[AccentNameKey.self] }
     set { self[AccentNameKey.self] = newValue }
   }
-}
-
-/// Runs `body` on a background thread and blocks until it is done. A suspension in its place would let another test run on
-/// the main actor, whose `withAnimation` evaluates once more the views of every graph that wait for an update.
-@MainActor
-private func runInBackground(_ body: @escaping @Sendable () -> Void) {
-  let done = DispatchSemaphore(value: 0)
-  DispatchQueue.global().async {
-    body()
-    done.signal()
-  }
-  done.wait()
 }
 
 @Observable
@@ -136,6 +123,19 @@ private final class ThreadSafeModel: Sendable {
     }
   }
 
+  /// Three readers in a host disabled as a whole: one plain, one that asks `.disabled(false)` itself, and one that sets
+  /// `isEnabled` back to true in its environment by hand.
+  private struct CumulativeDisabledHost: View {
+    var body: some View {
+      Group {
+        EnvironmentReaderView(label: "plain")
+        EnvironmentReaderView(label: "asked-enabled").disabled(false)
+        EnvironmentReaderView(label: "set-enabled").environment(\.isEnabled, true)
+      }
+      .disabled(true)
+    }
+  }
+
   @Test @MainActor
   func
     `Environment supports defaults, subtree overrides, nested scopes, sibling isolation, and dynamic updates`()
@@ -187,9 +187,42 @@ private final class ThreadSafeModel: Sendable {
   }
 
   @Test @MainActor
+  func `disabled is cumulative, and environment isEnabled alone enables a control inside it again`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(CumulativeDisabledHost())
+    let readers = try #require(graph.accessibilityTree(for: surface)).children.map {
+      ($0.info.label, $0.info.value)
+    }
+    #expect(readers.map(\.0) == ["plain", "asked-enabled", "set-enabled"])
+    // The host's `.disabled(true)` reaches every reader, and a `.disabled(false)` on one inside it enables nothing.
+    #expect(readers[0].1 == "graphite|active=true|enabled=false")
+    #expect(readers[1].1 == "graphite|active=true|enabled=false")
+    // An explicit value in the environment does override it.
+    #expect(readers[2].1 == "graphite|active=true|enabled=true")
+  }
+
+  @Test @MainActor
+  func `EnvironmentModifierView applies to environment values what it applies to its content`() {
+    var values = EnvironmentValues()
+    Color.red.font(.title).apply(to: &values)
+    Color.red.environment(\.accentName, "cobalt").apply(to: &values)
+    Color.red.disabled(true).apply(to: &values)
+    #expect(values.font == .title)
+    #expect(values.accentName == "cobalt")
+    #expect(values.isEnabled == false)
+
+    // A `.disabled(false)` changes nothing, as it does to the environment of its content.
+    var enabled = EnvironmentValues()
+    Color.red.disabled(false).apply(to: &enabled)
+    #expect(enabled.isEnabled == true)
+  }
+
+  @Test @MainActor
   func
     `background Observable mutation wakes without inline recomputation, rebuilds only observer, and re-arms`()
-    throws
+    async throws
   {
     let wakes = Mutex(0)
     let graph = ViewGraph {
@@ -209,8 +242,11 @@ private final class ThreadSafeModel: Sendable {
     #expect(siblingRebuilds == 1)
     #expect(wakes.withLock { $0 } == 0)
 
-    // First mutation on a background thread.
-    runInBackground { model.count = 42 }
+    // First mutation on a detached background task. While the main actor is free, another suite's withAnimation takes
+    // the changes of every graph, and evaluates the view of none.
+    await Task.detached {
+      model.count = 42
+    }.value
 
     // Wake fired, but ZERO inline recomputation occurred before graph.update().
     #expect(wakes.withLock { $0 } == 1)
@@ -223,8 +259,10 @@ private final class ThreadSafeModel: Sendable {
     #expect(siblingRebuilds == 1)
     #expect(try #require(graph.accessibilityTree(for: surface)).children[0].info.value == "42")
 
-    // Second mutation on a background thread verifies tracking was re-armed.
-    runInBackground { model.count = 99 }
+    // Second mutation on a detached background task verifies tracking was re-armed.
+    await Task.detached {
+      model.count = 99
+    }.value
 
     #expect(wakes.withLock { $0 } == 2)
     #expect(observedRebuilds == 2)

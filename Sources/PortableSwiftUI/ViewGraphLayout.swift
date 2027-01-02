@@ -34,15 +34,20 @@ extension ViewGraph {
   }
 
   /// Emits immutable `DrawOp` commands in paint order for the laid-out surface `surfaceID`: the surface's own content,
-  /// then each presentation showing content, in traversal order, each over everything before it.
+  /// then each presentation showing content, in traversal order, each over everything before it. The scrim of a sheet
+  /// is drawn once, by the topmost sheet, right behind its card, however many sheets show content.
   public func drawOps(for surfaceID: SurfaceID) -> [DrawOp] {
     guard let entry = surfaces[surfaceID], let root = entry.rootNode else { return [] }
     var ops: [DrawOp] = []
     emitDrawOps(from: root, in: entry, into: &ops)
     let laidOut = entry.lastLayoutSize ?? Size(width: 0, height: 0)
     let surfaceBounds = Rect(x: 0, y: 0, width: laidOut.width, height: laidOut.height)
-    for presentation in activePresentations(in: root) {
-      emitDrawOps(of: presentation, over: surfaceBounds, in: entry, into: &ops)
+    let presentations = activePresentations(in: root)
+    let scrimSheet = presentations.lastIndex { $0.spec.kind == .sheet }
+    for (index, presentation) in presentations.enumerated() {
+      emitDrawOps(
+        of: presentation, drawsScrim: index == scrimSheet, over: surfaceBounds, in: entry,
+        into: &ops)
     }
     return ops
   }
@@ -212,15 +217,16 @@ extension ViewGraph {
     }
   }
 
-  /// Draws what `presentation` shows over `surfaceBounds`: a sheet's scrim over all of it, the plain card around
-  /// content that brings no chrome of its own, clipped to the card, and the content.
+  /// Draws what `presentation` shows over `surfaceBounds`: a sheet's scrim over all of it where `drawsScrim`, the plain
+  /// card around content that brings no chrome of its own, clipped to the card, and the content.
   private func emitDrawOps(
     of presentation: ActivePresentation,
+    drawsScrim: Bool,
     over surfaceBounds: Rect,
     in entry: SurfaceEntry,
     into ops: inout [DrawOp]
   ) {
-    if case .sheet = presentation.spec.kind {
+    if drawsScrim, case .sheet = presentation.spec.kind {
       ops.append(.fillRect(surfaceBounds, PresentationMetrics.sheetScrim))
     }
     let card = presentation.content.frame
@@ -585,7 +591,7 @@ extension ViewGraph {
         let interaction = interactionState(for: node, in: entry)
         var effectiveEnvironment = node.lastEnvironment
         effectiveEnvironment.appearsActive = interaction.appearsActive
-        node.drawnOps = primitive.draw(node.frame, effectiveEnvironment, interaction)
+        node.drawnOps = primitive.draw(node.frame, effectiveEnvironment, interaction, textMeasurer)
         ops.append(contentsOf: node.drawnOps)
       }
 

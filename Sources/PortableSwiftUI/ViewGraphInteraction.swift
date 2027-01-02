@@ -1,8 +1,10 @@
 /// Pointer dispatch, keyboard focus ring, animation ticker, and node-count queries on `ViewGraph`.
 extension ViewGraph {
   /// Dispatches a pointer event through the surface's `PointerDispatcher`, invoking matched
-  /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`.
-  /// Marks the surface needing layout and wakes the host on hover or press transitions.
+  /// `CustomPrimitiveView.handlePointer` handlers and primary `.onTapGesture` actions on `.clicked`. A press of the
+  /// secondary button also runs the `onSecondaryClick` of the frontmost view around the press that has one, wherever a
+  /// view inside takes the press as its own. Marks the surface needing layout and wakes the host on hover or press
+  /// transitions.
   ///
   /// The topmost presentation showing content takes the event first: one inside it reaches its controls alone; a
   /// press outside a popover dismisses it and nothing else sees it; a press on a sheet's scrim reaches nothing and
@@ -58,6 +60,13 @@ extension ViewGraph {
       actions,
       primitiveNodes: primitiveNodesByID,
       tapActions: tapActionsByID)
+    if case .down(.secondary, let position, _) = event,
+      let target = secondaryClickTarget(at: position, in: hitRoot)
+    {
+      // The place is given in the space the view is laid out in, as a control is given the places it is pressed at.
+      target.secondaryClickAction?(
+        target.drawnNode.surfaceTransform.unapplied(to: position))
+    }
 
     let stateChanged =
       previousHovered != entry.pointerDispatcher.hoveredTarget
@@ -381,6 +390,50 @@ extension ViewGraph {
       return true
     }
     return false
+  }
+
+  /// The node at or under `node` whose `onSecondaryClick` takes a press of the secondary button at `position`: the
+  /// frontmost of those with a `secondaryClickAction` whose `drawnBounds` hold the point. Its content is visited before
+  /// the node itself, and a child painted later before one painted before it; a disabled subtree is not visited, and
+  /// the point is taken inside the clips of the views around it.
+  private func secondaryClickTarget(at position: Point, in node: Node) -> Node? {
+    secondaryClickTarget(
+      at: position, in: node, ancestorClip: nil, ancestorDisabled: false)
+  }
+
+  private func secondaryClickTarget(
+    at position: Point,
+    in node: Node,
+    ancestorClip: Rect?,
+    ancestorDisabled: Bool
+  ) -> Node? {
+    let effectiveClip: Rect?
+    if let clip = node.surfaceClip {
+      if let ancestorClip {
+        guard let merged = ancestorClip.intersection(clip) else { return nil }
+        effectiveClip = merged
+      } else {
+        effectiveClip = clip
+      }
+    } else {
+      effectiveClip = ancestorClip
+    }
+    if let effectiveClip, !effectiveClip.contains(position) {
+      return nil
+    }
+    let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
+    guard !isDisabled else { return nil }
+    for child in paintOrderedChildren(of: node).reversed() {
+      if let found = secondaryClickTarget(
+        at: position, in: child, ancestorClip: effectiveClip, ancestorDisabled: isDisabled)
+      {
+        return found
+      }
+    }
+    if node.secondaryClickAction != nil, node.drawnBounds.contains(position) {
+      return node
+    }
+    return nil
   }
 
   /// The controls at and under the exiting nodes of `entry`.

@@ -1,14 +1,20 @@
-/// One option of a `Picker`'s content: what `.tag(_:)` tagged the option's view with, and the view's title.
+/// One option of a `Picker`'s content: what `.tag(_:)` tagged the option's view with, the view's title, and whether
+/// the option is disabled.
 public struct TaggedOption: Hashable {
   /// The value `.tag(_:)` gave the option's view.
   public var tag: AnyHashable
-  /// The title of the option's view: the content of the `Text` it is, through the groups and modifiers around it;
-  /// where it is no `Text`, the outermost accessibility label set on it; else empty.
+  /// The title of the option's view: the content of the first `Text` in it, read through the groups and the modifiers
+  /// around it, the containers holding views side by side or one of them, and the `body` of a view of its own; where
+  /// there is no `Text`, the outermost accessibility label set on it, across a `.tag(_:)` too; else empty.
   public var title: String
+  /// Whether the option's view is disabled: a `.disabled(true)` on it, inside its `.tag(_:)` or around it, that no
+  /// `.environment(\.isEnabled, true)` on it turns back.
+  public var isDisabled: Bool
 
-  public init(tag: AnyHashable, title: String) {
+  public init(tag: AnyHashable, title: String, isDisabled: Bool = false) {
     self.tag = tag
     self.title = title
+    self.isDisabled = isDisabled
   }
 
   /// The tag as a value of `SelectionValue`, where the tag is of that type, or is of the type an optional
@@ -68,30 +74,42 @@ extension TagView: GraphReconcilable {
   }
 }
 
-/// A view that a `Picker`'s content is read through: the tagged options it holds, in order.
+// MARK: - Reading views by value
+
+/// A view whose options are not those of the views it holds, as `optionChildren(of:)` finds them: a view tagged with
+/// `.tag(_)`, which is an option of its own, and a `ForEach`, which holds those of its elements' views.
 @MainActor
-internal protocol TaggedOptionSource: View {
-  func collectTaggedOptions(into options: inout [TaggedOption])
+package protocol TaggedOptionSource: View {
+  func collectTaggedOptions(
+    into options: inout [TaggedOption],
+    environment: EnvironmentValues,
+    outerAccessibilityLabel: String?
+  )
 }
 
-/// A view of this module that stands aside for one `content`: a `Group`, or the wrapper a modifier puts around the
-/// view it is applied to. Its options are its `content`'s.
+/// A view of this module that stands aside for one `content`: a `Group`, a stack, the wrapper a modifier puts around
+/// the view it is applied to, or a view tagged with `.tag(_:)`. What is read from it by value is read from its
+/// `content`.
 @MainActor
-internal protocol ContentWrappingView: TaggedOptionSource {
+package protocol ContentWrappingView: View {
   associatedtype Wrapped: View
   var content: Wrapped { get }
 }
 
-extension ContentWrappingView {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
-    content.collectTaggedOptions(into: &options)
-  }
+/// A view of this module that shows views side by side, one of two, or one or none: a `TupleView`, an `if` or an
+/// `if let`. What is read from it by value is read from each view it shows, in order.
+@MainActor
+package protocol StructuralContentView: View {
+  /// The views it shows, in order.
+  var shownViews: [any View] { get }
 }
 
-/// A view that carries an accessibility label a tagged option's title falls back on.
+/// A view that changes the environment of the views inside it, as the wrapper of `.environment(_:_:)`, `.disabled(_:)`
+/// and `.font(_:)` does. A reader of views by value applies it to the environment it reads them with.
 @MainActor
-internal protocol OptionAccessibilityLabelling {
-  var optionAccessibilityLabel: String? { get }
+package protocol EnvironmentTransformingView: View {
+  /// Changes `values` as this view changes the environment of its content.
+  func apply(to values: inout EnvironmentValues)
 }
 
 extension View {
@@ -101,96 +119,166 @@ extension View {
     TagView(content: self, tag: tag)
   }
 
-  /// The options a `Picker` reads from `self`, its content: for each view tagged with `.tag(_:)`, in order, the tag
-  /// and the title of the option's view.
+  /// The options a `Picker` reads from `self`, its content: for each view tagged with `.tag(_:)`, in order, the tag,
+  /// the title of the option's view, and whether it is disabled.
   ///
-  /// The content is read by value. An option is a tagged view on its own, or in a `TupleView`, a `Group`, a `ForEach`,
-  /// an `if` or an `if let`, or through the modifiers around any of these. A view with a `body` of its own is read
-  /// through its `body`, which so reads no `@State` and no `@Environment`, as it is evaluated outside the graph.
-  /// A view that is none of these has no tag, which is refused.
+  /// The content is read by value. An option is a tagged view on its own, or in a `TupleView`, a `Group`, a stack, a
+  /// `ForEach`, an `if` or an `if let`, or through the modifiers around any of these. A view with a `body` of its own
+  /// is read through its `body`, which so reads no `@State` and no `@Environment`, as it is evaluated outside the
+  /// graph. A view the graph reconciles itself, as a `Divider` or a control, holds no option and is passed over.
   public func taggedOptions() -> [TaggedOption] {
     var options: [TaggedOption] = []
-    collectTaggedOptions(into: &options)
+    collectTaggedOptions(
+      into: &options, environment: EnvironmentValues(), outerAccessibilityLabel: nil)
     return options
   }
 
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
+  package func collectTaggedOptions(
+    into options: inout [TaggedOption],
+    environment: EnvironmentValues,
+    outerAccessibilityLabel: String?
+  ) {
     if let source = self as? any TaggedOptionSource {
-      source.collectTaggedOptions(into: &options)
+      source.collectTaggedOptions(
+        into: &options, environment: environment, outerAccessibilityLabel: outerAccessibilityLabel)
       return
     }
-    if self is any GraphReconcilable || self is any CustomPrimitiveView {
-      fatalError(
-        "PortableSwiftUI: the option \(self) of a Picker's content has no .tag(_:): tag every option with a value of "
-          + "the selection's type, as Text(\"One\").tag(1).")
+    // The environment as this view changes it for what is inside, and the outermost accessibility label so far.
+    var innerEnvironment = environment
+    if let transforming = self as? any EnvironmentTransformingView {
+      transforming.apply(to: &innerEnvironment)
     }
-    body.collectTaggedOptions(into: &options)
+    let label =
+      outerAccessibilityLabel
+      ?? (self as? any OptionAccessibilityLabelling)?.optionAccessibilityLabel
+    for child in optionChildren(of: self) {
+      child.collectTaggedOptions(
+        into: &options, environment: innerEnvironment, outerAccessibilityLabel: label)
+    }
   }
 
-  /// The title of a tagged option's view: the content of the `Text` it is, through the groups and modifiers around
-  /// it; where it is no `Text`, the outermost accessibility label set on it; else empty.
-  internal func optionTitle() -> String {
-    var accessibilityLabel: String?
-    var current: any View = self
-    while true {
-      if let text = current as? Text {
-        return text.content
-      }
-      if let labelled = current as? any OptionAccessibilityLabelling,
-        let label = labelled.optionAccessibilityLabel, accessibilityLabel == nil
-      {
-        accessibilityLabel = label
-      }
-      guard let wrapping = current as? any ContentWrappingView else { break }
-      current = wrapping.content
-    }
-    return accessibilityLabel ?? ""
+  /// The title of this view as a tagged option's: the content of the first `Text` in it, read as `TaggedOption.title`
+  /// says, where `outerAccessibilityLabel` is the outermost accessibility label set around the option, which no label
+  /// inside it replaces.
+  package func optionTitle(outerAccessibilityLabel: String? = nil) -> String {
+    taggedOptionTitle(of: self, outerAccessibilityLabel: outerAccessibilityLabel)
   }
 }
 
-// MARK: - Containers and wrappers read through
+/// The views `view` holds, as they are read by value outside the graph: its `content` where it stands aside for one,
+/// the views a `TupleView`, an `if` or an `if let` shows, the `body` of a view of its own, and none where the graph
+/// reconciles it itself.
+@MainActor
+package func optionChildren(of view: any View) -> [any View] {
+  if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
+  if let structural = view as? any StructuralContentView { return structural.shownViews }
+  if view is any GraphReconcilable || view is any CustomPrimitiveView { return [] }
+  return [view.body]
+}
 
-extension TagView: TaggedOptionSource {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
-    options.append(TaggedOption(tag: AnyHashable(tag), title: content.optionTitle()))
+/// The views `view` stands aside for, as `optionChildren(of:)` finds them, without reading the `body` of a view of its
+/// own: a reader that may not evaluate a `body` outside the graph looks through these alone.
+@MainActor
+package func wrappingChildren(of view: any View) -> [any View] {
+  if let wrapping = view as? any ContentWrappingView { return [wrapping.content] }
+  if let structural = view as? any StructuralContentView { return structural.shownViews }
+  return []
+}
+
+/// The title of `view` as a tagged option's, as `TaggedOption.title` says.
+@MainActor
+package func taggedOptionTitle(of view: any View, outerAccessibilityLabel: String?) -> String {
+  var accessibilityLabel = outerAccessibilityLabel
+  return firstText(in: view, accessibilityLabel: &accessibilityLabel) ?? accessibilityLabel ?? ""
+}
+
+/// The content of the first `Text` met in `view`, in order, and in the views it holds; `nil` where there is none.
+/// `accessibilityLabel` takes the outermost accessibility label met before it, which a label further in does not replace.
+@MainActor
+private func firstText(in view: any View, accessibilityLabel: inout String?) -> String? {
+  if let text = view as? Text { return text.content }
+  if accessibilityLabel == nil, let labelled = view as? any OptionAccessibilityLabelling {
+    accessibilityLabel = labelled.optionAccessibilityLabel
+  }
+  for child in optionChildren(of: view) {
+    if let found = firstText(in: child, accessibilityLabel: &accessibilityLabel) { return found }
+  }
+  return nil
+}
+
+/// The environment of the views a tagged option holds, from `environment` as the modifiers between the `.tag(_:)` and
+/// them change it: the wrappers around them are looked through, as a `.tag(_:)` looks at what it is on, and a view
+/// that holds views side by side, shows one of them or is a view of the graph ends the look.
+@MainActor
+private func optionContentEnvironment(
+  _ view: any View, from environment: EnvironmentValues
+) -> EnvironmentValues {
+  var values = environment
+  var current = view
+  while true {
+    if let transforming = current as? any EnvironmentTransformingView {
+      transforming.apply(to: &values)
+    }
+    let children = wrappingChildren(of: current)
+    guard children.count == 1 else { return values }
+    current = children[0]
   }
 }
 
-extension TupleView: TaggedOptionSource {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
-    for child in repeat each value {
-      child.collectTaggedOptions(into: &options)
-    }
+// MARK: - Options read through
+
+extension TagView: ContentWrappingView, TaggedOptionSource {
+  package func collectTaggedOptions(
+    into options: inout [TaggedOption],
+    environment: EnvironmentValues,
+    outerAccessibilityLabel: String?
+  ) {
+    let contentEnvironment = optionContentEnvironment(content, from: environment)
+    options.append(
+      TaggedOption(
+        tag: AnyHashable(tag),
+        title: content.optionTitle(outerAccessibilityLabel: outerAccessibilityLabel),
+        isDisabled: !contentEnvironment.isEnabled))
   }
 }
 
 extension ForEach: TaggedOptionSource {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
+  package func collectTaggedOptions(
+    into options: inout [TaggedOption],
+    environment: EnvironmentValues,
+    outerAccessibilityLabel: String?
+  ) {
     for element in data {
-      contentForElement(element).collectTaggedOptions(into: &options)
+      contentForElement(element).collectTaggedOptions(
+        into: &options, environment: environment, outerAccessibilityLabel: outerAccessibilityLabel)
     }
   }
 }
 
-extension ConditionalView: TaggedOptionSource {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
+extension EnvironmentModifierView: ContentWrappingView, EnvironmentTransformingView {}
+
+extension AccessibilityModifierView: ContentWrappingView {}
+extension TupleView: StructuralContentView {
+  package var shownViews: [any View] {
+    var views: [any View] = []
+    for child in repeat each value { views.append(child) }
+    return views
+  }
+}
+
+extension ConditionalView: StructuralContentView {
+  package var shownViews: [any View] {
     switch self {
-    case .first(let content): content.collectTaggedOptions(into: &options)
-    case .second(let content): content.collectTaggedOptions(into: &options)
+    case .first(let content): [content]
+    case .second(let content): [content]
     }
   }
 }
 
-extension Optional: TaggedOptionSource where Wrapped: View {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {
-    if let wrapped = self {
-      wrapped.collectTaggedOptions(into: &options)
-    }
+extension Optional: StructuralContentView where Wrapped: View {
+  package var shownViews: [any View] {
+    self.map { [$0] } ?? []
   }
-}
-
-extension EmptyView: TaggedOptionSource {
-  internal func collectTaggedOptions(into options: inout [TaggedOption]) {}
 }
 
 extension Group: ContentWrappingView {}
@@ -200,8 +288,6 @@ extension LifecycleView: ContentWrappingView {}
 extension OnChangeView: ContentWrappingView {}
 extension TaskView: ContentWrappingView {}
 extension ModifiedContent: ContentWrappingView {}
-extension EnvironmentModifierView: ContentWrappingView {}
-extension AccessibilityModifierView: ContentWrappingView {}
 extension LayoutModifierView: ContentWrappingView {}
 extension LayoutPriorityView: ContentWrappingView {}
 extension LayoutValueView: ContentWrappingView {}
@@ -219,7 +305,17 @@ extension ShadowView: ContentWrappingView {}
 extension TapGestureView: ContentWrappingView {}
 extension OnSubmitView: ContentWrappingView {}
 extension PresentationView: ContentWrappingView {}
+extension SecondaryClickView: ContentWrappingView {}
+extension VStack: ContentWrappingView {}
+extension HStack: ContentWrappingView {}
+extension ZStack: ContentWrappingView {}
+
+/// A view that carries an accessibility label a tagged option's title falls back on.
+@MainActor
+package protocol OptionAccessibilityLabelling {
+  var optionAccessibilityLabel: String? { get }
+}
 
 extension AccessibilityModifierView: OptionAccessibilityLabelling {
-  internal var optionAccessibilityLabel: String? { override.label }
+  package var optionAccessibilityLabel: String? { override.label }
 }
