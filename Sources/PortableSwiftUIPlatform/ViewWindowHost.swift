@@ -222,13 +222,11 @@ public final class ViewWindowHost {
   ) -> Bool {
     let dropsText = keptPress.dropsText
     switch event {
-    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerDown:
+    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerDown, .focusChanged(true):
       keptPress.dropsText = false
       keptPress.generation += 1
     case .focusChanged(false):
       keptPress.dropsText = false
-    case .focusChanged(true):
-      keptPress.generation += 1
     default:
       break
     }
