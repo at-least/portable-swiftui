@@ -1194,6 +1194,35 @@ struct NavigationStackTests {
     #expect(abs(title.at.y - ((38 + capHeight) / 2 - baseline)) < 1e-9)
   }
 
+  @Test func `the bar centers the capitals of a wrapped title on its first line`() throws {
+    let measurer = AscentTextMeasurer()
+    let graph = ViewGraph(textMeasurer: measurer)
+    // Past the back button (66.2 pt) and the trailing inset, 21.8 pt are left for the title: "Title A" at 13 pt wraps
+    // onto four lines of two, two, one and one character, 15.6 pt at the widest and 68 pt tall, more than the bar.
+    let narrow = Size(width: 100, height: 100)
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            Text("Detail \(item.name)").navigationTitle("Title A")
+          }
+      })
+    _ = graph.render(surface: surface, in: narrow)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: narrow)
+
+    // The block starts at the bar's top, as it is taller than the bar, and its first line's capitals at the middle of
+    // that line, not of the block: the title is drawn wrapped at 21.8 pt, from 12 pt inside the trailing edge.
+    let style = TextStyle(families: [], size: 13, weight: .bold, color: Color.primary)
+    let line = measurer.measureMetrics("Title A", style: style, proposedWidth: nil)
+    let title = try #require(drawnText("Title A", in: ops))
+    #expect(abs(title.at.y - ((line.size.height + line.capHeight) / 2 - line.firstBaseline)) < 1e-9)
+    #expect(abs(title.width - 21.8) < 1e-9)
+    #expect(abs(title.at.x - (100 - 12 - 15.6)) < 1e-9)
+  }
+
   @Test func `the back button draws the shared left chevron`() throws {
     let graph = ViewGraph()
     let surface = graph.addSurface(

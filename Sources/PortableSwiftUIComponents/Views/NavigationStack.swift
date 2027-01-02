@@ -623,8 +623,8 @@ struct NavigationBarLayout: Layout {
 /// read from it each time the content measures or draws itself: the title, the theme's headline in the primary label
 /// color, over the subtitle, its subheadline in the secondary one, each centered past the back button where there is
 /// one, wrapped short of the trailing inset, never started before the end of the back button, and clipped to the bar.
-/// The capitals of each line sit at the middle of its line, and the lines together at the middle of the bar. Nothing
-/// is drawn while the bar has no height.
+/// The lines are stacked from the middle of the bar, the capitals of each line's first row at the middle of that
+/// row. Nothing is drawn while the bar has no height.
 ///
 /// Proposed a width, the content is the proposal, as the bar lays it out over itself; left unspecified, it is the
 /// size of its text, and no height while the page sets none, by which the bar knows to go. The content is one
@@ -709,26 +709,29 @@ private struct NavigationBarContent: CustomPrimitiveView {
       ? NavigationBarBackButton.width(in: theme, textMeasurer: textMeasurer) : 0
     let regionWidth = max(0, frame.width - leading)
     let wrapWidth = max(0, regionWidth - NavigationBarMetrics.titleTrailingInset)
-    let lineMetrics = lines.map {
+    // Each line is measured as one line, for where its capitals lie in it, and wrapped at the bar's width, for the
+    // room it takes: the lines are stacked from the middle of the bar, each with the middle of its first line's
+    // capitals at the middle of that line.
+    let wrappedLines = lines.map {
       textMeasurer.measureMetrics($0.text, style: $0.style, proposedWidth: wrapWidth)
     }
-    let linesHeight = lineMetrics.reduce(0) { $0 + $1.size.height }
+    let linesHeight = wrappedLines.reduce(0) { $0 + $1.size.height }
     ops.append(.save)
     ops.append(.clip(frame))
     var lineTop = frame.y + max(0, (frame.height - linesHeight) / 2)
-    for (line, metrics) in zip(lines, lineMetrics) {
-      let centered = frame.x + leading + (regionWidth - metrics.size.width) / 2
+    for (line, wrapped) in zip(lines, wrappedLines) {
+      let box = textMeasurer.measureMetrics(line.text, style: line.style, proposedWidth: nil)
+      let centered = frame.x + leading + (regionWidth - wrapped.size.width) / 2
       let x = max(
         frame.x + leading,
-        min(centered, frame.maxX - NavigationBarMetrics.titleTrailingInset - metrics.size.width))
+        min(centered, frame.maxX - NavigationBarMetrics.titleTrailingInset - wrapped.size.width))
       ops.append(
         .text(
           line.text, line.style,
           at: Point(
-            x: x,
-            y: lineTop + sequoiaVerticallyCenteredTextY(in: metrics.size.height, metrics: metrics)),
+            x: x, y: lineTop + sequoiaVerticallyCenteredTextY(in: box.size.height, metrics: box)),
           width: wrapWidth))
-      lineTop += metrics.size.height
+      lineTop += wrapped.size.height
     }
     ops.append(.restore)
     return ops
