@@ -7,7 +7,7 @@ import Testing
   @MainActor
   @Test
   func
-    `button renderer produces distinct DrawOps for all three styles and both roles, and for accessibility`()
+    `button renderer produces distinct DrawOps for all five styles and both roles, and for accessibility`()
     throws
   {
     let renderer = SequoiaButtonRenderer()
@@ -32,9 +32,10 @@ import Testing
         #expect(result.accessibility.actions == [.press, .focus])
       }
     }
-    // Each style looks its own; a destructive bordered or plain button looks apart from the others of its style, a
-    // destructive prominent one like any prominent one, and a cancel button like one of no role.
-    #expect(snapshots.count == SequoiaButtonStyle.allCases.count + 2)
+    // Each style looks its own at rest but a borderless one, which draws like a plain one until hovered or pressed; a
+    // destructive bordered, plain or borderless button looks apart from the others of its style, a destructive prominent
+    // and link one like any prominent and link one, and a cancel button like one of no role.
+    #expect(snapshots.count == SequoiaButtonStyle.allCases.count + 1)
 
     // Plain button in normal state emits only its text op (no background bezel).
     let plainNormal = renderer.render(

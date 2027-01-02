@@ -255,7 +255,8 @@ struct PickerMenuRenderer: Sendable {
 /// title is the content of the `Text` it is, through the modifiers around it; a view of any other type is titled by its
 /// accessibility label, else by nothing. An option without a tag, or with a tag of another type, is refused when the
 /// picker's content is read. An option disabled by `.disabled(true)`, inside its `.tag(_:)` or around it, takes no
-/// click and no key, whatever the style; in the `.menu` and `.radioGroup` styles it is drawn disabled too.
+/// click and no key, whatever the style, and is drawn disabled in the `.menu`, `.inline` and `.segmented` styles, its
+/// segment titled in the disabled label color, as in the `.radioGroup` style.
 ///
 /// How it looks and behaves comes from `pickerStyle(_:)` in its environment, `.automatic` where none is set, which is
 /// `.menu` on the macOS 15 Sequoia desktop:
@@ -270,15 +271,20 @@ struct PickerMenuRenderer: Sendable {
 ///   surface's only focusable control, so `Tab` moves the keyboard focus into it, as into a sheet's controls. While
 ///   the button has the focus and the list is closed, Up and Down pick the previous and the next option.
 /// - `.segmented`: a `SegmentedControl` with a segment for each option; the label is shown nowhere. A click on a
-///   segment, or Left and Right while it has the keyboard focus, picks an option, a disabled one never, and Left and
-///   Right stay on the segment before one; a disabled option's segment is drawn as the others are, as
-///   `SegmentedControl` has no disabled segment.
+///   segment, or Left and Right while it has the keyboard focus, picks an option, a disabled one never: a disabled
+///   option's segment is titled in the disabled label color and Left and Right step over it to the next that can be
+///   picked.
 /// - `.radioGroup`: the label over a `RadioGroup` with a radio button for each option. A click on one, or the arrow
 ///   keys while it has the keyboard focus, picks an option, skipping the disabled ones.
+/// - `.inline`: the label over the rows of the list a `.menu` picker opens, shown in place: a row for each option, as
+///   wide as the picker is proposed and as tall as the control, with a checkmark on the selected one. A click on a row
+///   picks it, and Space or Return on a row with the keyboard focus picks it too, as `Tab` reaches each row that can
+///   be picked; a disabled row is drawn in the disabled label color and takes no pointer and no key.
 ///
 /// The label names the picker for accessibility, as a `Text` by its content through the modifiers around it and as a
-/// view of any other type by its first `Text`, and the selected option's title is its value. Light and Dark come from
-/// `EnvironmentValues.sequoiaTheme`.
+/// view of any other type by its first `Text`, and the selected option's title is its value. Where `labelsHidden()`
+/// hides the labels of the subtree, the label is drawn nowhere in any style and still names the picker. Light and Dark
+/// come from `EnvironmentValues.sequoiaTheme`.
 @MainActor
 public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View {
   /// The segment index `SegmentedControl` draws as none selected, for a selection that is no option's tag.
@@ -291,6 +297,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
   public var label: Label
 
   @Environment(\.pickerStyle) private var pickerStyle
+  @Environment(\.labelsHidden) private var labelsHidden
   @Environment(\.self) private var environment
   @State private var isMenuPresented = false
 
@@ -321,14 +328,16 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
       segmentedPicker(options, labelTitle: labelTitle)
     case .radioGroup:
       radioGroupPicker(options, labelTitle: labelTitle)
+    case .inline:
+      inlinePicker(options, labelTitle: labelTitle)
     case .menu:
       menuPicker(options, labelTitle: labelTitle)
     }
   }
 
-  /// The `.segmented` picker: the segments are the options' titles, and the selected segment the option whose tag
-  /// equals the selection. A disabled option is never selected: a click on its segment, or Left or Right reaching it,
-  /// changes nothing.
+  /// The `.segmented` picker: the segments are the options' titles, the selected segment the option whose tag
+  /// equals the selection, and a disabled option's segment a disabled one: titled in the disabled label color, which a
+  /// click, or Left or Right reaching it, changes nothing.
   private func segmentedPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
     SegmentedControl(
       label: labelTitle,
@@ -339,14 +348,18 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
           if options.indices.contains(index), !options[index].isDisabled {
             selection.wrappedValue = value(of: options[index])
           }
-        }))
+        }),
+      disabledSegments: Set(options.indices.filter { options[$0].isDisabled }))
   }
 
   /// The `.radioGroup` picker: the label over a radio button for each option, disabled with it, the radio IDs being
-  /// the options' indexes, as `RadioGroup` selects by a `String`.
+  /// the options' indexes, as `RadioGroup` selects by a `String`. The label is left out where `labelsHidden()` hides
+  /// the labels of the subtree.
   private func radioGroupPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
     VStack(alignment: .leading, spacing: PickerMenuMetrics.radioGroupLabelSpacing) {
-      label
+      if !labelsHidden {
+        label
+      }
       RadioGroup(
         label: labelTitle,
         options: options.enumerated().map { index, option in
@@ -365,10 +378,27 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     }
   }
 
+  /// The `.inline` picker: the label over the rows of the list a `.menu` picker opens, shown in place, as wide as the
+  /// picker is proposed. The label is left out where `labelsHidden()` hides the labels of the subtree.
+  private func inlinePicker(_ options: [TaggedOption], labelTitle: String) -> some View {
+    VStack(alignment: .leading, spacing: PickerMenuMetrics.radioGroupLabelSpacing) {
+      if !labelsHidden {
+        label
+      }
+      InlinePickerList(
+        options: options,
+        selectedIndex: selectedIndex(in: options),
+        onSelect: { pick($0, in: options) })
+    }
+  }
+
   /// The `.menu` picker: the label, then the popup button, which presents the open list as a popover of its bounds.
+  /// The label is left out where `labelsHidden()` hides the labels of the subtree.
   private func menuPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
     HStack(spacing: defaultStackSpacing) {
-      label
+      if !labelsHidden {
+        label
+      }
       PickerMenuButton(
         titles: options.map(\.title),
         title: selectedIndex(in: options).map { options[$0].title } ?? "",
@@ -546,6 +576,35 @@ struct PickerMenuButton: CustomPrimitiveView {
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
       textMeasurer: textMeasurer)
+  }
+}
+
+/// The rows of the list of a `Picker` in the `.inline` style, shown in place: a `PickerMenuRow` for each option, as
+/// wide as the list is proposed, under one another. The highlight is on the row the pointer hovers or presses, or the
+/// one the arrow keys move it to, as in the list a `.menu` picker opens; a click on a row, or Return or Space on a row
+/// with the keyboard focus, picks it, running `onSelect`. A disabled row is disabled as a view, so it takes no pointer
+/// and no focus.
+@MainActor
+struct InlinePickerList: View {
+  var options: [TaggedOption]
+  var selectedIndex: Int?
+  var onSelect: @MainActor (Int) -> Void
+
+  @State private var highlightedIndex: Int?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(options.indices) { index in
+        PickerMenuRow(
+          index: index,
+          options: options,
+          selectedIndex: selectedIndex,
+          highlightedIndex: $highlightedIndex,
+          onSelect: onSelect
+        )
+        .disabled(options[index].isDisabled)
+      }
+    }
   }
 }
 

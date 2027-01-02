@@ -100,7 +100,8 @@ public struct SequoiaSegmentedRenderer: Sendable {
   }
 
   /// Each segment's title is centered in the segment by what `textMeasurer` measures of it: across by its width, and
-  /// down by its capital letters.
+  /// down by its capital letters. A segment of `disabledSegments` is titled in the disabled label color and names no
+  /// action, and is not highlighted while hovered or pressed; the control disabled, every segment is titled so.
   @MainActor
   public func render(
     label: String,
@@ -108,6 +109,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
     selectedIndex: Int?,
     hoveredIndex: Int? = nil,
     pressedIndex: Int? = nil,
+    disabledSegments: Set<Int> = [],
     size: ControlSize = .regular,
     state: ControlState = .normal,
     frame: Rect,
@@ -120,6 +122,10 @@ public struct SequoiaSegmentedRenderer: Sendable {
     let validSelected: Int? =
       if let selectedIndex, segments.indices.contains(selectedIndex) { selectedIndex } else { nil }
     let rects = segmentRects(count: segments.count, in: frame)
+    // A disabled segment, by its own or by the control's.
+    func isDisabled(_ index: Int) -> Bool {
+      state.isDisabled || disabledSegments.contains(index)
+    }
 
     // The recessed track: its fill, then the hairline inside its edge.
     var ops: [DrawOp] = [
@@ -154,22 +160,20 @@ public struct SequoiaSegmentedRenderer: Sendable {
     let pillInset = 1.0
     let innerRadius = max(1, outerRadius - pillInset)
 
-    // Subtle hover/press highlight on an unselected segment.
-    if !state.isDisabled {
-      for index in segments.indices where index != validSelected {
-        let isPressed = pressedIndex == index
-        let isHovered = hoveredIndex == index
-        guard isPressed || isHovered else { continue }
-        let seg = rects[index]
-        let pillRect = Rect(
-          x: seg.x + pillInset,
-          y: seg.y + pillInset,
-          width: max(0, seg.width - pillInset * 2),
-          height: max(0, seg.height - pillInset * 2))
-        let highlight = isPressed ? theme.colors.controlFillPressed : theme.colors.trackOff
-        ops.append(
-          .fillSquircle(pillRect, cornerRadius: innerRadius, scaleAlpha(highlight, by: 0.5)))
-      }
+    // Subtle hover/press highlight on an unselected segment that can be picked.
+    for index in segments.indices where index != validSelected && !isDisabled(index) {
+      let isPressed = pressedIndex == index
+      let isHovered = hoveredIndex == index
+      guard isPressed || isHovered else { continue }
+      let seg = rects[index]
+      let pillRect = Rect(
+        x: seg.x + pillInset,
+        y: seg.y + pillInset,
+        width: max(0, seg.width - pillInset * 2),
+        height: max(0, seg.height - pillInset * 2))
+      let highlight = isPressed ? theme.colors.controlFillPressed : theme.colors.trackOff
+      ops.append(
+        .fillSquircle(pillRect, cornerRadius: innerRadius, scaleAlpha(highlight, by: 0.5)))
     }
 
     // Selected segment elevated pill: its shadow, its fill, then its hairline.
@@ -229,14 +233,13 @@ public struct SequoiaSegmentedRenderer: Sendable {
     // Segment titles and per-segment accessibility records.
     var segmentA11y: [AccessibilityInfo] = []
     segmentA11y.reserveCapacity(segments.count)
-    let segmentActions: Set<AccessibilityAction> = state.isDisabled ? [] : [.press]
     let horizontalPad = Self.titlePadding(for: metrics)
 
     for (index, title) in segments.enumerated() {
       let seg = rects[index]
       let isSelected = index == validSelected
       let weight: FontWeight = isSelected ? .medium : .regular
-      let color = state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary
+      let color = isDisabled(index) ? theme.colors.labelDisabled : theme.colors.labelPrimary
       if !title.isEmpty {
         let textStyle = TextStyle(
           families: theme.typography.families,
@@ -258,7 +261,7 @@ public struct SequoiaSegmentedRenderer: Sendable {
           label: title,
           value: isSelected ? "selected" : nil,
           bounds: seg,
-          actions: segmentActions))
+          actions: isDisabled(index) ? [] : [.press]))
     }
 
     let containerAccessibility = AccessibilityInfo(

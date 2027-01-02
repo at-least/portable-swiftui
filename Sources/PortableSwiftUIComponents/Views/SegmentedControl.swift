@@ -1,11 +1,17 @@
 public import PortableSwiftUI
 
 /// A declarative macOS 15 Sequoia segmented control backed by `SequoiaSegmentedRenderer`.
+///
+/// A segment of `disabledSegments` is a disabled one: titled in the disabled label color, which a press, a click, or
+/// Left or Right reaching it changes nothing; the arrows step over the disabled segments to the next that can be
+/// picked, and stay where there is none.
 @MainActor
 public struct SegmentedControl: CustomPrimitiveView {
   public var label: String
   public var segments: [String]
   public var selectedIndex: Binding<Int>
+  /// The indexes of the segments that are disabled; none by default.
+  public var disabledSegments: Set<Int>
 
   @State private var pressedIndex: Int?
   @State private var measurerBox = TextMeasurerBox()
@@ -13,11 +19,13 @@ public struct SegmentedControl: CustomPrimitiveView {
   public init(
     label: String = "",
     segments: [String],
-    selectedIndex: Binding<Int>
+    selectedIndex: Binding<Int>,
+    disabledSegments: Set<Int> = []
   ) {
     self.label = label
     self.segments = segments
     self.selectedIndex = selectedIndex
+    self.disabledSegments = disabledSegments
   }
 
   public var isFocusable: Bool { true }
@@ -53,18 +61,7 @@ public struct SegmentedControl: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    SequoiaSegmentedRenderer().render(
-      label: label,
-      segments: segments,
-      selectedIndex: selectedIndex.wrappedValue,
-      hoveredIndex: nil,
-      pressedIndex: interaction.isPressed && !interaction.isDisabled ? pressedIndex : nil,
-      size: environment.controlSize,
-      state: controlState(from: interaction),
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment),
-      textMeasurer: measurerBox.measurer
-    ).drawOps
+    render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
   public func accessibility(
@@ -72,31 +69,45 @@ public struct SegmentedControl: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
+    render(frame: frame, environment: environment, interaction: interaction).accessibility
+  }
+
+  private func render(
+    frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> RenderedSegmentedControl {
     SequoiaSegmentedRenderer().render(
       label: label,
       segments: segments,
       selectedIndex: selectedIndex.wrappedValue,
       hoveredIndex: nil,
       pressedIndex: interaction.isPressed && !interaction.isDisabled ? pressedIndex : nil,
+      disabledSegments: disabledSegments,
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
       textMeasurer: measurerBox.measurer
-    ).accessibility
+    )
   }
 
   public func handlePointer(_ action: PointerAction, in frame: Rect) {
     let renderer = SequoiaSegmentedRenderer()
+    // A disabled segment takes no press: the pressed highlight stays off it.
+    func enabledSegmentIndex(at position: Point) -> Int? {
+      renderer.segmentIndex(at: position, count: segments.count, in: frame).flatMap {
+        disabledSegments.contains($0) ? nil : $0
+      }
+    }
     switch action {
     case .pressed(_, .primary, let position, _):
-      pressedIndex = renderer.segmentIndex(at: position, count: segments.count, in: frame)
+      pressedIndex = enabledSegmentIndex(at: position)
     case .dragged(_, .primary, let position, let isInside):
-      pressedIndex =
-        isInside ? renderer.segmentIndex(at: position, count: segments.count, in: frame) : nil
+      pressedIndex = isInside ? enabledSegmentIndex(at: position) : nil
     case .clicked(_, .primary, let position, _):
       pressedIndex = nil
-      if let index = renderer.segmentIndex(at: position, count: segments.count, in: frame) {
+      if let index = enabledSegmentIndex(at: position) {
         selectedIndex.wrappedValue = index
       }
     case .released(_, .primary, _, _), .cancelled(_, .primary):
@@ -108,19 +119,26 @@ public struct SegmentedControl: CustomPrimitiveView {
 
   public func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
     guard !segments.isEmpty else { return false }
+    let current = selectedIndex.wrappedValue
     switch key {
     case .left:
-      if segments.indices.contains(selectedIndex.wrappedValue) {
-        selectedIndex.wrappedValue = max(0, selectedIndex.wrappedValue - 1)
+      // The segment before the current one that can be picked, the last one of them where no segment is current, and
+      // the current one where there is none before it.
+      if segments.indices.contains(current) {
+        selectedIndex.wrappedValue =
+          segments.indices.last { $0 < current && !disabledSegments.contains($0) } ?? current
       } else {
-        selectedIndex.wrappedValue = segments.count - 1
+        selectedIndex.wrappedValue =
+          segments.indices.last { !disabledSegments.contains($0) } ?? segments.count - 1
       }
       return true
     case .right:
-      if segments.indices.contains(selectedIndex.wrappedValue) {
-        selectedIndex.wrappedValue = min(segments.count - 1, selectedIndex.wrappedValue + 1)
+      if segments.indices.contains(current) {
+        selectedIndex.wrappedValue =
+          segments.indices.first { $0 > current && !disabledSegments.contains($0) } ?? current
       } else {
-        selectedIndex.wrappedValue = 0
+        selectedIndex.wrappedValue =
+          segments.indices.first { !disabledSegments.contains($0) } ?? 0
       }
       return true
     default:

@@ -3,12 +3,18 @@ public import PortableSwiftUI
 /// A declarative macOS 15 Sequoia single-line text field backed by `TextEditEngine` and
 /// `SequoiaTextFieldRenderer`.
 ///
+/// `title` is shown in place of the text while it is empty, and names the field to accessibility. A `prompt:` given is
+/// shown in place of the text instead, and `title` still names the field. Where `labelsHidden()` hides the labels of
+/// the subtree, nothing is shown in place of the text.
+///
 /// Return submits the field: it runs the `onSubmit(of:_:)` handlers around it that take `.text`, as
 /// `EnvironmentValues.invokeSubmit(for:)` says.
 @MainActor
 public struct TextField: CustomPrimitiveView {
   public var title: String
   public var text: Binding<String>
+  /// What is shown in place of the text while it is empty, where one was given; `title` otherwise.
+  public var prompt: Text?
 
   @State private var engine = TextEditEngine(mode: .singleLine)
   @State private var measurerBox = TextMeasurerBox()
@@ -23,8 +29,15 @@ public struct TextField: CustomPrimitiveView {
 
   /// Creates a field of `text`, showing `title` in place of the text while it is empty and naming it so to accessibility.
   public init(_ title: String, text: Binding<String>) {
+    self.init(title, text: text, prompt: nil)
+  }
+
+  /// Creates a field of `text`, showing `prompt` in place of the text while it is empty, and `title` where no prompt is
+  /// given, and naming it `title` to accessibility.
+  public init(_ title: String, text: Binding<String>, prompt: Text?) {
     self.title = title
     self.text = text
+    self.prompt = prompt
   }
 
   public var isFocusable: Bool { true }
@@ -346,6 +359,7 @@ public struct TextField: CustomPrimitiveView {
       state: controlState(from: interaction),
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
+      placeholder: environment.labelsHidden ? "" : (prompt?.content ?? title),
       textMeasurer: textMeasurer)
   }
 
@@ -358,10 +372,26 @@ public struct TextField: CustomPrimitiveView {
     theme: SequoiaTheme,
     textMeasurer: any TextMeasurer
   ) -> RenderedTextField {
+    renderEngine(
+      current, style: style, size: size, state: state, frame: frame, theme: theme,
+      placeholder: prompt?.content ?? title, textMeasurer: textMeasurer)
+  }
+
+  /// Draws `current` in `frame`, showing `placeholder` in place of the text while it is empty.
+  private func renderEngine(
+    _ current: TextEditEngine,
+    style: SequoiaTextFieldStyle,
+    size: ControlSize,
+    state: ControlState,
+    frame: Rect,
+    theme: SequoiaTheme,
+    placeholder: String,
+    textMeasurer: any TextMeasurer
+  ) -> RenderedTextField {
     SequoiaTextFieldRenderer().render(
       label: title,
       text: current.displayedText,
-      placeholder: title,
+      placeholder: placeholder,
       selection: current.displayedSelection,
       preedit: current.displayedPreedit,
       caret: current.displayedCaret,

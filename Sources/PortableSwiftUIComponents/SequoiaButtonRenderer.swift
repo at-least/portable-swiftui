@@ -1,13 +1,20 @@
 public import PortableSwiftUI
 
 /// The looks of a macOS 15 Sequoia button: a bordered one on the control fill, a prominent one filled with the accent
-/// blue gradient, and a plain one with no fill until it is hovered or pressed. What a destructive button looks like
-/// is its `ButtonRole`, not a style: a prominent one is filled with the accent blue like any prominent one, and a
-/// bordered or plain one writes its title in the destructive color.
+/// blue gradient, a plain one with no fill until it is hovered or pressed, a borderless one that is its title alone
+/// over a faint tint while hovered or pressed, and a link one whose title is in the accent color, underlined while it
+/// is hovered or pressed. What a destructive button looks like is its `ButtonRole`, not a style: a prominent one is
+/// filled with the accent blue like any prominent one, a link one is in the accent color like any link one, and a
+/// bordered, plain or borderless one writes its title in the destructive color.
 public enum SequoiaButtonStyle: String, CaseIterable, Hashable, Sendable {
   case bordered
   case borderedProminent
   case plain
+  case borderless
+  case link
+
+  /// The style a `Button` takes where none is set, `.bordered`, as it is on the macOS 15 Sequoia desktop.
+  public static var automatic: SequoiaButtonStyle { .bordered }
 }
 
 /// Pure-Swift renderer for macOS 15 Sequoia push buttons, emitting `[DrawOp]` and `AccessibilityInfo`.
@@ -46,7 +53,6 @@ public struct SequoiaButtonRenderer: Sendable {
     let look = Self.look(for: style, role: role, state: state, theme: theme)
     let bezel = look.bezel
     var ops: [DrawOp] = []
-
     if let shadow = bezel.shadow {
       ops.append(
         .blurShadow(
@@ -109,6 +115,17 @@ public struct SequoiaButtonRenderer: Sendable {
       let textY =
         bezelRect.y + sequoiaVerticallyCenteredTextY(in: bezelRect.height, metrics: textMetrics)
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
+      if look.showsUnderline {
+        // A link's underline: a 1 pt line in the title's own color, 1 pt under its baseline, as wide as the title is.
+        ops.append(
+          .fillRect(
+            Rect(
+              x: textX,
+              y: textY + textMetrics.firstBaseline + Self.linkUnderlineGap,
+              width: textMetrics.size.width,
+              height: Self.linkUnderlineWidth),
+            look.textColor))
+      }
     }
 
     let actions: Set<AccessibilityAction> = state.isDisabled ? [] : [.press, .focus]
@@ -130,12 +147,12 @@ public struct SequoiaButtonRenderer: Sendable {
 
   // MARK: - What a button is painted with
 
-  /// What a button paints: its bezel, and the color of its title.
+  /// What a button paints: its bezel, the color of its title, and whether a link's underline is under it.
   private struct Look {
     var bezel: Bezel
     var textColor: Color
+    var showsUnderline: Bool = false
   }
-
   /// What a bezel is painted with, in the order it is painted: the shadow, the fill and the inner border.
   private struct Bezel {
     var shadow: Shadow? = nil
@@ -231,6 +248,14 @@ public struct SequoiaButtonRenderer: Sendable {
   private static let prominentHoverLightening = 0.10
   private static let prominentPressDarkening = 0.12
 
+  /// How much of the fill a plain button takes hovered or pressed a borderless one takes: half, a faint tint. Not
+  /// measured: a design value.
+  private static let borderlessTintFraction = 0.5
+
+  /// The 1 pt line under a link's title, 1 pt under its baseline. Not measured: a design value.
+  private static let linkUnderlineGap: Double = 1
+  private static let linkUnderlineWidth: Double = 1
+
   private static func look(
     for style: SequoiaButtonStyle,
     role: ButtonRole?,
@@ -263,6 +288,34 @@ public struct SequoiaButtonRenderer: Sendable {
       }
       bezel = plain
       textColor = titleColor(role: role, state: state, theme: theme)
+    case .borderless:
+      // Its title alone, over half of a plain button's fill while hovered or pressed: a faint tint.
+      var borderless = Bezel()
+      if !state.isDisabled {
+        if state.isPressed {
+          borderless.fill = .solid(
+            scaleAlpha(theme.colors.controlFillPressed, by: borderlessTintFraction))
+        } else if state.isHovered {
+          borderless.fill = .solid(
+            scaleAlpha(theme.colors.segmentedBackground, by: borderlessTintFraction))
+        }
+      }
+      bezel = borderless
+      textColor = titleColor(role: role, state: state, theme: theme)
+    case .link:
+      // A link is the accent color whatever its role, and in a window that is not active too; pressed it is the
+      // pressed accent, and underlined while hovered or pressed.
+      bezel = Bezel()
+      if state.isDisabled {
+        textColor = theme.colors.labelDisabled
+      } else if state.isPressed {
+        textColor = theme.colors.accentPressed
+      } else {
+        textColor = theme.colors.accent
+      }
+      return Look(
+        bezel: bezel, textColor: textColor,
+        showsUnderline: (state.isHovered || state.isPressed) && !state.isDisabled)
     }
     return Look(bezel: bezel, textColor: textColor)
   }

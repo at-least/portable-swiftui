@@ -1,16 +1,72 @@
 public import PortableSwiftUI
 
-/// Visual styles for `ProgressView`.
+/// The looks of a `ProgressView`: a bar, or a spinner of radial ticks.
 public enum SequoiaProgressStyle: String, CaseIterable, Hashable, Sendable {
   case linear
+  case circular
+}
+
+/// The built-in look of a `ProgressView`, as `progressViewStyle(_:)` sets it for a subtree: a style says how a progress
+/// view of it draws.
+public protocol ProgressViewStyle: Sendable {
+  /// How a `ProgressView` of this style draws.
+  var resolved: SequoiaProgressStyle { get }
+}
+
+/// The style a `ProgressView` takes where none is set: `.automatic`, the bar of the macOS 15 Sequoia desktop.
+public struct AutomaticProgressViewStyle: ProgressViewStyle {
+  public init() {}
+
+  public var resolved: SequoiaProgressStyle { .linear }
+}
+
+/// A bar that fills from its leading edge.
+public struct LinearProgressViewStyle: ProgressViewStyle {
+  public init() {}
+
+  public var resolved: SequoiaProgressStyle { .linear }
+}
+
+/// A spinner: radial ticks around a circle, those of which the leading one is the most opaque stepping as the
+/// indeterminate view turns.
+public struct CircularProgressViewStyle: ProgressViewStyle {
+  public init() {}
+
+  public var resolved: SequoiaProgressStyle { .circular }
+}
+
+extension ProgressViewStyle where Self == AutomaticProgressViewStyle {
+  /// The bar of the macOS 15 Sequoia desktop.
+  public static var automatic: AutomaticProgressViewStyle { AutomaticProgressViewStyle() }
+}
+
+extension ProgressViewStyle where Self == LinearProgressViewStyle {
+  /// A bar that fills from its leading edge.
+  public static var linear: LinearProgressViewStyle { LinearProgressViewStyle() }
+}
+
+extension ProgressViewStyle where Self == CircularProgressViewStyle {
+  /// A spinner of radial ticks.
+  public static var circular: CircularProgressViewStyle { CircularProgressViewStyle() }
+}
+
+extension View {
+  /// Sets the style of the `ProgressView` views of this view's subtree: `.automatic`, `.linear` or `.circular`. A
+  /// `ProgressView` reads it from `EnvironmentValues.progressViewStyle`.
+  public func progressViewStyle<S: ProgressViewStyle>(_ style: S) -> EnvironmentModifierView<Self> {
+    environment(\.progressViewStyle, style.resolved)
+  }
 }
 
 /// A declarative macOS 15 Sequoia determinate or indeterminate progress indicator backed by
-/// `SequoiaProgressRenderer`.
+/// `SequoiaProgressRenderer`: a bar by default, or a spinner of radial ticks under `.circular`.
 ///
-/// `value` out of `total` fills the bar; `nil` shows the indeterminate sweep, whose phase
-/// `PrimitiveInteractionState.animationValues` holds under `indeterminatePhaseTrackID`. The bar draws
-/// no title: `label` is what assistive technology reads, and a label given as a view is one `Text`.
+/// `value` out of `total` fills the bar, or the ticks of the spinner from its top clockwise; `nil` shows the
+/// indeterminate sweep of the bar or the turning of the spinner, whose phase
+/// `PrimitiveInteractionState.animationValues` holds under `indeterminatePhaseTrackID`. The look comes from
+/// `progressViewStyle(_:)` in the environment, `.automatic` where none is set, which is the bar, or from `style`
+/// where the view was given one. The view draws no label: `label` is what assistive technology reads, whether
+/// `labelsHidden()` hides the labels of the subtree or not, and a label given as a view is one `Text`.
 @MainActor
 public struct ProgressView: CustomPrimitiveView {
   /// Animation track identifier read for indeterminate sweep phase (`0...1`).
@@ -60,10 +116,17 @@ public struct ProgressView: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    let theme = resolvedSequoiaTheme(in: environment)
-    let metrics = theme.metrics(for: environment.controlSize)
-    let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 160.0
-    return Size(width: width, height: metrics.progressHeight)
+    switch resolvedStyle(in: environment) {
+    case .linear:
+      let theme = resolvedSequoiaTheme(in: environment)
+      let metrics = theme.metrics(for: environment.controlSize)
+      let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 160.0
+      return Size(width: width, height: metrics.progressHeight)
+    case .circular:
+      // A spinner is of its own size, whatever it is proposed.
+      let side = SequoiaProgressRenderer.spinnerDiameter(for: environment.controlSize)
+      return Size(width: side, height: side)
+    }
   }
 
   public func draw(
@@ -71,14 +134,7 @@ public struct ProgressView: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    SequoiaProgressRenderer().render(
-      label: label,
-      value: resolvedProgressValue(interaction: interaction),
-      size: environment.controlSize,
-      appearsActive: interaction.appearsActive,
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).drawOps
+    render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
   public func accessibility(
@@ -86,14 +142,41 @@ public struct ProgressView: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    SequoiaProgressRenderer().render(
-      label: label,
-      value: resolvedProgressValue(interaction: interaction),
-      size: environment.controlSize,
-      appearsActive: interaction.appearsActive,
-      frame: frame,
-      theme: resolvedSequoiaTheme(in: environment)
-    ).accessibility
+    render(frame: frame, environment: environment, interaction: interaction).accessibility
+  }
+
+  /// The look the view draws with: its own `style` where it has one, and else the one of its environment.
+  private func resolvedStyle(in environment: EnvironmentValues) -> SequoiaProgressStyle {
+    style ?? environment.progressViewStyle
+  }
+
+  private func render(
+    frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> RenderedControl {
+    let value = resolvedProgressValue(interaction: interaction)
+    let size = environment.controlSize
+    let appearsActive = interaction.appearsActive
+    let theme = resolvedSequoiaTheme(in: environment)
+    switch resolvedStyle(in: environment) {
+    case .linear:
+      return SequoiaProgressRenderer().render(
+        label: label,
+        value: value,
+        size: size,
+        appearsActive: appearsActive,
+        frame: frame,
+        theme: theme)
+    case .circular:
+      return SequoiaProgressRenderer().renderCircular(
+        label: label,
+        value: value,
+        size: size,
+        appearsActive: appearsActive,
+        frame: frame,
+        theme: theme)
+    }
   }
 
   private func resolvedProgressValue(
