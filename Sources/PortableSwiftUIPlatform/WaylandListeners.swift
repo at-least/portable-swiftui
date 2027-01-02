@@ -21,7 +21,14 @@
             registry: regPtr, name: name, interface: interfaceName, version: version)
         }
       },
-      global_remove: { _, _, _ in }
+      global_remove: { data, _, name in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let app = unsafe Unmanaged<Application>.fromOpaque(dataPtr).takeUnretainedValue()
+          app.onRegistryGlobalRemove(name: name)
+        }
+      }
     )
 
     static var xdgWmBase = unsafe xdg_wm_base_listener(
@@ -295,6 +302,64 @@
         MainActor.assumeIsolated {
           let window = unsafe Unmanaged<Window>.fromOpaque(dataPtr).takeUnretainedValue()
           window.onFrameCallbackDone()
+        }
+      }
+    )
+
+    static var sessionLock = unsafe ext_session_lock_v1_listener(
+      locked: { data, _ in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<SessionLock>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onLockedEvent()
+        }
+      },
+      finished: { data, _ in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<SessionLock>.fromOpaque(dataPtr).takeUnretainedValue()
+          target.onFinishedEvent()
+        }
+      }
+    )
+
+    static var sessionLockSurface = unsafe ext_session_lock_surface_v1_listener(
+      configure: { data, _, serial, width, height in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<SessionLockSurface>.fromOpaque(dataPtr)
+            .takeUnretainedValue()
+          target.onConfigure(serial: serial, width: width, height: height)
+        }
+      }
+    )
+
+    static var sessionLockFractionalScale = unsafe wp_fractional_scale_v1_listener(
+      preferred_scale: { data, _, scale in
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<SessionLockSurface>.fromOpaque(dataPtr)
+            .takeUnretainedValue()
+          target.onFractionalScale(numerator: scale)
+        }
+      }
+    )
+
+    static var sessionLockFrameCallback = unsafe wl_callback_listener(
+      done: { data, callback, _ in
+        if let callback = unsafe callback {
+          unsafe wl_callback_destroy(callback)
+        }
+        guard let data = unsafe data else { return }
+        nonisolated(unsafe) let dataPtr: UnsafeMutableRawPointer = unsafe data
+        MainActor.assumeIsolated {
+          let target = unsafe Unmanaged<SessionLockSurface>.fromOpaque(dataPtr)
+            .takeUnretainedValue()
+          target.onFrameCallbackDone()
         }
       }
     )

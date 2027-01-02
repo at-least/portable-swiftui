@@ -708,7 +708,7 @@ public final class Window {
       guard let context, let display = unsafe wlDisplay, let surface = unsafe wlSurface else {
         return
       }
-      let vkSurface = unsafe try createVulkanWaylandSurface(
+      let vkSurface = unsafe try Self.createVulkanWaylandSurface(
         context: context, display: display, surface: surface)
       swapchain = unsafe try VulkanSwapchain(
         context: context, surface: vkSurface, size: Impeller.PixelSize(geometry.pixels),
@@ -716,7 +716,7 @@ public final class Window {
     }
 
     @unsafe
-    private func createVulkanWaylandSurface(
+    static func createVulkanWaylandSurface(
       context: Context, display: OpaquePointer, surface: OpaquePointer
     ) throws -> OpaquePointer {
       let instance = unsafe try context.vulkanInstance()
@@ -990,7 +990,7 @@ public final class Window {
 }
 
 extension Impeller.PixelSize {
-  fileprivate init(_ size: PortableSwiftUI.PixelSize) {
+  init(_ size: PortableSwiftUI.PixelSize) {
     self.init(width: size.width, height: size.height)
   }
 }

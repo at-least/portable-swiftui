@@ -32,6 +32,11 @@ public final class Application {
     private var wlPointer: OpaquePointer?
     private var wlKeyboard: OpaquePointer?
     private var dataDeviceManager: OpaquePointer?
+    var sessionLockManager: OpaquePointer?
+    /// The `wl_output` proxies, by the name of their registry global.
+    var outputs: [UInt32: OpaquePointer] = unsafe [:]
+    /// Held until it is released, as the compositor's events point at it.
+    var sessionLock: SessionLock?
 
     private let mainQueue: MainQueue
     private let keyboard: WaylandKeyboard
@@ -140,6 +145,15 @@ public final class Application {
     #endif
   }
 
+  /// Whether the compositor can lock the session (`ext_session_lock_manager_v1`), which `makeSessionLock()` needs.
+  public var supportsSessionLock: Bool {
+    #if os(Linux)
+      return unsafe sessionLockManager != nil
+    #else
+      return false
+    #endif
+  }
+
   /// Creates a new top-level window sized in logical points. Where `isTransparent`, the swapchain asks the window
   /// system to blend what is behind the window into each pixel by the alpha drawn there; the titlebar is drawn as on any
   /// window. A window system that offers a surface no alpha shows the window opaque. Without it the swapchain keeps the
@@ -196,7 +210,7 @@ public final class Application {
   }
 
   /// Has `run()` look again at what it waits for.
-  private func wake() {
+  func wake() {
     #if os(Linux)
       mainQueue.wake()
     #elseif os(Windows)
@@ -217,6 +231,8 @@ public final class Application {
         for window in windows.values { window.close() }
         viewWindowHosts = [:]
         windows = [:]
+        sessionLock?.abandon()
+        sessionLock = nil
         // Release the Impeller context before process exit so its threads terminate cleanly before driver teardown.
         madeContext = nil
         tearDownWayland()
@@ -236,9 +252,7 @@ public final class Application {
           throw waylandDisplayError("wl_display_dispatch_pending")
         }
         mainQueue.drainAndRun()
-        for window in windows.values {
-          try window.drawIfNeeded()
-        }
+        try drawWaylandSurfaces()
         if let failure { throw failure }
         if isStopped { return }
 
@@ -248,15 +262,15 @@ public final class Application {
             throw waylandDisplayError("wl_display_dispatch_pending")
           }
           mainQueue.drainAndRun()
-          for window in windows.values {
-            try window.drawIfNeeded()
-          }
+          try drawWaylandSurfaces()
           if let failure { throw failure }
           if isStopped { return }
         }
 
         let needWrite = unsafe try flushDisplay(display)
-        if isStopped || windows.values.contains(where: \.canDraw) {
+        if isStopped || windows.values.contains(where: \.canDraw)
+          || sessionLock?.surfaces.contains(where: \.canDraw) == true
+        {
           unsafe wl_display_cancel_read(display)
           continue
         }
@@ -420,12 +434,31 @@ public final class Application {
   }
 
   #if os(Linux)
-    private func context() throws -> Context {
+    func context() throws -> Context {
       if let madeContext { return madeContext }
       let context = try Context.vulkan(
         instanceExtensions: ["VK_KHR_surface", "VK_KHR_wayland_surface"])
       madeContext = context
       return context
+    }
+
+    private func drawWaylandSurfaces() throws {
+      for window in windows.values {
+        try window.drawIfNeeded()
+      }
+      for surface in sessionLock?.surfaces ?? [] {
+        try surface.drawIfNeeded()
+      }
+    }
+
+    /// Returns once the compositor has processed every request sent so far.
+    func syncWithCompositor() throws {
+      guard let display = unsafe wlDisplay else {
+        throw PlatformError.connectionFailed(display: nil, reason: "Wayland display is closed")
+      }
+      if unsafe wl_display_roundtrip(display) < 0 {
+        throw waylandDisplayError("wl_display_roundtrip")
+      }
     }
 
     @unsafe
@@ -449,6 +482,12 @@ public final class Application {
 
     private func tearDownWayland() {
       clipboardDevice.destroy()
+      for unsafe output in unsafe outputs.values { unsafe destroyOutput(output) }
+      unsafe outputs = [:]
+      if let mgr = unsafe sessionLockManager {
+        unsafe ext_session_lock_manager_v1_destroy(mgr)
+        unsafe sessionLockManager = nil
+      }
       if let ti = unsafe textInput {
         unsafe zwp_text_input_v3_destroy(ti)
         unsafe textInput = nil
@@ -567,8 +606,36 @@ public final class Application {
         let bound = unsafe wl_registry_bind(
           registry, name, swift_wl_data_device_manager_interface(), min(version, 3))
         unsafe dataDeviceManager = unsafe bound.map { OpaquePointer($0) }
+      case "ext_session_lock_manager_v1":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_ext_session_lock_manager_v1_interface(), min(version, 1))
+        unsafe sessionLockManager = unsafe bound.map { OpaquePointer($0) }
+      case "wl_output":
+        let bound = unsafe wl_registry_bind(
+          registry, name, swift_wl_output_interface(), min(version, 4))
+        if let output = unsafe bound.map({ OpaquePointer($0) }) {
+          unsafe outputs[name] = unsafe output
+          unsafe sessionLock?.addSurface(outputName: name, output: output)
+        }
       default:
         break
+      }
+    }
+
+    /// The global `name` is gone. Outputs alone are followed: every other global is kept for the life of the
+    /// connection.
+    func onRegistryGlobalRemove(name: UInt32) {
+      guard let output = unsafe outputs.removeValue(forKey: name) else { return }
+      sessionLock?.removeSurface(outputName: name)
+      unsafe destroyOutput(output)
+    }
+
+    @unsafe
+    private func destroyOutput(_ output: OpaquePointer) {
+      if unsafe wl_output_get_version(output) >= UInt32(WL_OUTPUT_RELEASE_SINCE_VERSION) {
+        unsafe wl_output_release(output)
+      } else {
+        unsafe wl_output_destroy(output)
       }
     }
 

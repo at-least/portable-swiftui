@@ -31,6 +31,8 @@ enum Probe: String, CaseIterable {
   case swiftUIApp = "swiftui-app"
   case win32Ime = "win32-ime"
   case cursorAndAlpha = "cursor-and-alpha"
+  case sessionLock = "session-lock"
+  case sessionLockCallbacks = "session-lock-callbacks"
 
   @MainActor
   func run() throws {
@@ -56,6 +58,8 @@ enum Probe: String, CaseIterable {
     case .swiftUIApp: try runSwiftUIAppProbe()
     case .win32Ime: try runWin32ImeProbe()
     case .cursorAndAlpha: try driveCursorAndAlpha()
+    case .sessionLock: try driveSessionLock()
+    case .sessionLockCallbacks: try driveSessionLockReleasedByCallbacks()
     }
   }
 }

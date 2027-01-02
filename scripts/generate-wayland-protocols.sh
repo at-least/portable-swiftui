@@ -35,6 +35,7 @@ protocols=(
   "stable/tablet/tablet-v2.xml:tablet-v2"
   "staging/cursor-shape/cursor-shape-v1.xml:cursor-shape-v1"
   "unstable/text-input/text-input-unstable-v3.xml:text-input-unstable-v3"
+  "staging/ext-session-lock/ext-session-lock-v1.xml:ext-session-lock-v1"
 )
 
 generate_into() {
@@ -84,6 +85,7 @@ generate_into() {
   {
     echo ""
     echo "static inline const struct wl_interface *swift_wl_compositor_interface(void) { return &wl_compositor_interface; }"
+    echo "static inline const struct wl_interface *swift_wl_output_interface(void) { return &wl_output_interface; }"
     echo "static inline const struct wl_interface *swift_wl_seat_interface(void) { return &wl_seat_interface; }"
     echo "static inline const struct wl_interface *swift_wl_data_device_manager_interface(void) { return &wl_data_device_manager_interface; }"
     echo "static inline const struct wl_interface *swift_xdg_wm_base_interface(void) { return &xdg_wm_base_interface; }"
@@ -92,6 +94,7 @@ generate_into() {
     echo "static inline const struct wl_interface *swift_wp_viewporter_interface(void) { return &wp_viewporter_interface; }"
     echo "static inline const struct wl_interface *swift_wp_cursor_shape_manager_v1_interface(void) { return &wp_cursor_shape_manager_v1_interface; }"
     echo "static inline const struct wl_interface *swift_zwp_text_input_manager_v3_interface(void) { return &zwp_text_input_manager_v3_interface; }"
+    echo "static inline const struct wl_interface *swift_ext_session_lock_manager_v1_interface(void) { return &ext_session_lock_manager_v1_interface; }"
     echo "#endif"
     echo ""
     echo "#endif"
