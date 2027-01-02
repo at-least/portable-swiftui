@@ -162,50 +162,54 @@ extension ViewGraph {
   /// How far, in points on the surface, the pointer moves from the press before `.onDrag` begins a drag.
   static let dragThreshold: Double = 4
 
-  /// The `.onDrag` on the frontmost path under the press: the innermost one with nothing inside it that takes the press
-  /// for its own, a control or a view with a gesture that is not simultaneous. A view with `onTapGesture` inside takes
-  /// none, so that a view is clicked and dragged alike.
+  /// The `.onDrag` on the frontmost path under the press: the innermost one with nothing inside it that takes the drag
+  /// for its own, a control or a view with a drag gesture that is not simultaneous. A view with a tap inside, by
+  /// `onTapGesture` or a `TapGesture`, takes none, so that a view is clicked and dragged alike.
   func dragSource(in path: [Node]) -> (node: Node, giveItem: @MainActor () -> DragItem)? {
     for (index, node) in path.enumerated() {
       guard let giveItem = node.dragSourceAction else { continue }
-      let takesPress = path[..<index].contains {
-        $0.primitiveSpec != nil || ($0.gestureRecognizer != nil && !$0.isSimultaneousGesture)
+      let takesDrag = path[..<index].contains {
+        if $0.primitiveSpec != nil { return true }
+        guard case .drag = $0.gestureRecognizer else { return false }
+        return !$0.isSimultaneousGesture
       }
-      return takesPress ? nil : (node, giveItem)
+      return takesDrag ? nil : (node, giveItem)
     }
     return nil
   }
 
-  /// Moves the drag-and-drop of the press in progress to the pointer at `position`: it begins where the pointer has
-  /// moved past the threshold, asking the source for its item, and tells targeted the matching drop target under the
-  /// pointer.
+  /// Moves the drag-and-drop of the press `identity` of `entry` to the pointer at `position`: it begins where the pointer
+  /// has moved past the threshold, asking the source for its item, and tells targeted the matching drop target under the
+  /// pointer. The source and the targets may cancel or change the press as they are called, so the press is read anew
+  /// after each and written before each.
   func moveDragAndDrop(
-    to position: Point, press: inout GesturePress, in entry: SurfaceEntry, hitRoot: Node
+    to position: Point, of identity: GesturePress.Identity, in entry: SurfaceEntry, hitRoot: Node
   ) {
-    guard var dragAndDrop = press.dragAndDrop else { return }
-    if !dragAndDrop.isActive {
+    guard let press = entry.gesturePress(identity), let begun = press.dragAndDrop else { return }
+    if !begun.isActive {
       let threshold = Self.dragThreshold
       guard press.squaredDistance(fromPressAt: position) >= threshold * threshold else { return }
-      dragAndDrop.isActive = true
-      dragAndDrop.items = [dragAndDrop.giveItem()]
+      entry.gesturePress?.dragAndDrop?.isActive = true
+      let item = begun.giveItem()
+      guard entry.gesturePress(identity) != nil else { return }
+      entry.gesturePress?.dragAndDrop?.items = [item]
     }
-    retarget(&dragAndDrop, to: dropTarget(at: position, in: hitRoot, for: dragAndDrop.items))
-    press.dragAndDrop = dragAndDrop
+    guard let items = entry.gesturePress(identity)?.dragAndDrop?.items else { return }
+    retarget(identity, in: entry, to: dropTarget(at: position, in: hitRoot, for: items))
   }
 
   /// Ends the drag-and-drop at the release of the pointer at `position`: the target told targeted is told it is no
   /// more, then the views with `.onDrop` whose content draws the point, the innermost first, take the items until one
   /// returns `true`. One that has not begun drops nothing.
   func endDragAndDrop(_ dragAndDrop: DragAndDropSession, at position: Point, hitRoot: Node) {
-    var ended = dragAndDrop
-    untarget(&ended)
-    guard ended.isActive else { return }
+    untarget(dragAndDrop)
+    guard dragAndDrop.isActive else { return }
     for node in dropTargets(at: position, in: hitRoot) {
       guard let target = node.dropTarget,
-        ended.items.hasItemsConforming(to: target.supportedTypes)
+        dragAndDrop.items.hasItemsConforming(to: target.supportedTypes)
       else { continue }
       let location = surfacePoint(position, in: .local, of: node)
-      if target.action(ended.items, location) { return }
+      if target.action(dragAndDrop.items, location) { return }
     }
   }
 
@@ -222,19 +226,37 @@ extension ViewGraph {
     }
   }
 
-  /// Has `dragAndDrop` tell `target` it is targeted, and the node it told before that it is no more.
-  func retarget(_ dragAndDrop: inout DragAndDropSession, to target: Node?) {
-    guard dragAndDrop.targeted !== target else { return }
-    untarget(&dragAndDrop)
-    dragAndDrop.targeted = target
-    target?.dropTarget?.isTargeted?.wrappedValue = true
+  /// Has the drag-and-drop of the press `identity` of `entry` tell `target` it is targeted, and the node it told before
+  /// that it is no more.
+  func retarget(_ identity: GesturePress.Identity, in entry: SurfaceEntry, to target: Node?) {
+    guard let session = entry.gesturePress(identity)?.dragAndDrop, session.targeted !== target
+    else {
+      return
+    }
+    untarget(identity, in: entry)
+    guard let target, target.isShown, entry.gesturePress(identity)?.dragAndDrop != nil else {
+      return
+    }
+    entry.gesturePress?.dragAndDrop?.targeted = target
+    target.dropTarget?.isTargeted?.wrappedValue = true
   }
 
-  /// Has `dragAndDrop` tell the node it told targeted that it is no more.
-  func untarget(_ dragAndDrop: inout DragAndDropSession) {
-    if let targeted = dragAndDrop.targeted {
-      targeted.dropTarget?.isTargeted?.wrappedValue = false
-    }
-    dragAndDrop.targeted = nil
+  /// Has the drag-and-drop of the press `identity` of `entry` tell the node it told targeted that it is no more.
+  func untarget(_ identity: GesturePress.Identity, in entry: SurfaceEntry) {
+    guard let targeted = entry.gesturePress(identity)?.dragAndDrop?.targeted else { return }
+    entry.gesturePress?.dragAndDrop?.targeted = nil
+    targeted.dropTarget?.isTargeted?.wrappedValue = false
+  }
+
+  /// Has a drag-and-drop that the surface no longer holds tell the node it told targeted that it is no more.
+  func untarget(_ dragAndDrop: DragAndDropSession) {
+    dragAndDrop.targeted?.dropTarget?.isTargeted?.wrappedValue = false
+  }
+}
+
+extension SurfaceEntry {
+  /// The press in progress, where it is still the one `identity` names: a callback may have cancelled it.
+  func gesturePress(_ identity: GesturePress.Identity) -> GesturePress? {
+    gesturePress?.identity === identity ? gesturePress : nil
   }
 }

@@ -426,8 +426,8 @@ extension ViewGraph {
     return nil
   }
 
-  /// Whether a disabled control or tap view at or under `node` is at `position`, which a press there leaves focused. A
-  /// view that takes no hit testing is not under the pointer, nor is what is inside it.
+  /// Whether a disabled view that takes presses, as `isPressTaker` says, at or under `node` is at `position`, which a
+  /// press there leaves focused. A view that takes no hit testing is not under the pointer, nor is what is inside it.
   private func hitsDisabledControl(
     at position: Point,
     in node: Node,
@@ -450,9 +450,7 @@ extension ViewGraph {
       return false
     }
     let isDisabled = ancestorDisabled || !node.lastEnvironment.isEnabled
-    if isDisabled && (node.primitiveSpec != nil || node.tapAction != nil)
-      && node.drawnBounds.contains(position)
-    {
+    if isDisabled && node.isPressTaker && node.drawnBounds.contains(position) {
       return true
     }
     for child in node.shownChildren
@@ -592,8 +590,8 @@ extension ViewGraph {
   }
 
   /// The nodes at or under `node` whose content draws the point `position` and that `isWanted` says of, the outermost
-  /// first. A disabled subtree, and one that takes no hit testing, is not visited, and the point is taken inside the
-  /// clips of the views around it.
+  /// first and, of two beside each other, the one painted first first. A disabled subtree, and one that takes no hit
+  /// testing, is not visited, and the point is taken inside the clips of the views around it.
   internal func nodes(at position: Point, in node: Node, where isWanted: (Node) -> Bool) -> [Node] {
     var found: [Node] = []
     appendNodes(
@@ -615,7 +613,7 @@ extension ViewGraph {
         position, in: node, ancestorClip: ancestorClip, ancestorDisabled: ancestorDisabled)
     else { return }
     if isWanted(node), node.drawnBounds.contains(position) { found.append(node) }
-    for child in node.shownChildren {
+    for child in paintOrderedChildren(of: node) {
       appendNodes(
         at: position, in: child, ancestorClip: reached.clip, ancestorDisabled: reached.isDisabled,
         where: isWanted, into: &found)
@@ -623,9 +621,11 @@ extension ViewGraph {
   }
 
   /// The nodes at or under `node` along the frontmost path under `position`, the innermost first: at each level the
-  /// child painted last whose content is at the point, and the node itself where no child's is. A disabled subtree, and
-  /// one that takes no hit testing, is not visited, and the point is taken inside the clips of the views around it.
-  /// The gestures and the drag-and-drop start on the nodes of this path, as a press reaches the frontmost view alone.
+  /// child painted last that has at the point a view a press is for, and the node itself where no child has one and it
+  /// is one. Such a view is a control, a view with a tap or a gesture, or one with `.onDrag`; any other drawn over it
+  /// hides it from no press, as it hides no `onTapGesture`. A disabled subtree, and one that takes no hit testing, is
+  /// not visited, and the point is taken inside the clips of the views around it. The gestures and the drag-and-drop
+  /// start on the nodes of this path.
   internal func frontmostNodes(at position: Point, in node: Node) -> [Node] {
     var path: [Node] = []
     _ = appendFrontmostNodes(
@@ -634,7 +634,7 @@ extension ViewGraph {
   }
 
   /// Appends to `path` the nodes at or under `node` along the frontmost path under `position`, the innermost first, and
-  /// returns whether there are any: whether the content of `node` is at the point.
+  /// returns whether there are any.
   private func appendFrontmostNodes(
     at position: Point,
     in node: Node,
@@ -654,7 +654,13 @@ extension ViewGraph {
       path.append(node)
       return true
     }
-    guard node.drawnBounds.contains(position) else { return false }
+    let isForPresses =
+      node.primitiveSpec != nil || node.tapAction != nil || node.gestureRecognizer != nil
+      || node.dragSourceAction != nil
+    // Content inside such a view may be drawn outside its frame, as by `.offset`.
+    guard isForPresses, !nodes(at: position, in: node, where: { _ in true }).isEmpty else {
+      return false
+    }
     path.append(node)
     return true
   }

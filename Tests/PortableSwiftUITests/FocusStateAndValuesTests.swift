@@ -8,6 +8,38 @@ import Testing
 }
 
 /// A focusable control that takes Space and Enter, and, as a text input, Backspace too.
+@Observable @MainActor private final class TwoTexts {
+  var first = "same"
+  var second = "same"
+}
+
+@MainActor private final class TextHandles {
+  var text: Binding<String>?
+}
+
+private struct TextHolder: View {
+  var handles: TextHandles
+  @FocusedValue(\.testText) private var text
+
+  var body: some View {
+    handles.text = text
+    return Text("holder")
+  }
+}
+
+private struct TwoPublishers: View {
+  var texts: TwoTexts
+  var handles: TextHandles
+
+  var body: some View {
+    VStack(spacing: 0) {
+      KeyPad(name: "first", log: KeyLog()).focusedValue(\.testText, Bindable(texts).first)
+      KeyPad(name: "second", log: KeyLog()).focusedValue(\.testText, Bindable(texts).second)
+      TextHolder(handles: handles)
+    }
+  }
+}
+
 @MainActor
 struct KeyPad: CustomPrimitiveView {
   let name: String
@@ -717,5 +749,20 @@ struct FocusStateAndValuesTests {
     let bodies = handles.bodies
     _ = settle(graph, surface)
     #expect(handles.bodies == bodies)
+  }
+
+  @Test func `a reader of a focused Binding has the one of the view focus moved to`() throws {
+    let two = TwoTexts()
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(TwoPublishers(texts: two, handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    try #require(handles.text).wrappedValue = "written"
+    #expect(two.first == "same")
+    #expect(two.second == "written")
   }
 }
