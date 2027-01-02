@@ -73,8 +73,7 @@ public enum ImageLoaderError: Error, Hashable, Sendable, CustomStringConvertible
 
 /// PNG decoding and resizing of `ImageBuffer`s, in Swift alone.
 ///
-/// The colors of the buffers made here are not multiplied by their alpha, as a PNG holds them. `SceneEncoder` draws a
-/// buffer's colors as already multiplied, so translucent pixels drawn as they are here come out too bright.
+/// The colors of the buffers made here are multiplied by their alpha, which is how `SceneEncoder` draws a buffer's.
 public enum ImageLoader: Sendable {
   /// Decodes a PNG of any standard color type and bit depth; 16-bit samples are rounded to 8 bits.
   ///
@@ -83,6 +82,22 @@ public enum ImageLoader: Sendable {
   public static func decodePNG(
     _ data: Data, maxDimension: Int = 16_384, maxOutputBytes: Int = 64 * 1024 * 1024
   ) throws(ImageLoaderError) -> ImageBuffer {
+    var image = try decodeStraightPNG(
+      data, maxDimension: maxDimension, maxOutputBytes: maxOutputBytes)
+    // In place, so that no second copy of the pixels is held.
+    for start in stride(from: 0, to: image.rgba.count, by: 4) {
+      let alpha = Int(image.rgba[start + 3])
+      for channel in start..<(start + 3) {
+        image.rgba[channel] = UInt8((Int(image.rgba[channel]) * alpha + 127) / 255)
+      }
+    }
+    return imageBuffer(width: image.width, height: image.height, bytes: image.rgba)
+  }
+
+  /// `decodePNG` with the colors as the file holds them, not multiplied by their alpha.
+  static func decodeStraightPNG(
+    _ data: Data, maxDimension: Int = 16_384, maxOutputBytes: Int = 64 * 1024 * 1024
+  ) throws(ImageLoaderError) -> StraightRGBAImage {
     let file = try PNGFile(
       [UInt8](data), maxDimension: maxDimension, maxOutputBytes: maxOutputBytes)
     return try file.image()
@@ -97,8 +112,9 @@ public enum ImageLoader: Sendable {
     return try decodePNG(data, maxDimension: maxDimension, maxOutputBytes: maxOutputBytes)
   }
 
-  /// Samples `buffer` bilinearly at the pixel centers, each color weighted by its alpha, so that the color of a
-  /// transparent pixel does not bleed into its neighbors. A buffer already of the target size is returned as it is.
+  /// Samples `buffer` bilinearly at the pixel centers. Its colors are taken as multiplied by their alpha, as `decodePNG`
+  /// makes them, so that a transparent pixel, which then has no color, does not darken or tint its neighbors. A buffer
+  /// already of the target size is returned as it is.
   ///
   /// The samples are mixed as stored, not in linear light. Shrinking to less than half skips source pixels.
   public static func resize(
@@ -120,28 +136,21 @@ public enum ImageLoader: Sendable {
     let source = buffer.rgbaBytes
     for row in rows {
       for column in columns {
-        var (red, green, blue, alpha) = (0.0, 0.0, 0.0, 0.0)
+        var sums = (0.0, 0.0, 0.0, 0.0)
         func add(_ x: Int, _ y: Int, weight: Double) {
           let start = (y * buffer.width + x) * 4
-          let weightedAlpha = Double(source[start + 3]) * weight
-          red += Double(source[start]) * weightedAlpha
-          green += Double(source[start + 1]) * weightedAlpha
-          blue += Double(source[start + 2]) * weightedAlpha
-          alpha += weightedAlpha
+          sums.0 += Double(source[start]) * weight
+          sums.1 += Double(source[start + 1]) * weight
+          sums.2 += Double(source[start + 2]) * weight
+          sums.3 += Double(source[start + 3]) * weight
         }
         add(column.low, row.low, weight: (1 - column.fraction) * (1 - row.fraction))
         add(column.high, row.low, weight: column.fraction * (1 - row.fraction))
         add(column.low, row.high, weight: (1 - column.fraction) * row.fraction)
         add(column.high, row.high, weight: column.fraction * row.fraction)
-        let roundedAlpha = roundedByte(alpha)
-        if roundedAlpha == 0 {
-          output.append(contentsOf: [0, 0, 0, 0])
-        } else {
-          output.append(roundedByte(red / alpha))
-          output.append(roundedByte(green / alpha))
-          output.append(roundedByte(blue / alpha))
-          output.append(roundedAlpha)
-        }
+        output.append(contentsOf: [
+          roundedByte(sums.0), roundedByte(sums.1), roundedByte(sums.2), roundedByte(sums.3),
+        ])
       }
     }
     return imageBuffer(width: targetWidth, height: targetHeight, bytes: output)
@@ -224,6 +233,13 @@ private func boundedContents(of url: URL, maxFileBytes: Int) throws(ImageLoaderE
 }
 
 // MARK: - PNG
+
+/// A decoded image whose colors are not multiplied by their alpha, as a PNG holds them.
+struct StraightRGBAImage {
+  let width: Int
+  let height: Int
+  var rgba: [UInt8]
+}
 
 private enum PNGColorType: Int {
   case gray = 0
@@ -414,7 +430,7 @@ private struct PNGFile {
     }
   }
 
-  func image() throws(ImageLoaderError) -> ImageBuffer {
+  func image() throws(ImageLoaderError) -> StraightRGBAImage {
     let passes = header.passes
     var expected = 0
     for pass in passes {
@@ -447,7 +463,7 @@ private struct PNGFile {
         start += pass.rowBytes + 1
       }
     }
-    return imageBuffer(width: header.width, height: header.height, bytes: pixels)
+    return StraightRGBAImage(width: header.width, height: header.height, rgba: pixels)
   }
 
   private func writePixel(
@@ -526,9 +542,7 @@ private func nextChunk(
   }
   let type = String(decoding: typeBytes, as: UTF8.self)
   let end = offset + 8 + length
-  let crc = ~bytes[(offset + 4)..<end].reduce(UInt32.max) { crc, byte in
-    crcTable[Int((crc ^ UInt32(byte)) & 0xFF)] ^ crc >> 8
-  }
+  let crc = pngCRC32(bytes[(offset + 4)..<end])
   guard crc == bigEndian32(bytes, at: end) else { throw .crcMismatch(chunk: type) }
   let body = bytes[(offset + 8)..<end]
   offset = end + 4
@@ -537,6 +551,13 @@ private func nextChunk(
 
 private let crcTable: [UInt32] = (0..<256).map { (index: UInt32) in
   (0..<8).reduce(index) { value, _ in value & 1 == 1 ? 0xEDB8_8320 ^ value >> 1 : value >> 1 }
+}
+
+/// The CRC-32 that closes a PNG chunk, of its type and body.
+func pngCRC32(_ bytes: ArraySlice<UInt8>) -> UInt32 {
+  ~bytes.reduce(UInt32.max) { crc, byte in
+    crcTable[Int((crc ^ UInt32(byte)) & 0xFF)] ^ crc >> 8
+  }
 }
 
 private func bigEndian32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
@@ -613,7 +634,7 @@ private func inflateZlib(
   return inflater.output
 }
 
-private func adler32(_ bytes: [UInt8]) -> UInt32 {
+func adler32(_ bytes: [UInt8]) -> UInt32 {
   var (low, high): (UInt32, UInt32) = (1, 0)
   var start = 0
   while start < bytes.count {
@@ -691,7 +712,7 @@ private let codeLengthOrder = [
   16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ]
 
-private struct Inflater {
+struct Inflater {
   let input: [UInt8]
   /// The first byte of `input` of which no bit has been taken.
   var position: Int
@@ -706,8 +727,6 @@ private struct Inflater {
     self.input = input
     self.position = position
     self.maxBytes = maxBytes
-    // All at once, so that growing never takes more than the cap.
-    output.reserveCapacity(maxBytes)
   }
 
   /// The next `count` bits, 16 at most, the first of them lowest.
@@ -759,9 +778,16 @@ private struct Inflater {
     )
   }
 
-  private func requireRoom(for count: Int) throws(ImageLoaderError) {
+  /// Refuses bytes past the cap, and makes room for the others as they come: the cap is what a header declares, which
+  /// its image data may never give.
+  private mutating func requireRoom(for count: Int) throws(ImageLoaderError) {
     guard count <= maxBytes - output.count else {
       throw .outputLimitExceeded(bytes: output.count + count, limit: maxBytes)
+    }
+    let needed = output.count + count
+    if needed > output.capacity {
+      // Doubled, so that appending stays linear, and never asked past the cap.
+      output.reserveCapacity(min(maxBytes, max(needed, output.capacity * 2, 4_096)))
     }
   }
 
