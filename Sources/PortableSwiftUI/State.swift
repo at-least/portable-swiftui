@@ -188,6 +188,13 @@ public struct Binding<Value> {
 
   public var projectedValue: Binding<Value> { self }
 
+  /// What lets a closure name its binding by `$value in`, as the content of a `WindowGroup` of a value does. Swift
+  /// 6.4 infers no actor for the body of such a closure, so one that builds views says `{ @MainActor $value in }`.
+  /// Swift finds it in the type's own declaration alone, not in an extension.
+  public init(projectedValue: Binding<Value>) {
+    self = projectedValue
+  }
+
   public static func constant(_ value: Value) -> Binding<Value> {
     Binding(get: { value }, set: { _ in })
   }

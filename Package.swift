@@ -133,7 +133,8 @@ let package = Package(
       dependencies: ["PortableSwiftUIComponents", "PortableSwiftUI"],
       swiftSettings: strict),
     .testTarget(
-      name: "SwiftUITests", dependencies: ["SwiftUI", "CoreGraphics", "PortableSwiftUI"],
+      name: "SwiftUITests",
+      dependencies: ["SwiftUI", "CoreGraphics", "PortableSwiftUI", "PortableSwiftUIPlatform"],
       swiftSettings: strict),
     .testTarget(name: "ConsumerTests", dependencies: ["TestSupport"], swiftSettings: strict),
     .testTarget(

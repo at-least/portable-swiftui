@@ -87,7 +87,7 @@ private func run(_ application: Application, _ body: @escaping @MainActor () asy
 }
 
 @MainActor
-private func plainWindow(_ application: Application) throws -> Window {
+private func plainWindow(_ application: Application) throws -> PortableSwiftUIPlatform.Window {
   let window = try application.makeWindow(
     title: "probe", size: PortableSwiftUI.Size(width: 320, height: 200))
   window.onDraw = { [.fill(Color(red: 1, green: 1, blue: 1))] }
@@ -95,7 +95,7 @@ private func plainWindow(_ application: Application) throws -> Window {
 }
 
 @MainActor
-private func waitForFirstFrame(_ window: Window) async throws {
+private func waitForFirstFrame(_ window: PortableSwiftUIPlatform.Window) async throws {
   // Bounded: a window that is never drawn fails here and not at the test's bound.
   for _ in 0..<200 where window.frameCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
   guard window.frameCount > 0 else {
