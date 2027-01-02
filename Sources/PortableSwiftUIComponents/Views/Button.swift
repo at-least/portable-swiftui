@@ -101,16 +101,6 @@ private func labelNames(in view: any View) -> [String] {
   return wrappingChildren(of: view).flatMap { labelNames(in: $0) }
 }
 
-/// A view named by its title, which `labelNames(in:)` reads in place of its `body`.
-@MainActor
-private protocol TitledView {
-  var titleView: any View { get }
-}
-
-extension Label: TitledView {
-  fileprivate var titleView: any View { title }
-}
-
 /// Between two views of a `Button`'s label of any other view than one `Text`, as a symbol and its title are: the value
 /// chosen for it, not one measured in the macOS 15 Tart VM.
 private let buttonLabelSpacing: Double = 4
