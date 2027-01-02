@@ -1,7 +1,10 @@
 import PortableSwiftUI
-import PortableSwiftUIComponents
-import PortableSwiftUIGallery
 import Testing
+
+import struct Foundation.URL
+
+@testable import PortableSwiftUIComponents
+@testable import PortableSwiftUIGallery
 
 private func findAccessibilityNode(label: String, in root: AccessibilityNode) -> AccessibilityNode?
 {
@@ -43,6 +46,27 @@ private func drawnStrings(in ops: [DrawOp]) -> [String] {
   ops.compactMap { op in
     guard case .text(let string, _, _, _) = op else { return nil }
     return string
+  }
+}
+
+/// What an `OpenURLAction` of a test was asked: the URLs, those it left to the system with the environment it was
+/// given for each, and whether each was said to be opened.
+private final class OpenedURLs {
+  var urls: [URL] = []
+  var environments: [[String: String]] = []
+
+  /// An action that leaves every URL to a system that opens nothing and keeps what it is given.
+  @MainActor
+  var action: OpenURLAction {
+    OpenURLAction(
+      handler: { url in
+        self.urls.append(url)
+        return .systemAction
+      },
+      system: { _, environment, completion in
+        self.environments.append(environment)
+        completion(true)
+      })
   }
 }
 
@@ -142,9 +166,9 @@ private let rootLabels = [
   "Picker", "Menu", "Label", "Link", "ContentUnavailableView",
 ]
 
-/// `GalleryShowcaseRootView`, the `--showcase` page of `PortableSwiftUIGallery`, in a `ViewGraph` of this target's
-/// `FixedWidthTextMeasurer`, which asks nothing of a renderer: that it mounts, lays out, draws and is reachable in
-/// both themes, and that its controls do what they say.
+/// `GalleryShowcaseRootView`, the `--showcase` page of `PortableSwiftUIGallery`, in a `ViewGraph` over `FixedWidthTextMeasurer`,
+/// which asks nothing of a renderer: that it mounts, lays out, draws and is reachable in both themes, and that its
+/// controls do what they say.
 @MainActor
 struct GalleryShowcaseTests {
   private func mounted(_ scheme: ColorScheme) -> (graph: ViewGraph, surface: SurfaceID) {
@@ -237,6 +261,31 @@ struct GalleryShowcaseTests {
   }
 
   @Test
+  func
+    `the about page's link hands the system the window's environment variables, as Windows needs SystemRoot`()
+    throws
+  {
+    let opened = OpenedURLs()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      GalleryShowcaseRootView.windowRootView(environment: ["SystemRoot": "C:\\Windows"])
+        .environment(\.openURL, opened.action))
+    _ = graph.render(surface: surface, in: showcaseSize)
+    click(
+      graph, surface: surface,
+      try requireNode("About this showcase", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: showcaseSize)
+    click(
+      graph, surface: surface,
+      try requireNode("The Swift Programming Language", tree: graph.accessibilityTree(for: surface))
+    )
+    // The link opens the Swift site, and the system is given the window's environment with it, not none.
+    let site = try #require(URL(string: "https://www.swift.org"))
+    #expect(opened.urls == [site])
+    #expect(opened.environments == [["SystemRoot": "C:\\Windows"]])
+  }
+
+  @Test
   func `a click on the Year header sorts the table by year, and the status bar names the column`()
     throws
   {
@@ -257,6 +306,44 @@ struct GalleryShowcaseTests {
       try requireNode("Row 0", tree: tree).children.map(\.info.label) == ["Form", "2019", "Layout"])
     #expect(try requireNode("Year", tree: tree).info.value == "forward")
     #expect(drawnStrings(in: ops).contains("Sorted by Year"))
+  }
+
+  @Test
+  func
+    `a second click on the Year header reverses the order and the status bar still names Year, and the Layer header names Layer`()
+    throws
+  {
+    let (graph, surface) = mounted(.light)
+    _ = graph.render(surface: surface, in: showcaseSize)
+    click(
+      graph, surface: surface, try requireNode("Year", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: showcaseSize)
+    click(
+      graph, surface: surface, try requireNode("Year", tree: graph.accessibilityTree(for: surface)))
+    let reversedOps = graph.render(surface: surface, in: showcaseSize)
+    let reversed = try #require(graph.accessibilityTree(for: surface))
+    // The greatest year first, the header's value says reverse, and the status bar names the column whatever the
+    // order it is sorted in.
+    #expect(
+      try requireNode("Row 0", tree: reversed).children.map(\.info.label)
+        == ["ContentUnavailableView", "2023", "Feedback"])
+    #expect(try requireNode("Year", tree: reversed).info.value == "reverse")
+    #expect(drawnStrings(in: reversedOps).contains("Sorted by Year"))
+
+    click(
+      graph, surface: surface, try requireNode("Layer", tree: graph.accessibilityTree(for: surface))
+    )
+    let layerOps = graph.render(surface: surface, in: showcaseSize)
+    let byLayer = try #require(graph.accessibilityTree(for: surface))
+    // Sorted by layer, the least first; its header says forward, Year's sorts nothing more, and the status bar
+    // names Layer.
+    #expect(
+      try requireNode("Row 0", tree: byLayer).children.map(\.info.label)
+        == ["Material", "2021", "Appearance"])
+    #expect(try requireNode("Layer", tree: byLayer).info.value == "forward")
+    #expect(try requireNode("Year", tree: byLayer).info.value == nil)
+    #expect(drawnStrings(in: layerOps).contains("Sorted by Layer"))
+    #expect(!drawnStrings(in: layerOps).contains("Sorted by Component"))
   }
 
   @Test
@@ -335,5 +422,51 @@ struct GalleryShowcaseTests {
     #expect(after.filter { $0 == blue }.count < before.filter { $0 == blue }.count)
     #expect(
       try requireNode("Accent", tree: graph.accessibilityTree(for: surface)).info.value == "Purple")
+  }
+
+  // MARK: - Highlighter
+
+  @Test
+  func
+    `the highlighter ends a string at the quote after an escaped backslash, and starts a word at an underscore`()
+  {
+    // `let s = "\\" + "x"`: the first string ends at the quote after its two backslashes, and the second is a span
+    // of its own.
+    let strings = SwiftHighlighter.spans(of: #"let s = "\\" + "x""#, in: SwiftHighlighter.light)
+      .filter {
+        $0.color == SwiftHighlighter.light.string
+      }
+    #expect(strings.map(\.range) == [8..<12, 15..<18])
+    // A backslash escapes the quote after it, and two backslashes escape nothing: the first string holds its escaped
+    // quote, the second ends at the quote after its escaped backslash, and the third is its own.
+    let escaped = SwiftHighlighter.spans(of: #""a\"b" "c\\" "d""#, in: SwiftHighlighter.light)
+      .filter {
+        $0.color == SwiftHighlighter.light.string
+      }
+    #expect(escaped.map(\.range) == [0..<6, 7..<12, 13..<16])
+    // A word starts at an underscore, as Swift lets one: `_if` is no keyword, and `let` is.
+    let keywords = SwiftHighlighter.spans(of: "let _if = 1", in: SwiftHighlighter.light).filter {
+      $0.color == SwiftHighlighter.light.keyword
+    }
+    #expect(keywords.map(\.range) == [0..<3])
+  }
+
+  @Test func `the highlighter knows associatedtype, and no word assoc`() {
+    let keywords = { (line: String) in
+      SwiftHighlighter.spans(of: line, in: SwiftHighlighter.light)
+        .filter { $0.color == SwiftHighlighter.light.keyword }
+        .map(\.range)
+    }
+    #expect(keywords("associatedtype Item: Hashable") == [0..<14])
+    #expect(keywords("assoc x") == [])
+    // The comment and the string are colored, and the keyword in neither.
+    let sample = SwiftHighlighter.spans(of: "let x = \"let\" // let", in: SwiftHighlighter.dark)
+    #expect(sample.map(\.range) == [0..<3, 8..<13, 14..<20])
+    #expect(
+      sample.map(\.color)
+        == [
+          SwiftHighlighter.dark.keyword, SwiftHighlighter.dark.string,
+          SwiftHighlighter.dark.comment,
+        ])
   }
 }

@@ -13,7 +13,8 @@ do {
       title: "PortableSwiftUI Showcase",
       size: Size(width: 840, height: 640),
       fontFamilies: families,
-      rootView: GalleryShowcaseRootView(initialColorScheme: .light))
+      rootView: GalleryShowcaseRootView.windowRootView(
+        environment: ProcessInfo.processInfo.environment))
   } else {
     try application.makeWindow(
       title: "PortableSwiftUI Gallery",

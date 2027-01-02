@@ -607,15 +607,49 @@ struct TableTests {
     let surface = graph.addSurface(table())
     _ = graph.render(surface: surface, in: size)
 
-    // Eleven rows are mounted, each read as it is and once more for each row before it that may be of its id: a
-    // hundred reads or so, not one per row of the data.
+    // Eleven rows are mounted, each read once as the list mounts it; an update reads each once more as it mounts
+    // them and once as it lays them out: a few dozen reads, not one per row of the data.
     _ = try requireNode("Row 10", tree: graph.accessibilityTree(for: surface))
-    #expect(reads.elements < 1_000)
+    #expect(reads.elements < 100)
     reads.elements = 0
     graph.updateSurface(surface, with: table())
     _ = graph.render(surface: surface, in: size)
     #expect(reads.elements > 0)
-    #expect(reads.elements < 1_000)
+    #expect(reads.elements < 100)
+  }
+
+  @Test
+  func `a table scrolled far down reads the rows it mounts there, and no row apart from those`()
+    throws
+  {
+    let graph = ViewGraph()
+    let reads = ReadCounter()
+    let rows = CountedRows(
+      rows: (0..<10_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }, reads: reads
+    )
+    let size = Size(width: 400, height: 240)
+    func table() -> some View {
+      Table(rows) { TableColumn("Name", value: \.name).width(200) }
+    }
+    let surface = graph.addSurface(table())
+    _ = graph.render(surface: surface, in: size)
+
+    // Scrolling to row 5,000 mounts the thirteen rows there, each read once as it is mounted: not one per row before
+    // them, which read the five thousand rows above each row thirteen times over.
+    reads.elements = 0
+    #expect(
+      graph.sendScroll(surface: surface, deltaX: 0, deltaY: 24 * 5_000, at: Point(x: 200, y: 100)))
+    _ = graph.render(surface: surface, in: size)
+    _ = try requireNode("Row 5000", tree: graph.accessibilityTree(for: surface))
+    #expect(reads.elements > 0)
+    #expect(reads.elements < 100)
+
+    // An update of the scrolled table reads the mounted rows once more as it mounts them and once as it lays them.
+    reads.elements = 0
+    graph.updateSurface(surface, with: table())
+    _ = graph.render(surface: surface, in: size)
+    #expect(reads.elements > 0)
+    #expect(reads.elements < 100)
   }
 
   @Test func `the rows keep their list, and its scroll, when an id comes to repeat`() throws {
