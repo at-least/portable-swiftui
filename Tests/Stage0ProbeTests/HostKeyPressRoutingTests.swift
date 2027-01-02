@@ -119,11 +119,11 @@ private struct ClipboardForm: View {
 
 /// One rendered surface, driven by window events alone, as `ViewWindowHost.handleEvent` drives its own.
 @MainActor
-private final class Host {
+private struct Host {
   let log: Log
   let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
   let surface: SurfaceID
-  private var keptPress = ViewWindowHost.KeptKeyPress()
+  private let keptPress = ViewWindowHost.KeptKeyPress()
 
   init<Content: View>(_ log: Log, _ root: Content) {
     self.log = log
@@ -136,11 +136,11 @@ private final class Host {
   }
 
   @discardableResult
-  func send(_ event: WindowEvent) -> Bool {
+  func send(_ event: WindowEvent, setCursor: (CursorShape) -> Void = { _ in }) -> Bool {
     let handled = ViewWindowHost.dispatchEvent(
       event, to: graph, surfaceID: surface, timestamp: 0.0,
-      readClipboard: { [log] in log.clipboard }, writeClipboard: { [log] in log.clipboard = $0 },
-      keptPress: &keptPress)
+      readClipboard: { log.clipboard }, writeClipboard: { log.clipboard = $0 },
+      setCursor: setCursor, keptPress: keptPress)
     render()
     return handled
   }
@@ -319,6 +319,26 @@ private final class Host {
     #expect(host.down(.backspace))
     #expect(host.send(.textCommitted(".")))
     #expect(log.name == "ime,.")
+  }
+
+  /// An event can reach a host while it handles another, as Win32 delivers sent messages: here from `setCursor`,
+  /// which a move calls.
+  @Test func anEventHandledInsideAnotherSharesTheKeptPress() {
+    let log = Log()
+    let host = Host(log, InterceptedField(log: log))
+    host.down(.tab)
+    let move = WindowEvent.pointerMoved(Point(x: 120, y: 100))
+
+    // The kept press's own text arrives during the move, and the next text is another key's.
+    #expect(host.down(.a))
+    host.send(move, setCursor: { _ in host.send(.textCommitted("a")) })
+    host.send(.textCommitted("b"))
+    #expect(log.name == "b")
+
+    // A press that is kept arrives during the move, and its text after it.
+    host.send(move, setCursor: { _ in host.down(.a) })
+    host.send(.textCommitted("a"))
+    #expect(log.name == "b")
   }
 
   @Test func textTypedBeforeASelectAllChordIsReleasedReachesTheField() {

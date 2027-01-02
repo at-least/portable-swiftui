@@ -49,8 +49,11 @@ public enum ProbeApp: Sendable {
     case labwcWithTwoOutputs
   }
 
-  /// Runs the probe in a process of its own, as it owns that process's main thread, and prints what it measured.
-  public static func run(_ probe: String, on display: Display) async throws -> ProbeReport {
+  /// Runs the probe in a process of its own, as it owns that process's main thread, and prints what it measured. The
+  /// probe is ended once it has run for `within`.
+  public static func run(
+    _ probe: String, on display: Display, within: Duration = .seconds(25)
+  ) async throws -> ProbeReport {
     // The build puts the program beside this module's resources.
     #if os(Windows)
       let executableName = "Stage0ProbeApp.exe"
@@ -62,17 +65,17 @@ public enum ProbeApp: Sendable {
     let printed: String
     switch display {
     case .headless:
-      printed = try await Command(app, [probe]).output(within: .seconds(25))
+      printed = try await Command(app, [probe]).output(within: within)
     case .wayland:
       #if os(Linux)
-        printed = try await runUnderHeadlessWeston(app: app, arguments: [probe])
+        printed = try await runUnderHeadlessWeston(app: app, arguments: [probe], within: within)
       #else
         throw CommandError(description: "headless weston is only available on Linux")
       #endif
     case .labwc, .labwcWithTwoOutputs:
       #if os(Linux)
         printed = try await runUnderHeadlessLabwc(
-          app: app, arguments: [probe], outputs: display == .labwc ? 1 : 2)
+          app: app, arguments: [probe], outputs: display == .labwc ? 1 : 2, within: within)
       #else
         throw CommandError(description: "headless labwc is only available on Linux")
       #endif
@@ -83,9 +86,9 @@ public enum ProbeApp: Sendable {
   }
 
   #if os(Linux)
-    private static func runUnderHeadlessWeston(app: String, arguments: [String]) async throws
-      -> String
-    {
+    private static func runUnderHeadlessWeston(
+      app: String, arguments: [String], within: Duration
+    ) async throws -> String {
       let files = FileManager.default
       let runtimeDir = try runtimeDirectory(socketName: "wl")
       defer {
@@ -131,14 +134,14 @@ public enum ProbeApp: Sendable {
           "XDG_RUNTIME_DIR": runtimeDir.path,
           "WAYLAND_DISPLAY": "wl",
         ])
-      return try await command.output(within: .seconds(25))
+      return try await command.output(within: within)
     }
 
     /// `labwc` names its socket `wayland-0` itself and gives no option for another name. An empty configuration with
     /// Xwayland off keeps it from starting what no probe needs, and its output goes to a log the error names.
-    private static func runUnderHeadlessLabwc(app: String, arguments: [String], outputs: Int)
-      async throws -> String
-    {
+    private static func runUnderHeadlessLabwc(
+      app: String, arguments: [String], outputs: Int, within: Duration
+    ) async throws -> String {
       let files = FileManager.default
       let runtimeDir = try runtimeDirectory(socketName: "wayland-0")
       defer {
@@ -191,7 +194,7 @@ public enum ProbeApp: Sendable {
           "WAYLAND_DISPLAY": "wayland-0",
           "WAYLAND_DEBUG": "1",
         ])
-      return try await command.output(within: .seconds(25))
+      return try await command.output(within: within)
     }
 
     /// A directory of this run alone under the temporary folder, for the compositor's socket: its path stays under
