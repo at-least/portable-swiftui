@@ -16,6 +16,9 @@ public enum Win32KeyMapping: Sendable {
   public static let vkRight: UInt32 = 0x27
   public static let vkDown: UInt32 = 0x28
   public static let vkDelete: UInt32 = 0x2E
+  /// `0` to `9` of the row above the letters, `VK_0` to `VK_9`; the number pad's have codes of their own.
+  public static let vk0: UInt32 = 0x30
+  public static let vk9: UInt32 = 0x39
   public static let vkA: UInt32 = 0x41
   public static let vkC: UInt32 = 0x43
   public static let vkV: UInt32 = 0x56
@@ -38,11 +41,8 @@ public enum Win32KeyMapping: Sendable {
     case vkEscape: .escape
     case vkTab: .tab
     case vkSpace: .space
-    case vkA: .a
-    case vkC: .c
-    case vkV: .v
-    case vkX: .x
-    case vkZ: .z
+    case vk0...vk9: Key.digits[Int(virtualKey - vk0)]
+    case vkA...vkZ: Key.letters[Int(virtualKey - vkA)]
     default: nil
     }
   }
