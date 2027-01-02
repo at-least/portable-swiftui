@@ -46,6 +46,75 @@ where
   }
 }
 
+/// The `layoutValue` key that tells `ContentUnavailableLayout` which of its subviews are actions.
+private struct ContentUnavailableActionKey: LayoutValueKey {
+  static let defaultValue = false
+}
+
+/// Stacks the label and the description, `descriptionSpacing` apart, and under them the actions, as far from each
+/// other, `actionsSpacing` below the rest. Actions that build no view take no room, their spacing included: they are
+/// no subview, whether they are an `EmptyView`, a false `if` or a view whose body shows nothing.
+private struct ContentUnavailableLayout: Layout {
+  private var stack: VStackLayout {
+    VStackLayout(spacing: ContentUnavailableViewMetrics.descriptionSpacing)
+  }
+
+  func sizeThatFits(
+    proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
+  ) -> Size {
+    let sizes = sizes(proposal: proposal, subviews: subviews, cache: &cache)
+    return Size(
+      width: max(sizes.rest.width, sizes.actions.width),
+      height: sizes.rest.height + sizes.gap + sizes.actions.height)
+  }
+
+  func placeSubviews(
+    in bounds: Rect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
+  ) {
+    let (rest, actions) = parts(of: subviews)
+    let sizes = sizes(proposal: proposal, subviews: subviews, cache: &cache)
+    stack.placeSubviews(
+      in: Rect(x: bounds.x, y: bounds.y, width: bounds.width, height: sizes.rest.height),
+      proposal: ProposedViewSize(width: proposal.width, height: sizes.restProposal),
+      subviews: rest, cache: &cache)
+    // Each from the middle of the bounds, as the stack above places the rest: a stack of the actions alone would
+    // center them in its own width and then in the bounds, which rounds a center off the middle.
+    var y = bounds.y + sizes.rest.height + sizes.gap
+    let actionProposal = ProposedViewSize(width: proposal.width, height: nil)
+    for action in actions {
+      let size = action.sizeThatFits(actionProposal)
+      action.place(
+        at: Point(x: bounds.x + bounds.width / 2 - size.width / 2, y: y), anchor: .topLeading,
+        proposal: actionProposal)
+      y += size.height + ContentUnavailableViewMetrics.descriptionSpacing
+    }
+  }
+
+  /// The label and the description come first, the actions after them.
+  private func parts(of subviews: LayoutSubviews) -> (LayoutSubviews, LayoutSubviews) {
+    let start =
+      subviews.firstIndex { $0[ContentUnavailableActionKey.self] } ?? subviews.endIndex
+    return (subviews[subviews.startIndex..<start], subviews[start..<subviews.endIndex])
+  }
+
+  /// The actions take their ideal height; the rest is proposed what that and the gap leave.
+  private func sizes(
+    proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void
+  ) -> (rest: Size, restProposal: Double?, gap: Double, actions: Size) {
+    let (rest, actions) = parts(of: subviews)
+    let actionsSize = stack.sizeThatFits(
+      proposal: ProposedViewSize(width: proposal.width, height: nil), subviews: actions,
+      cache: &cache)
+    let gap =
+      rest.isEmpty || actions.isEmpty ? 0 : ContentUnavailableViewMetrics.actionsSpacing
+    let restProposal = proposal.height.map { max(0, $0 - actionsSize.height - gap) }
+    let restSize = stack.sizeThatFits(
+      proposal: ProposedViewSize(width: proposal.width, height: restProposal), subviews: rest,
+      cache: &cache)
+    return (restSize, restProposal, gap, actionsSize)
+  }
+}
+
 /// The empty state of a content area on macOS 15 Sequoia: a label, its icon over its title, centered in the view with
 /// a description under it and the actions under them, in the muted typography of the theme: the title at
 /// `SequoiaTextRole.title2` and the description at `.callout`, both in `SequoiaColors.labelSecondary`, the icon too.
@@ -55,7 +124,7 @@ where
 /// `ContentUnavailableView(_:systemImage:)` shows a `Label` of a title and a symbol, with a `description` under it
 /// where one is given; `ContentUnavailableView(label:description:actions:)` shows any views. The label is shown as a
 /// label of the `.automatic` built-in style with its icon over its title, `LabelMetrics.stackedIconSide` on a side; the
-/// actions are shown as they are, under the rest.
+/// actions are shown as they are, one under the other, under the rest.
 @MainActor
 public struct ContentUnavailableView<Label: View, Description: View, Actions: View>: View {
   public var label: Label
@@ -79,25 +148,20 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
   public var body: some View {
     let theme = resolvedSequoiaTheme(in: environment)
     let titleSpec = theme.typography.spec(for: .title2)
-    VStack(alignment: .center, spacing: ContentUnavailableViewMetrics.descriptionSpacing) {
-      label
-        .font(Font(size: titleSpec.size, weight: titleSpec.weight))
-        .foregroundStyle(theme.colors.labelSecondary)
-        .environment(\.labelIconAboveTitle, true)
-      description
-        .font(.callout)
-        .foregroundStyle(theme.colors.labelSecondary)
-      // The padded actions take no room where there are none, as an `EmptyView` padded takes its padding.
-      if actions is EmptyView {
-        EmptyView()
-      } else {
+    LayoutModifierView(
+      content: Group {
+        label
+          .font(Font(size: titleSpec.size, weight: titleSpec.weight))
+          .foregroundStyle(theme.colors.labelSecondary)
+          .environment(\.labelIconAboveTitle, true)
+        description
+          .font(.callout)
+          .foregroundStyle(theme.colors.labelSecondary)
         actions
-          .padding(
-            .top,
-            ContentUnavailableViewMetrics.actionsSpacing
-              - ContentUnavailableViewMetrics.descriptionSpacing)
-      }
-    }
+          .layoutValue(key: ContentUnavailableActionKey.self, value: true)
+      },
+      layout: ContentUnavailableLayout()
+    )
     .padding(ContentUnavailableViewMetrics.edgePadding)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
