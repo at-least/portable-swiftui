@@ -1,0 +1,45 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53230840879
+-- Linux
+package: stage-0-probes failed after 34s: all it printed: /home/runner/.cache/one-gate/failures/gate-4023_72720bf938837c-a53cdd05/portable-swiftui-2027-01-02-015018-1FEB.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+nsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (108s)
+package: test-list passed (1s)
+package: core: its output holds no warning of its tests
+package: core: 369 tests ran, as swift test list lists them
+package: core passed (13s)
+package: components: its output holds no warning of its tests
+package: components: 251 tests ran, as swift test list lists them
+package: components passed (3s)
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 14 tests ran, as swift test list lists them
+package: swiftui passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (45s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 34s: all it printed: /home/runner/.cache/one-gate/failures/gate-4023_72720bf938837c-a53cdd05/portable-swiftui-2027-01-02-015018-1FEB.txt
+(1726 of the 1737 lines printed are left out, 0 of them marked as a failure's)
+◇ Test case passing 1 argument example → 1.0x to aClipInARotatedSpaceKeepsItsPoints(scalerror: Process '/home/runner/work/portable-swiftui/portable-swiftui/.build/out/Products/Debug-linux-x86_64/Stage0ProbeTests-test-runner --skip-build --filter ^(Stage0ProbeTests)\. --event-stream-version 6.3 --event-stream-output-path /tmp/og-o22ia5/gate-portable-swiftui-7-1JaO6y/tmp/swiftpm-test-output-.M6t
+centering: 11.0 pt in 22.0 pt at 1.0x: baseline 11.0, cap height 8.0029296875, ink 11.0...19.0 px against the baseline 19.00146484375, capitals 0.0 px off the middle
+◇ Test case passing 1 argument example → 11.0 pt in 22.0 pt at 1.25x to aCapitalLetterIsCenteredInItsControl(example:) started.
+centering: 11.0 pt in 22.0 pt at 1.25x: baseline 11.0, cap height 8.0029296875, ink 13.0...24.0 px against the baseline 23.7518310546875, capitals -0.25 px off the middle
+◇ Test case passing 1 argument example → 1.5x to aClipInARotatedSpaceKeepsItsPoints(scale:) started.
+◇ Test case passing 1 argument example → 11.0 pt in 22.0 pt at 1.5x to aCapitalLetterIsCenteredInItsControl(example:) started.
+◇ Test case passing 1 argument example → 2.0x to aClipInARotatedSpaceKeepsItsPoints(scale:) started.
+centering: 11.0 pt in 22.0 pt at 1.5x: baseline 11.0, cap height 8.0029296875, ink 17.0...29.0 px against the baseline 28.502197265625, capitals 0.5 px off the middle
+◇ Test case passing 1 argument example → 11.0 pt in 22.0 pt at 2.0x to aCapitalLetterIsCenteredInItsControl(example:) started.
+system_error was thrown in -fno-exceptions mode with error 35 and message "thread::join failed"Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 156
+the tests started and not ended: Stage0ProbeTests.FileDialogTests/linuxRunnerRoundTripsAndBoundsOversizedCallOutput(), Stage0ProbeTests.PixelSnappingTests/aClipInARotatedSpaceKeepsItsPoints(scale:), Stage0ProbeTests.VerticalCenteringTests/aCapitalLetterIsCenteredInItsControl(example:)
+the tests listed that the run's event stream does not show started: Stage0ProbeTests.PixelSnappingTests/aBackdropBlurIsSnappedToThePixelsOfItsPlace(scale:), Stage0ProbeTests.PixelSnappingTests/aFillInARotatedSpaceKeepsItsPoints(scale:), Stage0ProbeTests.PixelSnappingTests/aFilledTrackFillsEveryRowOfItsTrack(scale:), Stage0ProbeTests.PixelSnappingTests/aWindowAndAnOffscreenFrameOfOneSizeDrawToAsMan
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on b45b26c25f12, refs/notes/gate-times/linux: one-gate times compares them
