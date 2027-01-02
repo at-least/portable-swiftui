@@ -215,44 +215,37 @@ struct TableTests {
     #expect(sortOrder.count == 2)
     #expect(try header("City").info.value == nil)
 
-    // The chevron is on the primary sorted column alone, pointing up for forward and down for reverse: its two legs
-    // start at its point, 1.75 pt above the header's middle for one pointing up and 1.75 pt below it for one pointing
-    // down, after the title; a leg at 45 degrees runs from the point down and out for one pointing up, and from up
-    // and out to the point for one pointing down, and the leg at -45 degrees the other way round.
-    func chevronLegs(near title: String) throws -> [(
-      vertex: Point, angle: Double, barStartX: Double
-    )] {
+    // The chevron is on the primary sorted column alone, after the title, pointing up for forward and down for
+    // reverse: the chevron of `SequoiaGlyphs`, in a box 7 pt wide and 3.5 pt tall about the header's middle, its two
+    // legs starting at its point, the top of the box pointing up and the bottom of it pointing down, half of a leg's
+    // thickness inside.
+    func chevronPoints(near title: String) throws -> [Point] {
       let cell = try header(title).info.bounds
       let ops = graph.drawOps(for: surface)
-      var legs: [(vertex: Point, angle: Double, barStartX: Double)] = []
+      var points: [Point] = []
       for (index, op) in ops.enumerated() where index + 2 < ops.count {
         guard case .translate(let x, let y) = op, cell.contains(Point(x: x, y: y)),
-          case .rotate(let angle) = ops[index + 1],
-          case .fillRoundedRect(let rect, _, _) = ops[index + 2]
+          case .rotate = ops[index + 1], case .fillRoundedRect = ops[index + 2]
         else { continue }
-        legs.append((vertex: Point(x: x, y: y), angle: angle, barStartX: rect.x))
+        points.append(Point(x: x, y: y))
       }
-      return legs
+      return points
     }
-    let leg = 3.5 * 2.squareRoot()
+    let radius = 7.0 / 6 / 2
+    let up = 14 - 1.75 + radius
+    let down = 14 + 1.75 - radius
     try clickHeader("Name", at: 60, timestamp: 5)
     #expect(try header("Name").info.value == "forward")
-    let forwardLegs = try chevronLegs(near: "Name")
-    #expect(forwardLegs.count == 2)
-    #expect(forwardLegs.map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
-    #expect(forwardLegs.map(\.angle) == [45, -45])
-    #expect(forwardLegs.map(\.barStartX) == [0, -leg])
-    #expect(forwardLegs.allSatisfy { $0.vertex.x > 6 + 26.4 && $0.vertex.x < 120 - 6 })
-    #expect(try chevronLegs(near: "Age").isEmpty)
+    let forwardPoints = try chevronPoints(near: "Name")
+    #expect(forwardPoints.map(\.y) == [up, up])
+    #expect(forwardPoints.allSatisfy { $0.x > 6 + 26.4 && $0.x < 120 - 6 })
+    #expect(try chevronPoints(near: "Age").isEmpty)
     try clickHeader("Name", at: 60, timestamp: 6)
     #expect(try header("Name").info.value == "reverse")
-    let reverseLegs = try chevronLegs(near: "Name")
-    #expect(reverseLegs.map(\.vertex.y) == [14 + 1.75, 14 + 1.75])
-    #expect(reverseLegs.map(\.angle) == [45, -45])
-    #expect(reverseLegs.map(\.barStartX) == [-leg, 0])
+    #expect(try chevronPoints(near: "Name").map(\.y) == [down, down])
     try clickHeader("Age", at: 190, timestamp: 7)
-    #expect(try chevronLegs(near: "Name").isEmpty)
-    #expect(try chevronLegs(near: "Age").map(\.vertex.y) == [14 - 1.75, 14 - 1.75])
+    #expect(try chevronPoints(near: "Name").isEmpty)
+    #expect(try chevronPoints(near: "Age").map(\.y) == [up, up])
 
     // The table does not sort its rows: they stay in the order of the data, whichever column is sorted.
     let tree = graph.accessibilityTree(for: surface)
@@ -496,6 +489,31 @@ struct TableTests {
   }
 
   // MARK: - Virtualization
+
+  @Test func `scrollTo reaches a row of a table by its id`() throws {
+    let graph = ViewGraph()
+    let rows = (0..<1_000).map { Person(id: $0, name: "Row \($0)", age: $0, city: nil) }
+    let size = Size(width: 400, height: 240)
+    let surface = graph.addSurface(
+      ScrollViewReader { proxy in
+        VStack(spacing: 0) {
+          Button("Jump") { proxy.scrollTo(9, anchor: .top) }
+          Table(rows) {
+            TableColumn("Name", value: \.name)
+          }
+        }
+      })
+    _ = graph.render(surface: surface, in: size)
+    let button = try requireNode("Jump", tree: graph.accessibilityTree(for: surface))
+    click(
+      graph, surface: surface,
+      at: Point(
+        x: button.info.bounds.x + button.info.bounds.width / 2,
+        y: button.info.bounds.y + button.info.bounds.height / 2))
+    _ = graph.render(surface: surface, in: size)
+    // Row 9 is mounted as overscan, and at the top of the viewport it brings the rows after it.
+    _ = try requireNode("Row 16", tree: graph.accessibilityTree(for: surface))
+  }
 
   @Test func `a table of 10,000 rows mounts only the rows of the viewport and the overscan`() throws
   {
@@ -904,5 +922,79 @@ extension Person {
   /// The city as a column shows it, empty where there is none.
   fileprivate var cityText: String {
     city ?? ""
+  }
+}
+
+private struct Score: Identifiable {
+  var id: Int
+  var name: String
+  var points: Int?
+}
+
+extension TableTests {
+  @Test func `a column ranged up to infinity takes the width left over`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Table(people) {
+        TableColumn("Fixed", value: \.name).width(100)
+        TableColumn("Open", value: \.name).width(min: 80, max: .infinity)
+      })
+    _ = graph.render(surface: surface, in: Size(width: 600, height: 240))
+    let open = try requireNode("Open", tree: graph.accessibilityTree(for: surface))
+    #expect(open.info.bounds.width == 500)
+  }
+
+  @Test func `rows of one id are each their own row`() throws {
+    let scores = [
+      Score(id: 1, name: "a"), Score(id: 1, name: "b"), Score(id: 2, name: "c"),
+    ]
+    var selection: Set<Int> = []
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Table(scores, selection: Binding(get: { selection }, set: { selection = $0 })) {
+        TableColumn("Name", value: \.name)
+      })
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(
+      nodes(labeled: "Row ", in: tree).map(\.info.label) == ["Row 0", "Row 1", "Row 2"])
+    #expect(
+      nodes(labeled: "Row ", in: tree).map(\.info.bounds.y) == [28, 52, 76])
+    #expect(findAccessibilityNode(label: "b", in: tree) != nil)
+  }
+
+  @Test func `a table of one selection and a sort order takes both`() {
+    var selection: Int? = nil
+    var order: [KeyPathComparator<Person>] = []
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Table(
+        people,
+        selection: Binding(get: { selection }, set: { selection = $0 }),
+        sortOrder: Binding(get: { order }, set: { order = $0 })
+      ) {
+        TableColumn("Name", value: \.name, sortUsing: \.name)
+      })
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    click(graph, surface: surface, at: Point(x: 20, y: 14))
+    #expect(order.count == 1)
+    click(graph, surface: surface, at: Point(x: 20, y: rowCenterY(0)), timestamp: 1)
+    #expect(selection == people[0].id)
+  }
+
+  @Test func `optional values and columns of views of one's own sort by their key path`() {
+    let scores = [Score(id: 1, name: "a", points: 2), Score(id: 2, name: "b", points: nil)]
+    var order: [KeyPathComparator<Score>] = []
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Table(scores, sortOrder: Binding(get: { order }, set: { order = $0 })) {
+        TableColumn("Points", value: \Score.name, sortUsing: \Score.points)
+        TableColumn("Custom", sortUsing: \Score.name) { score in Text(score.name) }
+      })
+    _ = graph.render(surface: surface, in: Size(width: 300, height: 200))
+    click(graph, surface: surface, at: Point(x: 20, y: 14))
+    #expect(scores.sorted(using: order).map(\.id) == [2, 1])
+    click(graph, surface: surface, at: Point(x: 170, y: 14), timestamp: 1)
+    #expect(scores.sorted(using: order).map(\.id) == [1, 2])
   }
 }

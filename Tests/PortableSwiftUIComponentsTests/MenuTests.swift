@@ -1345,3 +1345,210 @@ private struct ManyButtons: View {
     }
   }
 }
+
+/// A style of one's own that writes "styled" above the label.
+private struct CaptionedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack {
+      Text("styled")
+      configuration.label
+    }
+  }
+
+  typealias Configuration = ButtonStyleConfiguration
+}
+
+/// The places and colors of the chevron's two legs, the only rounded rectangles of a menu's button.
+private func chevronLegs(in ops: [DrawOp]) -> [(vertex: Point, color: Color)] {
+  var legs: [(Point, Color)] = []
+  var vertex = Point(x: 0, y: 0)
+  for op in ops {
+    if case .translate(let x, let y) = op { vertex = Point(x: x, y: y) }
+    if case .fillRoundedRect(_, _, let color) = op { legs.append((vertex, color)) }
+  }
+  return legs
+}
+
+@MainActor
+private func mountedMenu(_ view: some View) -> (graph: ViewGraph, surface: SurfaceID, ops: [DrawOp])
+{
+  let graph = ViewGraph()
+  let surface = graph.addSurface(view, environment: themed(.light))
+  let ops = graph.render(surface: surface, in: surfaceSize)
+  return (graph, surface, ops)
+}
+
+extension MenuTests {
+  @Test func `a borderless menu stays borderless inside a button style of one's own`() {
+    let menu = mountedMenu(
+      Menu("Actions") { Button("Copy") {} }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(CaptionedButtonStyle()))
+    #expect(textColors(in: menu.ops)["styled"] == nil)
+    #expect(!chevronLegs(in: menu.ops).isEmpty)
+  }
+
+  @Test func `a prominent menu draws its chevron in the color of a label on the accent`() {
+    let menu = mountedMenu(
+      Menu("Actions") { Button("Copy") {} }.buttonStyle(.borderedProminent))
+    let legs = chevronLegs(in: menu.ops)
+    #expect(legs.count == 2)
+    #expect(legs.allSatisfy { $0.color == SequoiaTheme.light.colors.labelOnAccent })
+  }
+
+  @Test func `a menu titled by an empty string is a button around its chevron`() throws {
+    let menu = mountedMenu(Menu("") { Button("Copy") {} })
+    let node = try #require(
+      findNode(
+        role: .button, value: "collapsed", in: menu.graph.accessibilityTree(for: menu.surface)))
+    let frame = node.info.bounds
+    #expect(frame.height == SequoiaTheme.light.metrics(for: .regular).buttonHeight)
+    #expect(frame.width > SequoiaTheme.light.metrics(for: .regular).buttonHorizontalPadding * 2)
+    let legs = chevronLegs(in: menu.ops)
+    #expect(legs.count == 2)
+    #expect(legs.allSatisfy { $0.vertex.x > frame.x && $0.vertex.x < frame.maxX })
+  }
+
+  @Test func `a menu's chevron lies the button's own padding inside its trailing edge`() throws {
+    var insets: [Double] = []
+    for size in [ControlSize.regular, .large] {
+      let menu = mountedMenu(Menu("Actions") { Button("Copy") {} }.controlSize(size))
+      let node = try #require(
+        findNode("Actions", in: menu.graph.accessibilityTree(for: menu.surface)))
+      let leg = try #require(chevronLegs(in: menu.ops).first)
+      insets.append(
+        node.info.bounds.maxX - leg.vertex.x
+          - SequoiaTheme.light.metrics(for: size).buttonHorizontalPadding)
+    }
+    #expect(abs(insets[0] - insets[1]) < 1e-9)
+  }
+
+  @Test func `a release below a scrolled menu picks no item the menu does not show`() throws {
+    var picked: [Int] = []
+    let menu = mountedMenu(
+      Menu("Many") {
+        ForEach(0..<200) { index in Button("Item \(index)") { picked.append(index) } }
+      })
+    try openActionsMenuByKeyboard(menu.graph, surface: menu.surface)
+    let tree = try #require(menu.graph.accessibilityTree(for: menu.surface))
+    let popover = try #require(findNode("Popover", in: tree)).info.bounds
+    let first = try #require(findNode("Item 0", in: tree)).info.bounds
+    _ = menu.graph.sendPointerEvent(
+      surface: menu.surface, .down(button: .primary, position: center(of: first), timestamp: 0))
+    _ = menu.graph.sendPointerEvent(
+      surface: menu.surface,
+      .up(
+        button: .primary, position: Point(x: center(of: first).x, y: popover.maxY + 4),
+        timestamp: 0.1))
+    #expect(picked.isEmpty)
+  }
+
+  @Test func `a prominent menu of other views draws them on the accent and is named for its text`()
+    throws
+  {
+    let menus: [(any View, String)] = [
+      (
+        Menu {
+          Button("Copy") {}
+        } label: {
+          Text("Save").font(.headline)
+        }.buttonStyle(.borderedProminent), "Save"
+      ),
+      (
+        Menu {
+          Button("Copy") {}
+        } label: {
+          HStack { Text("Save") }
+        }.buttonStyle(.borderedProminent), "Save"
+      ),
+      (
+        Menu {
+          Button("Copy") {}
+        } label: {
+          HStack { Text("Save") }
+        }.buttonStyle(CaptionedButtonStyle()), "Save"
+      ),
+    ]
+    for (index, (view, title)) in menus.enumerated() {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view, environment: themed(.light))
+      let ops = graph.render(surface: surface, in: surfaceSize)
+      let node = findNode(
+        role: .button, value: "collapsed", in: graph.accessibilityTree(for: surface))
+      #expect(node?.info.label == title, "menu \(index)")
+      if index < 2 {
+        #expect(
+          textColors(in: ops)["Save"] == SequoiaTheme.light.colors.labelOnAccent, "menu \(index)")
+      }
+    }
+  }
+
+  @Test func `a button of other views takes the color of its look and is named for its text`() {
+    let colors = SequoiaTheme.light.colors
+    func mounted(_ view: some View) -> (label: String?, color: Color?) {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view, environment: themed(.light))
+      let ops = graph.render(surface: surface, in: surfaceSize)
+      let node = findNode(role: .button, in: graph.accessibilityTree(for: surface))
+      return (node?.info.label, textColors(in: ops)["Save"])
+    }
+    func button(role: ButtonRole? = nil) -> Button<some View> {
+      Button(role: role, action: {}, label: { HStack { Text("Save") } })
+    }
+    let prominent = mounted(button().buttonStyle(.borderedProminent))
+    #expect(prominent.label == "Save")
+    #expect(prominent.color == colors.labelOnAccent)
+    #expect(mounted(button(role: .destructive)).color == colors.destructive)
+    #expect(mounted(button().buttonStyle(.link)).color == colors.accent)
+    #expect(mounted(button().disabled(true)).color == colors.labelDisabled)
+    #expect(
+      mounted(button().buttonStyle(.borderedProminent).disabled(true)).color == colors.labelDisabled
+    )
+    #expect(mounted(button().foregroundStyle(Color.red)).color == Color.red)
+    let headline = mounted(
+      Button(action: {}) { Text("Save").font(.headline) }.buttonStyle(.borderedProminent))
+    #expect(headline.label == "Save")
+    #expect(headline.color == colors.labelOnAccent)
+    #expect(mounted(button().buttonStyle(CaptionedButtonStyle())).label == "Save")
+  }
+
+  @Test
+  func `a button or menu labelled by a Label or by a view reading the environment is mounted`() {
+    func buttonLabel(_ view: some View, value: String? = nil) -> String? {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view, environment: themed(.light))
+      _ = graph.render(surface: surface, in: surfaceSize)
+      let tree = graph.accessibilityTree(for: surface)
+      return findNode(role: .button, value: value, in: tree)?.info.label
+    }
+    #expect(buttonLabel(Button(action: {}) { Label("Save", systemImage: "star") }) == "Save")
+    #expect(buttonLabel(Button(action: {}) { EnvironmentCaption() }) == "")
+    for style in 0..<2 {
+      let label = Menu {
+        Button("A") {}
+      } label: {
+        Label("Save", systemImage: "star")
+      }
+      let reading = Menu {
+        Button("A") {}
+      } label: {
+        EnvironmentCaption()
+      }
+      if style == 0 {
+        #expect(buttonLabel(label, value: "collapsed") == "Save")
+        #expect(buttonLabel(reading, value: "collapsed") == "")
+      } else {
+        #expect(
+          buttonLabel(label.buttonStyle(CaptionedButtonStyle()), value: "collapsed") == "Save")
+        #expect(buttonLabel(reading.buttonStyle(CaptionedButtonStyle()), value: "collapsed") == "")
+      }
+    }
+  }
+}
+
+/// A view of one's own that reads the environment, whose `body` so traps outside the graph.
+private struct EnvironmentCaption: View {
+  @Environment(\.isEnabled) private var isEnabled
+
+  var body: some View { Text(isEnabled ? "On" : "Off") }
+}

@@ -84,7 +84,8 @@ public struct SequoiaProgressRenderer: Sendable {
   /// `size` being `spinnerDiameter(for:)` on a side. Indeterminate, the ticks' opacities step from the leading one
   /// back around the circle as `phase` turns, clockwise; determinate, the first ticks up to the fraction are in the
   /// filled color and the others in the unfilled track's, from the top clockwise. In a window that is not active the
-  /// filled color is the inactive track's. The colors are `SequoiaTrackColors`', of the bar.
+  /// filled color is the inactive track's. The colors are `SequoiaTrackColors`', of the bar. `size` changes nothing
+  /// here, as `frame`, which a `ProgressView` sizes by it, says how large the spinner is; an empty frame has no ticks.
   public func renderCircular(
     label: String,
     value: SequoiaProgressValue,
@@ -101,7 +102,8 @@ public struct SequoiaProgressRenderer: Sendable {
     let outer = radius - Self.spinnerEdgeInset
     let trackColors = SequoiaTrackColors.of(theme)
     let fillColor = appearsActive ? trackColors.filled : theme.colors.trackInactive
-    let count = Self.spinnerTickCount
+    // A frame with no room has no ticks: their least width would draw them as dots at its corner.
+    let count = diameter > 0 ? Self.spinnerTickCount : 0
 
     let accessibilityValue: String
     var ops: [DrawOp] = []

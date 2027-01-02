@@ -121,7 +121,8 @@ public struct SequoiaToggleRenderer: Sendable {
     let border =
       state.isDisabled
       ? VerticalGradient(theme.colors.controlBorderDisabled)
-      : palette.switchOffBorder.blended(with: palette.switchOnBorder, t: progress)
+      : palette.switchOffBorder.blended(
+        with: palette.switchOnBorder, t: state.appearsActive ? progress : 0)
 
     ops.append(
       .fillLinearGradient(
@@ -228,7 +229,8 @@ public struct SequoiaToggleRenderer: Sendable {
     let border =
       state.isDisabled
       ? VerticalGradient(theme.colors.controlBorderDisabled)
-      : palette.checkboxOffBorder.blended(with: palette.checkboxOnBorder, t: progress)
+      : palette.checkboxOffBorder.blended(
+        with: palette.checkboxOnBorder, t: state.appearsActive ? progress : 0)
 
     ops.append(
       .fillLinearGradient(

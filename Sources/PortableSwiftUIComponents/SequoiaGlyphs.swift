@@ -99,6 +99,25 @@ package enum SequoiaGlyphs {
       farCaps = [Point(x: right, y: top), Point(x: right, y: bottom)]
     }
 
+    return legs(from: vertex, to: farCaps, radius: radius, color: color)
+  }
+
+  /// The chevron of `chevron(in:direction:color:thickness:)` pointing up, which `SequoiaChevronDirection` has no case
+  /// for: the header of a column a table is sorted by, in forward order, shows it.
+  package static func upwardChevron(in box: Rect, color: Color, thickness: Double) -> [DrawOp] {
+    let radius = min(thickness, min(box.width, box.height)) * 0.5
+    let bottom = box.maxY - radius
+    return legs(
+      from: Point(x: box.x + box.width / 2, y: box.y + radius),
+      to: [Point(x: box.x + radius, y: bottom), Point(x: box.maxX - radius, y: bottom)],
+      radius: radius, color: color)
+  }
+
+  /// The two legs of a chevron, each from the cap of `radius` on `vertex` to the cap on one of `farCaps`.
+  private static func legs(
+    from vertex: Point, to farCaps: [Point], radius: Double, color: Color
+  ) -> [DrawOp] {
+    let thickness = radius * 2
     var ops: [DrawOp] = []
     for farCap in farCaps {
       let dx = farCap.x - vertex.x

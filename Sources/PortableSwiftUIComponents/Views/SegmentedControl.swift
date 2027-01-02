@@ -129,7 +129,7 @@ public struct SegmentedControl: CustomPrimitiveView {
           segments.indices.last { $0 < current && !disabledSegments.contains($0) } ?? current
       } else {
         selectedIndex.wrappedValue =
-          segments.indices.last { !disabledSegments.contains($0) } ?? segments.count - 1
+          segments.indices.last { !disabledSegments.contains($0) } ?? current
       }
       return true
     case .right:
@@ -138,7 +138,7 @@ public struct SegmentedControl: CustomPrimitiveView {
           segments.indices.first { $0 > current && !disabledSegments.contains($0) } ?? current
       } else {
         selectedIndex.wrappedValue =
-          segments.indices.first { !disabledSegments.contains($0) } ?? 0
+          segments.indices.first { !disabledSegments.contains($0) } ?? current
       }
       return true
     default:

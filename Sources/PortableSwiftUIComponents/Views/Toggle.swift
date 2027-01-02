@@ -55,14 +55,13 @@ extension Toggle where Label == Text {
   }
 }
 
-/// How the thumb of a switch moves: a track of the primitive's own, which `reconcileAnimations(in:)` starts from the
-/// value the track had, the thumb where it is, to the end `isOn` names where the two differ, and leaves alone where
-/// they agree. Mounted, the track takes the end `isOn` names as its value without running, so that the first change
-/// sets out from there and a toggle at rest never ticks; a reconcile while the thumb is on its way for another reason
-/// starts the track over from where the thumb is then, which costs the spring its velocity. A switch changed to a
-/// checkbox loses its track. The thumb is drawn from the track's value where the node has one, by `thumbProgress(in:)`,
-/// and else where `SequoiaToggleRenderer` puts it for `isOn`. The spring is the value chosen for it, not one measured in
-/// the macOS 15 Tart VM.
+/// How the thumb of a switch moves: a track of the primitive's own, which `reconcileAnimations(in:)` starts where a
+/// reconcile finds `isOn` other than the one before it did, from where the thumb is to the end `isOn` names, and leaves
+/// alone where they agree, so that a reconcile for another reason costs the spring nothing. A toggle mounts with no
+/// track, and one bound to a value nothing observes is never reconciled as it flips: its thumb is drawn where
+/// `SequoiaToggleRenderer` puts it for `isOn`, as it is wherever the track is for another value than `isOn` holds, by
+/// `thumbProgress(isOn:memory:in:)`. A switch changed to a checkbox loses its track. The spring is the value chosen for
+/// it, not one measured in the macOS 15 Tart VM.
 @MainActor
 public enum ToggleThumbAnimation {
   /// The key of the track of the thumb under the toggle's node, whose value `PrimitiveInteractionState.animationValues`
@@ -73,23 +72,44 @@ public enum ToggleThumbAnimation {
 
   /// Starts, keeps or ends the track of the thumb of a toggle bound to `isOn`, drawn as `style`.
   static func reconcile(
-    isOn: Binding<Bool>, style: SequoiaToggleStyle, in context: PrimitiveAnimationContext
+    isOn: Binding<Bool>, style: SequoiaToggleStyle, memory: ToggleThumbMemory,
+    in context: PrimitiveAnimationContext
   ) {
+    let current = isOn.wrappedValue
+    let previous = memory.reconciledIsOn
+    memory.reconciledIsOn = current
     guard style == .switch else {
       context.cancel(key: track)
       return
     }
-    let target: Double = isOn.wrappedValue ? 1 : 0
-    guard context.value(for: track) != target else { return }
+    guard let previous, previous != current else { return }
+    // Drawn at this end already, by a frame no reconcile came before: there is nothing to slide.
+    guard memory.drawnIsOn != current else {
+      context.cancel(key: track)
+      return
+    }
     context.start(
-      key: track, from: context.value(for: track) ?? target, to: target, animation: animation)
+      key: track, from: context.value(for: track) ?? (previous ? 1 : 0), to: current ? 1 : 0,
+      animation: animation)
   }
 
-  /// The progress of the thumb to draw with, `0` off and `1` on: the track's value where the node has one, else `nil`,
-  /// which leaves the thumb at the end `isOn` names.
-  static func thumbProgress(in interaction: PrimitiveInteractionState) -> Double? {
-    interaction.animationValues[AnimationTrackID(track)]
+  /// The progress of the thumb to draw with, `0` off and `1` on: the track's value where the node has one for the
+  /// value `isOn` holds, else `nil`, which leaves the thumb at the end `isOn` names.
+  static func thumbProgress(
+    isOn: Bool, memory: ToggleThumbMemory, in interaction: PrimitiveInteractionState
+  ) -> Double? {
+    guard memory.reconciledIsOn == isOn else { return nil }
+    return interaction.animationValues[AnimationTrackID(track)]
   }
+}
+
+/// What a switch keeps between its reconciles and its frames. A reference, so that writing it marks nothing.
+@MainActor
+final class ToggleThumbMemory {
+  /// `isOn` as the last reconcile found it; `nil` before the first.
+  var reconciledIsOn: Bool?
+  /// `isOn` as the last frame drew it; `nil` before the first.
+  var drawnIsOn: Bool?
 }
 
 /// The toggle whose label is one `Text`: `SequoiaToggleRenderer` draws the indicator and the title beside it in one
@@ -101,6 +121,7 @@ struct TitleToggle: CustomPrimitiveView {
 
   @Environment(\.toggleStyle) private var toggleStyle
   @State private var measurerBox = TextMeasurerBox()
+  @State private var thumb = ToggleThumbMemory()
 
   var isFocusable: Bool { true }
 
@@ -139,7 +160,8 @@ struct TitleToggle: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    thumb.drawnIsOn = isOn.wrappedValue
+    return render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
   func accessibility(
@@ -163,7 +185,7 @@ struct TitleToggle: CustomPrimitiveView {
   }
 
   func reconcileAnimations(in context: PrimitiveAnimationContext) {
-    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, in: context)
+    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, memory: thumb, in: context)
   }
 
   private func render(
@@ -175,7 +197,8 @@ struct TitleToggle: CustomPrimitiveView {
       label: title,
       isOn: isOn.wrappedValue,
       style: toggleStyle,
-      thumbProgress: ToggleThumbAnimation.thumbProgress(in: interaction),
+      thumbProgress: ToggleThumbAnimation.thumbProgress(
+        isOn: isOn.wrappedValue, memory: thumb, in: interaction),
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,
@@ -192,6 +215,7 @@ struct ToggleIndicator: CustomPrimitiveView {
   var isOn: Binding<Bool>
 
   @Environment(\.toggleStyle) private var toggleStyle
+  @State private var thumb = ToggleThumbMemory()
 
   var isFocusable: Bool { true }
 
@@ -212,7 +236,8 @@ struct ToggleIndicator: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    thumb.drawnIsOn = isOn.wrappedValue
+    return render(frame: frame, environment: environment, interaction: interaction).drawOps
   }
 
   func accessibility(
@@ -236,7 +261,7 @@ struct ToggleIndicator: CustomPrimitiveView {
   }
 
   func reconcileAnimations(in context: PrimitiveAnimationContext) {
-    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, in: context)
+    ToggleThumbAnimation.reconcile(isOn: isOn, style: toggleStyle, memory: thumb, in: context)
   }
 
   private func render(
@@ -248,7 +273,8 @@ struct ToggleIndicator: CustomPrimitiveView {
       label: "",
       isOn: isOn.wrappedValue,
       style: toggleStyle,
-      thumbProgress: ToggleThumbAnimation.thumbProgress(in: interaction),
+      thumbProgress: ToggleThumbAnimation.thumbProgress(
+        isOn: isOn.wrappedValue, memory: thumb, in: interaction),
       size: environment.controlSize,
       state: controlState(from: interaction),
       frame: frame,

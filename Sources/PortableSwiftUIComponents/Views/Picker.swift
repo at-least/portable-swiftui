@@ -156,29 +156,6 @@ struct PickerMenuRenderer: Sendable {
       height: PickerMenuMetrics.chevronHeight)
   }
 
-  /// One chevron `width` wide whose point is `vertex`, pointing down or up: two legs meeting there at 45 degrees.
-  static func chevron(vertex: Point, width: Double, pointsDown: Bool, color: Color) -> [DrawOp] {
-    let leg = width / 2 * 2.squareRoot()
-    let thickness = max(1, width / 6)
-    let radius = thickness / 2
-    var ops: [DrawOp] = []
-    for angle in [45.0, -45.0] {
-      // A bar lies along the axis rotated by `angle`, y growing downwards: 45 degrees points down-right, -45 up-right.
-      // A leg runs from the vertex down and out for a chevron pointing up, and up and out for one pointing down.
-      let fromVertex = (angle > 0) != pointsDown
-      ops.append(.save)
-      ops.append(.translate(x: vertex.x, y: vertex.y))
-      ops.append(.rotate(degrees: angle))
-      ops.append(
-        .fillRoundedRect(
-          Rect(x: fromVertex ? 0 : -leg, y: -radius, width: leg, height: thickness),
-          cornerRadius: radius,
-          color))
-      ops.append(.restore)
-    }
-    return ops
-  }
-
   /// Draws one row of the open list in `frame`: the `highlighted` row filled with the accent color, rounded by
   /// `highlightCornerRadius` and pressed where `isPressed`, its title and its checkmark in the on-accent color; a
   /// disabled row's title in the disabled label color; a checkmark, `SequoiaGlyphs`', on the `selected` row.
@@ -298,7 +275,6 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
 
   @Environment(\.pickerStyle) private var pickerStyle
   @Environment(\.labelsHidden) private var labelsHidden
-  @Environment(\.self) private var environment
   @State private var isMenuPresented = false
 
   public init(
@@ -390,6 +366,9 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         selectedIndex: selectedIndex(in: options),
         onSelect: { pick($0, in: options) })
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(labelTitle)
+    .accessibilityValue(selectedIndex(in: options).map { options[$0].title })
   }
 
   /// The `.menu` picker: the label, then the popup button, which presents the open list as a popover of its bounds.
@@ -449,16 +428,19 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     isMenuPresented = false
   }
 
-  /// Picks the option `delta` rows from the selected one in `options`, wrapping at the ends and passing over the
-  /// disabled ones; the first one that can be picked for a step forward and the last one for a step back where no
+  /// Picks the nearest option `delta`'s way from the selected one in `options`, one step, wrapping at the ends and
+  /// passing over the disabled ones, whether or not the selected one is disabled itself; the first one that can be picked for a step forward and the last one for a step back where no
   /// option is selected. Nothing where there is no option that can be picked.
   private func stepSelection(_ delta: Int, in options: [TaggedOption]) {
     let enabled = options.indices.filter { !options[$0].isDisabled }
     guard !enabled.isEmpty else { return }
     let current = selectedIndex(in: options)
     let target: Int
-    if let current, let position = enabled.firstIndex(of: current) {
-      target = enabled[(position + delta + enabled.count) % enabled.count]
+    if let current {
+      target =
+        delta > 0
+        ? enabled.first { $0 > current } ?? enabled[0]
+        : enabled.last { $0 < current } ?? enabled[enabled.count - 1]
     } else {
       target = delta > 0 ? enabled[0] : enabled[enabled.count - 1]
     }
@@ -591,6 +573,8 @@ struct InlinePickerList: View {
   var onSelect: @MainActor (Int) -> Void
 
   @State private var highlightedIndex: Int?
+  /// No scroll view clips the rows shown in place, so that its frame stays unknown.
+  @State private var viewport = ListViewport()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -600,7 +584,9 @@ struct InlinePickerList: View {
           options: options,
           selectedIndex: selectedIndex,
           highlightedIndex: $highlightedIndex,
-          onSelect: onSelect
+          onSelect: onSelect,
+          viewport: viewport,
+          clearsHighlightOnExit: true
         )
         .disabled(options[index].isDisabled)
       }
@@ -624,6 +610,7 @@ struct PickerMenuList: View, PresentationChromeView {
 
   @Environment(\.self) private var environment
   @State private var highlightedIndex: Int?
+  @State private var viewport = ListViewport()
 
   init(
     options: [TaggedOption],
@@ -657,13 +644,15 @@ struct PickerMenuList: View, PresentationChromeView {
               options: options,
               selectedIndex: selectedIndex,
               highlightedIndex: $highlightedIndex,
-              onSelect: onSelect
+              onSelect: onSelect,
+              viewport: viewport
             )
             .disabled(options[index].isDisabled)
           }
         }
         .padding(.vertical, PickerMenuMetrics.listVerticalInset)
       }
+      .onGeometryChange(for: Rect.self, of: { $0.frame(in: .global) }) { viewport.frame = $0 }
     }
   }
 }
@@ -678,6 +667,10 @@ struct PickerMenuRow: CustomPrimitiveView {
   var selectedIndex: Int?
   var highlightedIndex: Binding<Int?>
   var onSelect: @MainActor (Int) -> Void
+  var viewport: ListViewport
+  /// Whether the highlight goes as the pointer leaves the row: in the `.inline` style, whose rows are focusable beside
+  /// one another. An open list keeps it.
+  var clearsHighlightOnExit = false
 
   private var option: TaggedOption {
     guard options.indices.contains(index) else {
@@ -756,6 +749,11 @@ struct PickerMenuRow: CustomPrimitiveView {
     switch action {
     case .hoverEntered, .pressed(_, .primary, _, _):
       highlightedIndex.wrappedValue = index
+    case .hoverExited:
+      // Left highlighted, the row the pointer was on would be the one Space or Return picks from another.
+      if clearsHighlightOnExit, highlightedIndex.wrappedValue == index {
+        highlightedIndex.wrappedValue = nil
+      }
     case .dragged(_, .primary, let position, _):
       highlightedIndex.wrappedValue = enabledRow(at: position, around: frame)
     case .released(_, .primary, let position, let isInside):
@@ -803,8 +801,10 @@ struct PickerMenuRow: CustomPrimitiveView {
       height: PickerMenuMetrics.listVerticalInset * 2 + Double(options.count) * frame.height)
   }
 
-  /// The option that can be picked whose row holds `position` in the list this `frame` is a row of, or `nil`.
+  /// The option that can be picked whose row holds `position` in the list this `frame` is a row of, or `nil`, as where
+  /// the list does not show `position`.
   private func enabledRow(at position: Point, around frame: Rect) -> Int? {
+    guard viewport.shows(position) else { return nil }
     let rects = PickerMenuMetrics.rowRects(count: options.count, in: listFrame(for: frame))
     return zip(rects, options.indices).first {
       $0.contains(position) && !options[$1].isDisabled
@@ -823,7 +823,7 @@ struct PickerMenuRow: CustomPrimitiveView {
       isSelected: selectedIndex == index,
       isHighlighted: highlightedIndex.wrappedValue == index,
       isPressed: interaction.isPressed,
-      isDisabled: option.isDisabled,
+      isDisabled: option.isDisabled || interaction.isDisabled,
       metrics: theme.metrics(for: environment.controlSize),
       highlightCornerRadius: theme.radii.control(for: environment.controlSize),
       frame: frame,

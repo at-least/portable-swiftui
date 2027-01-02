@@ -304,7 +304,6 @@ struct Wave5AComponentsTests {
     #expect(center(of: icon.info.bounds).y == center(of: title.info.bounds).y)
     #expect(labels(in: mounted.tree) == ["", "star", "Star"])
     #expect(texts(in: mounted.ops) == ["Star"])
-    // The same from a title and an icon of any views.
     // The same from a title and an icon of any views: the icon is a 10 pt circle here.
     let views = render(
       Label {
@@ -1262,7 +1261,7 @@ struct Wave5AComponentsTests {
           guard case .rotate(let degrees) = tick[2],
             case .fillRoundedRect(_, _, let color) = tick[3]
           else {
-            Issue.record("\(scheme): a tick is not turned and filled")
+            Issue.record("\(scheme): a tick is not turned and filled: \(tick[2]), \(tick[3])")
             continue
           }
           #expect(tick[4] == .restore, Comment(rawValue: scheme))
@@ -1318,7 +1317,7 @@ struct Wave5AComponentsTests {
         label: "Sync", value: .indeterminate(phase: 0), frame: frame, theme: theme
       ).drawOps
       guard case .fillRoundedRect(let rect, let cornerRadius, _) = ops[3] else {
-        Issue.record("\(scheme): the first tick is not a rounded rect")
+        Issue.record("\(scheme): the first tick is not a rounded rect: \(ops[3])")
         continue
       }
       #expect(rect == Rect(x: -1, y: -9, width: 2, height: 5), Comment(rawValue: scheme))
@@ -1613,4 +1612,72 @@ private struct ActionsMenu: View {
 private final class MenuLog {
   var duplicates = 0
   var locked = 0
+}
+
+extension Wave5AComponentsTests {
+  @Test func `a segmented control with every segment disabled leaves an out of range selection`() {
+    var selected = -1
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      SegmentedControl(
+        segments: ["A", "B"],
+        selectedIndex: Binding(get: { selected }, set: { selected = $0 }),
+        disabledSegments: [0, 1]))
+    _ = graph.render(surface: surface, in: Size(width: 240, height: 40))
+    _ = graph.sendKey(surface: surface, .tab)
+    for key in [PrimitiveKey.left, .right] {
+      _ = graph.sendKey(surface: surface, key)
+      #expect(selected == -1)
+    }
+  }
+
+  @Test func `a spinner in an empty frame draws no ticks`() {
+    let ops = SequoiaProgressRenderer().renderCircular(
+      label: "Sync", value: .indeterminate(phase: 0),
+      frame: Rect(x: 0, y: 0, width: 0, height: 0), theme: .light
+    ).drawOps
+    #expect(ops.isEmpty)
+  }
+
+  @Test func `a switch and a checkbox on in an inactive window take the border of the off ones`() {
+    for theme in [SequoiaTheme.light, .dark] {
+      for style in SequoiaToggleStyle.allCases {
+        func borders(isOn: Bool, active: Bool) -> [DrawOp] {
+          var state = ControlState.normal
+          state.appearsActive = active
+          return SequoiaToggleRenderer().render(
+            label: "", isOn: isOn, style: style, state: state,
+            frame: Rect(x: 0, y: 0, width: 40, height: 20), theme: theme,
+            textMeasurer: FixedWidthTextMeasurer()
+          ).drawOps.filter {
+            guard case .innerBorder = $0 else { return false }
+            return true
+          }
+        }
+        func stops(_ ops: [DrawOp]) -> [GradientStop] {
+          guard case .innerBorder(_, _, _, _, let stops) = ops.first else { return [] }
+          return stops
+        }
+        let off = stops(borders(isOn: false, active: false))
+        #expect(!off.isEmpty)
+        #expect(stops(borders(isOn: true, active: false)) == off, "\(theme.colorScheme) \(style)")
+      }
+    }
+  }
+
+  @Test func `a link button narrower than its title underlines no further than the title's room`() {
+    let frame = Rect(x: 0, y: 0, width: 40, height: 22)
+    var state = ControlState.normal
+    state.isHovered = true
+    let ops = SequoiaButtonRenderer().render(
+      title: "A very long link title", style: .link, state: state, frame: frame,
+      theme: .light, textMeasurer: FixedWidthTextMeasurer()
+    ).drawOps
+    let padding = SequoiaTheme.light.metrics(for: .regular).buttonHorizontalPadding
+    let underlines = ops.compactMap { op -> Rect? in
+      guard case .fillRect(let rect, _) = op, rect.height == 1 else { return nil }
+      return rect
+    }
+    #expect(underlines.map(\.width) == [frame.width - padding * 2])
+  }
 }

@@ -13,7 +13,9 @@ public import PortableSwiftUI
 /// A label that is one `Text` is drawn by `SequoiaButtonRenderer` as the button's title, and the button is as wide as
 /// that title and a button's padding. A label of any other view, or of several, is laid out in a row centered on the
 /// button's middle, its views `buttonLabelSpacing` apart, with a button's horizontal padding on either side and at
-/// least a button's height, with the button's chrome drawn behind it by `ButtonChrome`.
+/// least a button's height, with the button's chrome drawn behind it by `ButtonChrome`. Its views take the color the
+/// look titles a button in, as `sequoiaButtonLabelColor(look:role:environment:)` says, and the button is named for
+/// assistive technology as `sequoiaButtonLabelName(_:)` says.
 @MainActor
 public struct Button<Label: View>: View {
   public var role: ButtonRole?
@@ -49,12 +51,64 @@ public struct Button<Label: View>: View {
       TitleButton(title: text.content, role: role, look: look, action: action)
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
+      let labelColor = sequoiaButtonLabelColor(look: look, role: role, environment: environment)
       HStack(alignment: .center, spacing: buttonLabelSpacing) { label }
+        .foregroundStyle(labelColor ?? environment.foregroundStyle)
         .padding(.horizontal, metrics.buttonHorizontalPadding)
         .frame(minHeight: metrics.buttonHeight)
-        .background { ButtonChrome(role: role, look: look, action: action) }
+        .background {
+          ButtonChrome(
+            role: role, look: look, action: action,
+            accessibilityLabel: sequoiaButtonLabelName(label))
+        }
     }
   }
+}
+
+/// The color the views of a label of other than one `Text` are drawn in, in a button of `look` and `role`: the one a
+/// title is drawn in there, or `nil` where that is the primary label color and the views keep the one they inherit.
+@MainActor
+func sequoiaButtonLabelColor(
+  look: SequoiaButtonStyle, role: ButtonRole?, environment: EnvironmentValues
+) -> Color? {
+  let theme = resolvedSequoiaTheme(in: environment)
+  let color = SequoiaButtonRenderer.textColor(
+    for: look, role: role,
+    state: ControlState(
+      isDisabled: !environment.isEnabled, appearsActive: environment.appearsActive),
+    theme: theme)
+  return color == theme.colors.labelPrimary ? nil : color
+}
+
+/// The name of a button behind `label`, a label of other than one `Text`: the one `Text` or accessibility label it
+/// holds, and empty where it holds none or several, whose views then say their own. It reads the label by value, as
+/// `wrappingChildren(of:)` does, and a `Label` by its title: the `body` of a view is not read, as one that reads the
+/// environment traps outside the graph, so that a view of one's own names nothing here.
+@MainActor
+func sequoiaButtonLabelName(_ label: any View) -> String {
+  let names = labelNames(in: label)
+  return names.count == 1 ? names[0] : ""
+}
+
+/// The names in `view`, in order: an accessibility label stands for every `Text` inside the view it is set on.
+@MainActor
+private func labelNames(in view: any View) -> [String] {
+  if let text = view as? Text { return [text.content] }
+  if let titled = view as? any TitledView { return labelNames(in: titled.titleView) }
+  if let label = (view as? any OptionAccessibilityLabelling)?.optionAccessibilityLabel {
+    return [label]
+  }
+  return wrappingChildren(of: view).flatMap { labelNames(in: $0) }
+}
+
+/// A view named by its title, which `labelNames(in:)` reads in place of its `body`.
+@MainActor
+private protocol TitledView {
+  var titleView: any View { get }
+}
+
+extension Label: TitledView {
+  fileprivate var titleView: any View { title }
 }
 
 /// Between two views of a `Button`'s label of any other view than one `Text`, as a symbol and its title are: the value
@@ -228,7 +282,7 @@ struct StyledButton<Label: View>: View {
       ButtonPressSurface(
         isPressed: $isPressed,
         action: action,
-        accessibilityLabel: (label as? Text)?.content ?? "")
+        accessibilityLabel: sequoiaButtonLabelName(label))
     }
   }
 }
@@ -410,6 +464,7 @@ struct ButtonChrome: CustomPrimitiveView {
   /// The built-in look the chrome is drawn in, which the style of the environment names.
   var look: SequoiaButtonStyle
   var action: @MainActor () -> Void
+  var accessibilityLabel: String
 
   var isFocusable: Bool { true }
 
@@ -436,7 +491,10 @@ struct ButtonChrome: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    render(frame: frame, environment: environment, interaction: interaction).accessibility
+    var info = render(frame: frame, environment: environment, interaction: interaction)
+      .accessibility
+    info.label = accessibilityLabel
+    return info
   }
 
   func handlePointer(_ action: PointerAction, in frame: Rect) {

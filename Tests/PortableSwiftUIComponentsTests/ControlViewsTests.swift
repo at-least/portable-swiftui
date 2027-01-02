@@ -1,3 +1,4 @@
+import Observation
 import PortableSwiftUI
 import PortableSwiftUIComponents
 import Testing
@@ -786,5 +787,76 @@ struct ControlViewsTests {
       return false
     }
     #expect(hasVectorCheckmark)
+  }
+}
+
+/// A switch's state, observed so that a change reconciles the toggle bound to it.
+@Observable
+@MainActor
+private final class ThumbModel {
+  var isOn = false
+}
+
+/// The left edge of the switch's knob, which alone of a toggle casts a shadow.
+private func knobX(in ops: [DrawOp]) -> Double? {
+  for op in ops {
+    if case .blurShadow(let rect, _, _, _, _, _, _) = op { return rect.x }
+  }
+  return nil
+}
+
+extension ControlViewsTests {
+  @Test func `a switch bound to a value nothing observes draws its thumb at the end isOn names`()
+    throws
+  {
+    for titled in [true, false] {
+      var isOn = false
+      let binding = Binding(get: { isOn }, set: { isOn = $0 })
+      let graph = ViewGraph()
+      let surface = graph.addSurface(
+        Group {
+          if titled {
+            Toggle("Auto Save", isOn: binding)
+          } else {
+            Toggle(isOn: binding) { EmptyView() }
+          }
+        }.toggleStyle(.switch))
+      let size = Size(width: 240, height: 40)
+      let off = try #require(knobX(in: graph.render(surface: surface, in: size)))
+
+      #expect(graph.sendKey(surface: surface, .tab))
+      #expect(graph.sendKey(surface: surface, .space))
+      #expect(isOn)
+      let on = try #require(knobX(in: graph.render(surface: surface, in: size)))
+      #expect(on > off, "titled: \(titled)")
+
+      #expect(graph.sendKey(surface: surface, .enter))
+      #expect(!isOn)
+      #expect(knobX(in: graph.render(surface: surface, in: size)) == off, "titled: \(titled)")
+    }
+  }
+
+  @Test func `a reconcile while the thumb slides does not start the slide over`() throws {
+    let model = ThumbModel()
+    func toggle() -> some View {
+      Toggle("Auto Save", isOn: Bindable(model).isOn).toggleStyle(.switch)
+    }
+    let graph = ViewGraph()
+    let surface = graph.addSurface(toggle())
+    let size = Size(width: 240, height: 40)
+    let off = try #require(knobX(in: graph.render(surface: surface, in: size)))
+    model.isOn = true
+    _ = graph.render(surface: surface, in: size)
+    #expect(graph.tickAnimations(surface: surface, at: 0))
+    #expect(graph.tickAnimations(surface: surface, at: 0.125))
+    let early = try #require(knobX(in: graph.render(surface: surface, in: size)))
+
+    graph.updateSurface(surface, with: toggle())
+    #expect(graph.render(surface: surface, in: size).isEmpty == false)
+    #expect(graph.tickAnimations(surface: surface, at: 0.25))
+    let later = try #require(knobX(in: graph.render(surface: surface, in: size)))
+    let travelled = (early - off) / ToggleThumbAnimation.animation.evaluate(elapsed: 0.125).progress
+    let expected = off + travelled * ToggleThumbAnimation.animation.evaluate(elapsed: 0.25).progress
+    #expect(abs(later - expected) < 1e-9)
   }
 }

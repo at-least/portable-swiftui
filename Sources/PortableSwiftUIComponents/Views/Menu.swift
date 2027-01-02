@@ -180,7 +180,7 @@ enum MenuContentReader {
           + "in a menu, as a menu reads its items by value and a tagged view is an option of a Picker; write the "
           + "Buttons one by one, in a Group or in the body of a view of their own")
     default:
-      if content is any ContentWrappingView || content is any AnyContentWrappingView
+      if content is any ContentWrappingView || content is AnyView
         || content is any StructuralContentView
       {
         for child in wrappingChildren(of: content) {
@@ -373,6 +373,8 @@ struct MenuTrigger: CustomPrimitiveView {
   var isPresented: Binding<Bool>
   var highlightedIndex: Binding<Int?>
   var firstEnabledIndex: Int?
+  /// The name of a button behind a label of any other view; a titled one is named by its title.
+  var labelOfOtherViews = ""
 
   var isFocusable: Bool { true }
 
@@ -383,7 +385,7 @@ struct MenuTrigger: CustomPrimitiveView {
   ) -> Size {
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
-    guard let title, !title.isEmpty else {
+    guard let title else {
       return proposal.replacingUnspecifiedDimensions(
         by: Size(width: 0, height: metrics.buttonHeight))
     }
@@ -437,6 +439,7 @@ struct MenuTrigger: CustomPrimitiveView {
     var info = render(
       frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
     ).accessibility
+    if title == nil { info.label = labelOfOtherViews }
     info.value = isPresented.wrappedValue ? "expanded" : "collapsed"
     return info
   }
@@ -479,9 +482,14 @@ struct MenuTrigger: CustomPrimitiveView {
       textMeasurer: textMeasurer)
     guard environment.showsMenuIndicator else { return button }
     let metrics = theme.metrics(for: environment.controlSize)
-    let chevronColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.accent
+    let isOnAccent =
+      Self.look(for: environment, builtIn: look) == .borderedProminent && state.appearsActive
+    let chevronColor =
+      state.isDisabled
+      ? theme.colors.labelDisabled : isOnAccent ? theme.colors.labelOnAccent : theme.colors.accent
     let indicator = SequoiaGlyphs.chevron(
-      in: PickerMenuRenderer.chevronBox(in: frame, horizontalPadding: metrics.horizontalPadding),
+      in: PickerMenuRenderer.chevronBox(
+        in: frame, horizontalPadding: metrics.buttonHorizontalPadding),
       direction: .down,
       color: chevronColor,
       thickness: PickerMenuMetrics.chevronThickness)
@@ -520,7 +528,7 @@ struct StyledMenuTrigger<Label: View>: View {
         isPresented: isPresented,
         highlightedIndex: highlightedIndex,
         firstEnabledIndex: firstEnabledIndex,
-        accessibilityLabel: (label as? Text)?.content ?? "")
+        accessibilityLabel: sequoiaButtonLabelName(label))
     }
   }
 }
@@ -528,8 +536,8 @@ struct StyledMenuTrigger<Label: View>: View {
 /// What takes the pointer, the keys and the accessibility of the button of a `Menu` of a style of its own, behind the
 /// style's views: it draws nothing but the focus ring a `SequoiaButtonStyle` button draws around itself while it has
 /// the keyboard focus, is as large as the style's views, and opens the menu on a click, and on Space or Return with
-/// its first item highlighted, as `MenuTrigger` does. It is a button to assistive technology, named by the label where
-/// that is one `Text`, whose value is "expanded" while the menu is presented and "collapsed" else.
+/// its first item highlighted, as `MenuTrigger` does. It is a button to assistive technology, named as
+/// `sequoiaButtonLabelName(_:)` says, whose value is "expanded" while the menu is presented and "collapsed" else.
 @MainActor
 struct MenuPressSurface: CustomPrimitiveView {
   var isPresented: Binding<Bool>
@@ -700,6 +708,8 @@ public struct MenuList: View, PresentationChromeView {
   public var highlightedIndex: Binding<Int?>
   public var isPresented: Binding<Bool>
 
+  @State private var viewport = ListViewport()
+
   public init(entries: [MenuEntry], highlightedIndex: Binding<Int?>, isPresented: Binding<Bool>) {
     self.entries = entries
     self.highlightedIndex = highlightedIndex
@@ -723,7 +733,8 @@ public struct MenuList: View, PresentationChromeView {
               index: index,
               entries: entries,
               highlightedIndex: highlightedIndex,
-              isPresented: isPresented
+              isPresented: isPresented,
+              viewport: viewport
             )
             // A separator is disabled too, so that it takes no pointer: hovering it leaves the highlight where it is.
             .disabled(entries[index].item?.isDisabled ?? true)
@@ -731,8 +742,19 @@ public struct MenuList: View, PresentationChromeView {
         }
         .padding(.vertical, MenuMetrics.verticalPadding)
       }
+      .onGeometryChange(for: Rect.self, of: { $0.frame(in: .global) }) { viewport.frame = $0 }
     }
   }
+}
+
+/// Where the scroll view of an open list is on the surface, which its rows ask before they pick by a drag: the rows
+/// scrolled out of it are not shown, and a release there picks nothing. A reference, so that writing it marks nothing.
+@MainActor
+final class ListViewport {
+  var frame: Rect?
+
+  /// Whether the list shows `position`: anywhere before the scroll view's frame is known.
+  func shows(_ position: Point) -> Bool { frame?.contains(position) ?? true }
 }
 
 /// One row of a `MenuList`: the item at `index` of `entries`, or the separator there. It is as wide as it is proposed,
@@ -745,6 +767,7 @@ struct MenuEntryRow: CustomPrimitiveView {
   var entries: [MenuEntry]
   var highlightedIndex: Binding<Int?>
   var isPresented: Binding<Bool>
+  var viewport: ListViewport
 
   private var entry: MenuEntry {
     guard entries.indices.contains(index) else {
@@ -865,10 +888,11 @@ struct MenuEntryRow: CustomPrimitiveView {
     case .hoverEntered, .pressed(_, .primary, _, _):
       highlightedIndex.wrappedValue = index
     case .dragged(_, .primary, let position, _):
-      highlightedIndex.wrappedValue = enabledItemIndex(
-        at: position, in: listFrame(for: frame), rowHeight: frame.height)
+      highlightedIndex.wrappedValue =
+        viewport.shows(position)
+        ? enabledItemIndex(at: position, in: listFrame(for: frame), rowHeight: frame.height) : nil
     case .released(_, .primary, let position, let isInside):
-      if !isInside,
+      if !isInside, viewport.shows(position),
         let target = enabledItemIndex(
           at: position, in: listFrame(for: frame), rowHeight: frame.height)
       {
@@ -987,7 +1011,8 @@ struct MenuEntryRow: CustomPrimitiveView {
 ///
 /// The button takes the `buttonStyle(_:)` around it: under one of the built-in styles it is drawn as the paragraph
 /// above says, with that style's look; under a style of your own, a `ButtonStyle`, the style makes the button as it
-/// makes a `Button`'s, told pressed while the menu is presented, and the frame behind its views opens the menu.
+/// makes a `Button`'s, told pressed while the menu is presented, and the frame behind its views opens the menu; a
+/// `.borderlessButton` menu is a borderless button under any of them.
 @MainActor
 public struct Menu<Label: View, Content: View>: View {
   public var content: Content
@@ -1014,7 +1039,10 @@ public struct Menu<Label: View, Content: View>: View {
   @ViewBuilder
   private func trigger(for entries: [MenuEntry]) -> some View {
     let firstEnabledIndex = MenuEntryRow.enabledItemIndices(in: entries).first
-    if let look = (buttonStyle as? any SequoiaBuiltinButtonStyle)?.look {
+    let builtInLook = (buttonStyle as? any SequoiaBuiltinButtonStyle)?.look
+    // A `.borderlessButton` menu is a borderless button under a style of one's own too.
+    let isBorderless = environment.menuStyle == .borderlessButton
+    if let look = isBorderless ? .borderless : builtInLook {
       builtInTrigger(look: look, firstEnabledIndex: firstEnabledIndex)
     } else {
       StyledMenuTrigger(
@@ -1043,7 +1071,9 @@ public struct Menu<Label: View, Content: View>: View {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
       // The indicator, where there is one, is drawn by the chrome behind the label, in the room left after it.
       let indicatorWidth = environment.showsMenuIndicator ? PickerMenuMetrics.checkColumnWidth : 0
+      let labelColor = sequoiaButtonLabelColor(look: look, role: nil, environment: environment)
       label
+        .foregroundStyle(labelColor ?? environment.foregroundStyle)
         .padding(
           EdgeInsets(
             top: 0,
@@ -1058,7 +1088,8 @@ public struct Menu<Label: View, Content: View>: View {
             look: look,
             isPresented: $isPresented,
             highlightedIndex: $highlightedIndex,
-            firstEnabledIndex: firstEnabledIndex
+            firstEnabledIndex: firstEnabledIndex,
+            labelOfOtherViews: sequoiaButtonLabelName(label)
           )
         }
     }

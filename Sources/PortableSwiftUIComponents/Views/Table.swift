@@ -102,7 +102,7 @@ extension Sequence {
 
 /// How wide a column of a `Table` is. A `.fixed` column is always that wide. A `.range` column starts at `ideal`, or
 /// at `min` where there is no ideal, and takes a share of the width the other columns leave, never below `min` and
-/// never above `max`; a `nil` `min` is 0 and a `nil` `max` is unlimited. A column that sets no width is a `.range`
+/// never above `max`; a `nil` `min` is 0 and a `max` that is `nil` or `.infinity` is unlimited. A column that sets no width is a `.range`
 /// with nothing set, starting at 0.
 public enum TableColumnWidth: Hashable, Sendable {
   case fixed(Double)
@@ -122,7 +122,7 @@ extension TableColumnWidth {
   var maximum: Double {
     switch self {
     case .fixed(let width): return Self.checked(width)
-    case .range(_, _, let max): return max.map(Self.checked) ?? .infinity
+    case .range(_, _, let max): return Self.checkedMaximum(max)
     }
   }
 
@@ -134,10 +134,16 @@ extension TableColumnWidth {
       return Self.checked(width)
     case .range(let min, let ideal, let max):
       let lower = Self.checked(min ?? 0)
-      let upper = max.map(Self.checked) ?? .infinity
+      let upper = Self.checkedMaximum(max)
       let start = Self.checked(ideal ?? lower)
       return Swift.min(upper, Swift.max(lower, start))
     }
+  }
+
+  /// The maximum of a `.range`: `.infinity`, unlimited, where `max` is `nil` or `.infinity`, else `checked(max)`.
+  private static func checkedMaximum(_ max: Double?) -> Double {
+    guard let max, max != .infinity else { return .infinity }
+    return checked(max)
   }
 
   /// `width` as a width of a column, which is finite and not negative, or the program ends saying so.
@@ -214,7 +220,8 @@ extension TableColumnWidth {
 ///
 /// A column made with `value:` shows the property's string in each cell and is sortable by it: clicking its header
 /// sorts the table by that property, or by the `Comparable` property `sortUsing:` names instead. A column made with a
-/// `content:` closure shows what it builds for a row, a view of any type, and is not sortable. The width is
+/// `content:` closure shows what it builds for a row, a view of any type, and is sortable only where `sortUsing:`
+/// names the property to sort by. The width is
 /// `.range(min: nil, ideal: nil, max: nil)`, sharing what the other columns leave, until `width(_:)` or
 /// `width(min:ideal:max:)` sets it.
 ///
@@ -243,6 +250,45 @@ public struct TableColumn<RowValue, Content: View>: Sendable {
     self.title = title
     self.width = .range(min: nil, ideal: nil, max: nil)
     self.content = { Text($0[keyPath: value]) }
+    self.sortComparator = KeyPathComparator(sortKeyPath)
+  }
+
+  /// Creates a column of `title` showing the string `value` reads in each cell, sortable by the optional `Comparable`
+  /// property `sortKeyPath` reads.
+  public init<SortValue: Comparable & Sendable>(
+    _ title: String,
+    value: any KeyPath<RowValue, String> & Sendable,
+    sortUsing sortKeyPath: any KeyPath<RowValue, SortValue?> & Sendable
+  ) where Content == Text {
+    self.title = title
+    self.width = .range(min: nil, ideal: nil, max: nil)
+    self.content = { Text($0[keyPath: value]) }
+    self.sortComparator = KeyPathComparator(sortKeyPath)
+  }
+
+  /// Creates a column of `title` whose cell for a row is `content(row)`, a view of any type, sortable by the
+  /// `Comparable` property `sortKeyPath` reads.
+  public init<SortValue: Comparable & Sendable>(
+    _ title: String,
+    sortUsing sortKeyPath: any KeyPath<RowValue, SortValue> & Sendable,
+    @ViewBuilder content: @escaping @MainActor (RowValue) -> Content
+  ) {
+    self.title = title
+    self.width = .range(min: nil, ideal: nil, max: nil)
+    self.content = content
+    self.sortComparator = KeyPathComparator(sortKeyPath)
+  }
+
+  /// Creates a column of `title` whose cell for a row is `content(row)`, a view of any type, sortable by the optional
+  /// `Comparable` property `sortKeyPath` reads.
+  public init<SortValue: Comparable & Sendable>(
+    _ title: String,
+    sortUsing sortKeyPath: any KeyPath<RowValue, SortValue?> & Sendable,
+    @ViewBuilder content: @escaping @MainActor (RowValue) -> Content
+  ) {
+    self.title = title
+    self.width = .range(min: nil, ideal: nil, max: nil)
+    self.content = content
     self.sortComparator = KeyPathComparator(sortKeyPath)
   }
 
@@ -510,17 +556,17 @@ struct TableColumnHeader: CustomPrimitiveView {
       let halfWidth = TableMetrics.sortChevronWidth / 2
       let afterTitle = textX + metrics.size.width + TableMetrics.sortChevronGap + halfWidth
       let centerX = Swift.min(frame.maxX - TableMetrics.cellInset - halfWidth, afterTitle)
-      // The chevron's point is its top for one pointing up and its bottom for one pointing down; it is half as tall
-      // as it is wide.
-      let halfHeight = TableMetrics.sortChevronWidth / 4
-      let centerY = frame.y + frame.height / 2
-      let vertexY = sortOrder == .forward ? centerY - halfHeight : centerY + halfHeight
+      let height = TableMetrics.sortChevronWidth / 2
+      let box = Rect(
+        x: centerX - halfWidth, y: frame.y + (frame.height - height) / 2,
+        width: TableMetrics.sortChevronWidth, height: height)
+      let color = theme.colors.labelSecondary
+      let thickness = max(1, TableMetrics.sortChevronWidth / 6)
       ops.append(
-        contentsOf: PickerMenuRenderer.chevron(
-          vertex: Point(x: centerX, y: vertexY),
-          width: TableMetrics.sortChevronWidth,
-          pointsDown: sortOrder == .reverse,
-          color: theme.colors.labelSecondary))
+        contentsOf: sortOrder == .forward
+          ? SequoiaGlyphs.upwardChevron(in: box, color: color, thickness: thickness)
+          : SequoiaGlyphs.chevron(
+            in: box, direction: .down, color: color, thickness: thickness))
     }
     if drawsTrailingDivider {
       ops.append(
@@ -565,12 +611,13 @@ struct TableColumnHeader: CustomPrimitiveView {
 /// `alternatingRowBackgrounds` is not `.hidden`, and a selected row with `TableMetrics.selectedFill`, its text in
 /// `SequoiaColors.labelOnAccent`.
 ///
-/// The columns are given by the `columns` block, a `TableColumn` per column. A column made with `value:` is sortable:
-/// where the table has a `sortOrder:` binding, a click on its header makes the column the primary sort comparator
-/// in `.forward` order, or reverses the order where it already is the primary, keeping the other comparators after
-/// it; the header of the primary sorted column shows a chevron. The table does not sort its rows itself: the app
-/// sorts `data` by the binding, as `data.sorted(using: sortOrder)`, and builds the table from the sorted rows. A
-/// click on the header of a column that is not sortable, or of a table without a `sortOrder:` binding, sorts nothing.
+/// The columns are given by the `columns` block, a `TableColumn` per column. A column made with `value:` or
+/// `sortUsing:` is sortable: where the table has a `sortOrder:` binding, a click on its header makes the column the
+/// primary sort comparator in `.forward` order, or reverses the order where it already is the primary, keeping the
+/// other comparators after it; the header of the primary sorted column shows a chevron. The table does not sort its
+/// rows itself: the app sorts `data` by the binding, as `data.sorted(using: sortOrder)`, and builds the table from the
+/// sorted rows. A click on the header of a column that is not sortable, or of a table without a `sortOrder:` binding,
+/// sorts nothing.
 ///
 /// A click on a row selects it where the table has a `selection:` binding: with `Binding<Value.ID?>` the row becomes
 /// the one selected, and a Command-click on the selected row selects none; with `Binding<Set<Value.ID>>` a click
@@ -591,8 +638,9 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
   @Environment(\.self) private var environment
   @Environment(\.alternatingRowBackgrounds) private var alternatingRowBackgrounds
   @Environment(\.pressedKeyModifiers) private var pressedKeyModifiers
-  /// The row last clicked without Shift, from which a Shift-click extends the selection.
-  @State private var anchorID: Value.ID? = nil
+  /// The row last clicked without Shift, from which a Shift-click extends the selection: its id, and the index it had,
+  /// which tells it from the other rows of that id.
+  @State private var anchor: (id: Value.ID, index: Int)? = nil
 
   /// Creates a table of `data` with the columns of `columns`, selecting nothing.
   public init<Data: RandomAccessCollection>(
@@ -618,6 +666,18 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
     @TableColumnBuilder<Value> columns: () -> [AnyTableColumn<Value>]
   ) where Data.Element == Value {
     self.init(data, singleSelection: nil, setSelection: selection, sortOrder: nil, columns: columns)
+  }
+
+  /// Creates a table of `data` with the columns of `columns`, selecting one row through `selection` and sorting
+  /// through `sortOrder`.
+  public init<Data: RandomAccessCollection>(
+    _ data: Data,
+    selection: Binding<Value.ID?>,
+    sortOrder: Binding<[KeyPathComparator<Value>]>,
+    @TableColumnBuilder<Value> columns: () -> [AnyTableColumn<Value>]
+  ) where Data.Element == Value {
+    self.init(
+      data, singleSelection: selection, setSelection: nil, sortOrder: sortOrder, columns: columns)
   }
 
   /// Creates a table of `data` with the columns of `columns`, selecting rows through `selection` and sorting through
@@ -666,11 +726,7 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
     let showsAlternatingRows = alternatingRowBackgrounds != .hidden
     VStack(spacing: 0) {
       header(theme: theme)
-      List(
-        data, rowHeight: TableMetrics.rowHeight, overscanRows: TableMetrics.overscanRows
-      ) { value in
-        row(value, theme: theme, showsAlternatingRows: showsAlternatingRows)
-      }
+      rowList(theme: theme, showsAlternatingRows: showsAlternatingRows)
     }
     .accessibilityRole(.group)
     .accessibilityLabel("Table")
@@ -711,14 +767,49 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
       onSort: onSort)
   }
 
+  /// A row of `data` with its index there, and which of the rows of its id it is.
+  private struct IndexedRow {
+    struct Key: Hashable, Sendable {
+      var id: Value.ID
+      var occurrence: Int
+    }
+
+    var index: Int
+    var key: Key
+    var value: Value
+  }
+
+  /// The list of the rows, numbered in one pass each time the table is evaluated, so that no row has to look itself
+  /// up. The list knows a row by its id, as `scrollTo` asks for it; only where ids repeat, which the list would take for
+  /// one row, by the id with which of its rows it is, and `scrollTo` then finds none.
+  @ViewBuilder
+  private func rowList(theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
+    var occurrences: [Value.ID: Int] = [:]
+    let rows = data.enumerated().map { index, value in
+      let occurrence = occurrences[value.id, default: 0]
+      occurrences[value.id] = occurrence + 1
+      return IndexedRow(
+        index: index, key: IndexedRow.Key(id: value.id, occurrence: occurrence), value: value)
+    }
+    let content = { (item: IndexedRow) in
+      row(item.value, at: item.index, theme: theme, showsAlternatingRows: showsAlternatingRows)
+    }
+    if occurrences.count == rows.count {
+      List(
+        rows, id: \.value.id, rowHeight: TableMetrics.rowHeight,
+        overscanRows: TableMetrics.overscanRows, rowContent: content)
+    } else {
+      List(
+        rows, id: \.key, rowHeight: TableMetrics.rowHeight,
+        overscanRows: TableMetrics.overscanRows, rowContent: content)
+    }
+  }
+
   /// One row: its cells on `TableColumnsLayout`, on the row's fill, clipped to its height, a group named for its
   /// index that selects the row when clicked.
-  private func row(_ value: Value, theme: SequoiaTheme, showsAlternatingRows: Bool) -> some View {
-    guard let index = indexOf(value.id) else {
-      fatalError(
-        "PortableSwiftUIComponents: a Table laid out a row whose id is not among the rows it was built from; "
-          + "the data of a Table does not change under it, as a new data makes a new Table.")
-    }
+  private func row(
+    _ value: Value, at index: Int, theme: SequoiaTheme, showsAlternatingRows: Bool
+  ) -> some View {
     let isSelected = isSelected(value.id)
     let fill = rowFill(
       index: index, isSelected: isSelected, theme: theme, showsAlternatingRows: showsAlternatingRows
@@ -770,7 +861,7 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
     if let singleSelection {
       let deselects = pressedKeyModifiers.contains(.command) && singleSelection.wrappedValue == id
       singleSelection.wrappedValue = deselects ? nil : id
-      anchorID = id
+      anchor = (id, index)
       return
     }
     guard let setSelection else { return }
@@ -786,10 +877,10 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
       } else {
         selection.insert(id)
       }
-      anchorID = id
+      anchor = (id, index)
     } else {
       selection = [id]
-      anchorID = id
+      anchor = (id, index)
     }
     setSelection.wrappedValue = selection
   }
@@ -797,8 +888,14 @@ public struct Table<Value: Identifiable>: View where Value.ID: Sendable {
   /// The index a Shift-click extends the selection from: the row last clicked without Shift where it is still in
   /// `data`, else the first selected row.
   private func anchorIndex(in selection: Set<Value.ID>) -> Int? {
-    if let anchorID, let index = indexOf(anchorID) {
-      return index
+    if let anchor {
+      // Where the rows have moved since, the first of that id.
+      if anchor.index < data.count,
+        data[data.index(data.startIndex, offsetBy: anchor.index)].id == anchor.id
+      {
+        return anchor.index
+      }
+      if let index = indexOf(anchor.id) { return index }
     }
     for (offset, element) in data.enumerated() where selection.contains(element.id) {
       return offset

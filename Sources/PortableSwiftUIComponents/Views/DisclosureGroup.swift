@@ -69,7 +69,7 @@ struct DisclosureGroupRenderer: Sendable {
         x: titleX, y: frame.y, width: max(0, frame.maxX - titleX), height: frame.height)
       let titleMetrics = textMeasurer.measureMetrics(title, style: titleStyle, proposedWidth: nil)
       let titleY =
-        titleRect.y + (titleRect.height + titleMetrics.capHeight) / 2 - titleMetrics.firstBaseline
+        titleRect.y + sequoiaVerticallyCenteredTextY(in: titleRect.height, metrics: titleMetrics)
       ops.append(
         .text(title, titleStyle, at: Point(x: titleRect.x, y: titleY), width: titleRect.width))
     }

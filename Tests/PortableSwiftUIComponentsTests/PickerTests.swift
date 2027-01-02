@@ -794,6 +794,8 @@ struct PickerTests {
     let menu = render(flavorPicker(.menu, selection: SelectionBox("chip").binding))
     #expect(findNode(role: .group, label: "Flavor", value: "Chocolate", in: segmented.tree) != nil)
     #expect(findNode(role: .group, label: "Flavor", value: "Chocolate", in: radio.tree) != nil)
+    let inline = render(flavorPicker(.inline, selection: SelectionBox("chip").binding))
+    #expect(findNode(role: .group, label: "Flavor", value: "Chocolate", in: inline.tree) != nil)
     let button = try #require(popupButton(in: menu.tree))
     #expect(button.info.role == .button)
     #expect(button.info.label == "Flavor")
@@ -805,6 +807,8 @@ struct PickerTests {
     let unmatchedSegmented = render(flavorPicker(.segmented, selection: mint))
     let unmatchedRadio = render(flavorPicker(.radioGroup, selection: mint))
     let unmatchedMenu = render(flavorPicker(.menu, selection: mint))
+    let unmatchedInline = render(flavorPicker(.inline, selection: mint))
+    #expect(findNode(role: .group, label: "Flavor", value: nil, in: unmatchedInline.tree) != nil)
     #expect(findNode(role: .group, label: "Flavor", value: nil, in: unmatchedSegmented.tree) != nil)
     #expect(findNode(role: .group, label: "Flavor", value: nil, in: unmatchedRadio.tree) != nil)
     #expect(popupButton(in: unmatchedMenu.tree)?.info.value == nil)
@@ -1343,4 +1347,96 @@ private func isText(_ op: DrawOp, titled string: String) -> Bool {
 private func containsSlice(_ slice: [DrawOp], in ops: [DrawOp]) -> Bool {
   guard slice.count <= ops.count else { return false }
   return (0...(ops.count - slice.count)).contains { Array(ops[$0..<($0 + slice.count)]) == slice }
+}
+
+/// Options of which the second cannot be picked.
+@MainActor
+private func fourOptions() -> some View {
+  Group {
+    Text("One").tag("1")
+    Text("Two").tag("2").disabled(true)
+    Text("Three").tag("3")
+    Text("Four").tag("4")
+  }
+}
+
+extension PickerTests {
+  @Test func `an inline picker is named for its label, shown or hidden`() {
+    for hidden in [false, true] {
+      let picker = flavorPicker(.inline, selection: SelectionBox("chip").binding)
+      let mounted =
+        hidden ? render(picker.labelsHidden()) : render(picker)
+      #expect(
+        findNode(role: .group, label: "Flavor", value: "Chocolate", in: mounted.tree) != nil,
+        "hidden: \(hidden)")
+    }
+  }
+
+  @Test func `a disabled inline picker draws its rows disabled and offers no action`() throws {
+    let mounted = render(
+      flavorPicker(.inline, selection: SelectionBox("chip").binding).disabled(true))
+    for title in flavorTitles {
+      let row = try #require(findNode(role: .button, label: title, in: mounted.tree))
+      #expect(row.info.actions.isEmpty)
+      #expect(colors(of: title, in: mounted.ops) == [SequoiaTheme.light.colors.labelDisabled])
+    }
+  }
+
+  @Test func `a key picks the focused inline row once the pointer has left the row it hovered`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    var mounted = render(flavorPicker(.inline, selection: selection.binding))
+    let row = try #require(findNode(role: .button, label: "Strawberry", in: mounted.tree))
+    #expect(mounted.key(.tab))
+    mounted.move(to: center(of: row.info.bounds))
+    mounted.move(to: Point(x: 1, y: pickerSize.height - 1))
+    #expect(squircles(of: SequoiaTheme.light.colors.accent, in: mounted.ops).isEmpty)
+    #expect(mounted.key(.space))
+    #expect(selection.value == "chip")
+  }
+
+  @Test func `the open list of a picker keeps its highlight once the pointer leaves a row`() throws
+  {
+    let selection = SelectionBox("chip")
+    var mounted = render(flavorPicker(.menu, selection: selection.binding))
+    let button = try #require(findNode(role: .button, label: "Flavor", in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    _ = mounted.readTree()
+    #expect(mounted.key(.tab))
+    let row = try #require(findNode(role: .button, label: "Strawberry", in: mounted.readTree()))
+    mounted.move(to: center(of: row.info.bounds))
+    mounted.move(to: Point(x: 1, y: pickerSize.height - 1))
+    #expect(mounted.key(.enter))
+    #expect(selection.value == "berry")
+  }
+
+  @Test func `stepping from a selected disabled option goes to its neighbors`() {
+    for (key, expected) in [(PrimitiveKey.down, "3"), (.up, "1")] {
+      let selection = SelectionBox("2")
+      let mounted = render(
+        Picker("Number", selection: selection.binding, content: fourOptions).pickerStyle(.menu))
+      #expect(mounted.key(.tab))
+      #expect(mounted.key(key))
+      #expect(selection.value == expected)
+    }
+  }
+
+  @Test func `a release below a scrolled list picks no row the list does not show`() throws {
+    let selection = SelectionBox(0)
+    var mounted = render(
+      Picker("Number", selection: selection.binding) {
+        ForEach(0..<40) { Text("N\($0)").tag($0) }
+      }.pickerStyle(.menu))
+    let button = try #require(findNode(role: .button, label: "Number", in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let list = try #require(openList(in: mounted.tree))
+    let first = try #require(findNode(role: .button, label: "N0", in: mounted.tree))
+    mounted.press(at: center(of: first.info.bounds))
+    // Over where an unclipped list would have a row, outside the part of the list that shows.
+    let outside = Point(x: center(of: first.info.bounds).x, y: list.info.bounds.maxY + 4)
+    mounted.rawUp(at: outside, timestamp: 0.2)
+    #expect(selection.value == 0)
+    #expect(openList(in: mounted.readTree()) != nil)
+  }
 }

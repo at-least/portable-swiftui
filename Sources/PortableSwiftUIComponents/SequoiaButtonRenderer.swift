@@ -116,13 +116,14 @@ public struct SequoiaButtonRenderer: Sendable {
         bezelRect.y + sequoiaVerticallyCenteredTextY(in: bezelRect.height, metrics: textMetrics)
       ops.append(.text(title, textStyle, at: Point(x: textX, y: textY), width: textWidth))
       if look.showsUnderline {
-        // A link's underline: a 1 pt line in the title's own color, 1 pt under its baseline, as wide as the title is.
+        // A link's underline: a 1 pt line in the title's own color, 1 pt under its baseline, as wide as the title is, no wider than
+        // the room the button has for it.
         ops.append(
           .fillRect(
             Rect(
               x: textX,
               y: textY + textMetrics.firstBaseline + Self.linkUnderlineGap,
-              width: textMetrics.size.width,
+              width: min(textMetrics.size.width, textWidth),
               height: Self.linkUnderlineWidth),
             look.textColor))
       }
@@ -255,6 +256,13 @@ public struct SequoiaButtonRenderer: Sendable {
   /// The 1 pt line under a link's title, 1 pt under its baseline. Not measured: a design value.
   private static let linkUnderlineGap: Double = 1
   private static let linkUnderlineWidth: Double = 1
+
+  /// The color a button of `style` and `role` titles itself in, in `state`.
+  static func textColor(
+    for style: SequoiaButtonStyle, role: ButtonRole?, state: ControlState, theme: SequoiaTheme
+  ) -> Color {
+    look(for: style, role: role, state: state, theme: theme).textColor
+  }
 
   private static func look(
     for style: SequoiaButtonStyle,
