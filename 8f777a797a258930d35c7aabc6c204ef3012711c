@@ -1,0 +1,59 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53263386285
+-- Linux
+package: components failed after 5s: all it printed: /home/runner/.cache/one-gate/failures/gate-3272_18327b31ed5167-8449b4e4/portable-swiftui-2027-01-02-070817-E52E.txt
+package: stage-0-probes failed after 32s: all it printed: /home/runner/.cache/one-gate/failures/gate-3272_18327b31ed5167-8449b4e4/portable-swiftui-2027-01-02-070924-2CDE.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+80] {Default Queue} wl_seat#7.name("seat0")
+[3989962.683] {Default Queue} wl_seat#7.capabilities(0)
+[3989962.691] {Default Queue} discarded wl_output#15.geometry(0, 0, 0, 0, 0, "Unknown", "Unknown", 0)
+[3989962.694] {Default Queue} discarded wl_output#15.mode(1, 1280, 720, 0)
+[3989962.696] {Default Queue} discarded wl_output#15.scale(1)
+[3989962.697] {Default Queue} discarded wl_output#15.name("HEADLESS-1")
+[3989962.699] {Default Queue} discarded wl_output#15.description("Headless output 1")
+[3989962.700] {Default Queue} discarded wl_output#15.done()
+[3989962.702] {Default Queue} wl_callback#17.done(1)
+[3990025.355] {Default Queue}  -> wl_display#1.get_registry(new id wl_registry#2)
+[3990026.411] {Default Queue} wl_registry#2.global(1, "wl_shm", 2)
+[3990026.423] {Default Queue} wl_registry#2.global(2, "zcosmic_workspace_manager_v1", 1)
+[3990026.425] {Default Queue} wl_registry#2.global(3, "ext_workspace_manager_v1", 1)
+[3990026.427] {Default Queue} wl_registry#2.global(4, "zwlr_gamma_control_manager_v1", 1)
+[3990026.429] {Default Queue} wl_registry#2.global(5, "zxdg_output_manager_v1", 3)
+[3990026.430] {Default Queue} wl_registry#2.global(6, "zwlr_output_manager_v1", 4)
+[3990026.432] {Default Queue} wl_registry#2.global(7, "wl_compositor", 5)
+[3990026.433] {Default Queue} wl_registry#2.global(8, "wl_subcompositor", 1)
+[3990026.435] {Default Queue} wl_registry#2.global(9, "wl_data_device_manager", 3)
+[3990026.436] {Default Queue} wl_registry#2.global(10, "zwp_primary_selection_device_manager_v1", 1)
+[3990026.438] {Default Queue} wl_registry#2.global(11, "zwp_input_method_manager_v2", 1)
+[3990026.440] {Default Queue} wl_registry#2.global(12, "zwp_text_input_manager_v3", 1)
+[3990026.441] {Default Queue} wl_registry#2.global(13, "wl_seat", 9)
+[3990026.443] {Default Queue} wl_registry#2.global(14, "zwlr_virtual_pointer_manager_v1", 2)
+[3990026.444] {Default Queue} wl_registry#2.global(15, "zwp_virtual_keyboard_manager_v1", 1)
+[3990026.446] {Default Queue} wl_registry#2.global(16, "zwp_pointer_gestures_v1", 3)
+[3990026.448] {Default Queue} wl_registry#2.global(17, "wp_cursor_shape_manager_v1", 1)
+[3990026.449] {Default Queue} wl_registry#2.global(18, "xdg_wm_base", 3)
+[3990026.451] {Default Queue} wl_registry#2.global(19, "xdg_activation_v1", 1)
+[3990026.453] {Default Queue} wl_registry#2.global(20, "org_kde_kwin_server_decoration_manager", 1)
+[3990026.454] {Default Queue} wl_registry#2.global(21, "zxdg_decoration_manager_v1", 1)
+[3990026.456] {Default Queue} wl_registry#2.global(22, "wp_presentation", 1)
+[3990026.463] {Default Queue} wl_registry#2.global(23, "zwlr_export_dmabuf_manager_v1", 1)
+[3990026.465] {Default Queue} wl_registry#2.global(24, "zwlr_screencopy_manager_v1", 3)
+[3990026.467] {Default Queue} wl_registry#2.global(25, "zwlr_data_control_manager_v1", 2)
+✘ Test aSessionIsLockedDrawnAndUnlockedUnderLabwc() failed after 1.240 seconds with 1 issue.
+✘ Suite WaylandSessionLockTests failed after 1.243 seconds with 1 issue.
+thousand-more-frames-bytes=194113536
+characters=1200
+
+✔ Test chineseFontsStayInsideTheirMemoryBudget() passed after 12.658 seconds.
+✔ Suite FontMemoryTests passed after 12.663 seconds.
+✔ Test linuxRunnerRoundTripsAndBoundsOversizedCallOutput() passed after 30.302 seconds.
+✔ Suite FileDialogTests passed after 30.304 seconds.
+✘ Test run with 250 tests in 44 suites failed after 30.304 seconds with 2 issues.
+Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 250
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/components package/stage-0-probes
+gate: its times are noted on 8f777a797a25, refs/notes/gate-times/linux: one-gate times compares them
