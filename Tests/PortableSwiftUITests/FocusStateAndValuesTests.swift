@@ -158,6 +158,72 @@ private struct TwoPublishers: View {
   }
 }
 
+/// What makes the `Switcher` of a `StateSwitchingPublisher` write the publisher's `@State`.
+private enum StateSwitch: CaseIterable {
+  case changeBeforeLayout
+  case changeWithinLayout
+  case appearanceWithinLayout
+}
+
+private struct Switcher: View {
+  var cause: StateSwitch
+  var model: Model
+  @Binding var switched: Bool
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Color.red.frame(height: 10)
+        .onGeometryChange(
+          for: Bool.self, of: { $0.size.width > 300 },
+          action: { isWide in
+            if isWide { model.disabled = true }
+          })
+      if cause == .appearanceWithinLayout {
+        if model.disabled {
+          Color.red.frame(height: 10).onAppear { switched = true }
+        }
+      } else {
+        Color.red.frame(height: 10)
+          .onChange(of: model.disabled) { _, isDisabled in
+            if isDisabled { switched = true }
+          }
+      }
+    }
+  }
+}
+
+/// A publisher that switches its Binding by its own `@State`, which a view inside it writes.
+private struct StateSwitchingPublisher: View {
+  var cause: StateSwitch
+  var model: Model
+  var texts: TwoTexts
+  var handles: TextHandles
+  @State private var switched = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      KeyPad(name: "only", log: KeyLog())
+        .focusedValue(\.testText, switched ? Bindable(texts).second : Bindable(texts).first)
+      TextHolder(handles: handles)
+      Switcher(cause: cause, model: model, switched: $switched)
+    }
+  }
+}
+
+private struct Toggled: View {
+  var handles: ToggleHandles
+  @State private var isOn = false
+
+  var body: some View {
+    handles.isOn = $isOn
+    return Text(isOn ? "on" : "off")
+  }
+}
+
+@MainActor private final class ToggleHandles {
+  var isOn: Binding<Bool>?
+}
+
 @MainActor
 struct KeyPad: CustomPrimitiveView {
   let name: String
@@ -942,6 +1008,43 @@ struct FocusStateAndValuesTests {
     try #require(handles.text).wrappedValue = "written"
     #expect(two.first == "same")
     #expect(two.second == "written")
+  }
+
+  @Test(arguments: StateSwitch.allCases)
+  fileprivate func `a reader has the Binding an unbuilt State change switched to`(
+    cause: StateSwitch
+  ) throws {
+    let model = Model()
+    let two = TwoTexts()
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      StateSwitchingPublisher(cause: cause, model: model, texts: two, handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    var width = 400.0
+    if cause == .changeBeforeLayout {
+      model.disabled = true
+      width = 300
+    }
+    _ = graph.render(surface: surface, in: Size(width: width, height: 300))
+    try #require(handles.text).wrappedValue = "written"
+    #expect(two.first == "same")
+    #expect(two.second == "written")
+  }
+
+  @Test func `an unbuilt State change of another surface calls for no layout pass`() throws {
+    let handles = ToggleHandles()
+    let graph = ViewGraph()
+    let still = graph.addSurface(Text("still"))
+    let other = graph.addSurface(Toggled(handles: handles))
+    let size = Size(width: 300, height: 300)
+    _ = graph.render(surface: still, in: size)
+    _ = graph.render(surface: other, in: size)
+    try #require(handles.isOn).wrappedValue = true
+    graph.layout(surface: still, in: size)
+    #expect(graph.lastLayoutPassCount == 1)
   }
 
   @Test func `a reader that builds the publisher of its Binding comes to rest`() {
