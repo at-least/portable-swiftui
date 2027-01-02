@@ -45,6 +45,8 @@ public enum ProbeApp: Sendable {
     /// `WAYLAND_DEBUG=1`, by which libwayland writes to the probe's stderr every message it sends and receives: the wire
     /// itself, which a test reads beside the lines the probe prints.
     case labwc
+    /// `labwc` as above with two headless outputs, for what is made once per output.
+    case labwcWithTwoOutputs
   }
 
   /// Runs the probe in a process of its own, as it owns that process's main thread, and prints what it measured.
@@ -67,9 +69,10 @@ public enum ProbeApp: Sendable {
       #else
         throw CommandError(description: "headless weston is only available on Linux")
       #endif
-    case .labwc:
+    case .labwc, .labwcWithTwoOutputs:
       #if os(Linux)
-        printed = try await runUnderHeadlessLabwc(app: app, arguments: [probe])
+        printed = try await runUnderHeadlessLabwc(
+          app: app, arguments: [probe], outputs: display == .labwc ? 1 : 2)
       #else
         throw CommandError(description: "headless labwc is only available on Linux")
       #endif
@@ -133,8 +136,8 @@ public enum ProbeApp: Sendable {
 
     /// `labwc` names its socket `wayland-0` itself and gives no option for another name. An empty configuration with
     /// Xwayland off keeps it from starting what no probe needs, and its output goes to a log the error names.
-    private static func runUnderHeadlessLabwc(app: String, arguments: [String]) async throws
-      -> String
+    private static func runUnderHeadlessLabwc(app: String, arguments: [String], outputs: Int)
+      async throws -> String
     {
       let files = FileManager.default
       let runtimeDir = try runtimeDirectory(socketName: "wayland-0")
@@ -161,6 +164,7 @@ public enum ProbeApp: Sendable {
         "XDG_RUNTIME_DIR": runtimeDir.path,
         "WLR_BACKENDS": "headless",
         "WLR_RENDERER": "pixman",
+        "WLR_HEADLESS_OUTPUTS": "\(outputs)",
         "WLR_LIBINPUT_NO_DEVICES": "1",
       ]) { _, new in new }
       labwc.standardOutput = labwcLogHandle
