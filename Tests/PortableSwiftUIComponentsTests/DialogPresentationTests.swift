@@ -316,6 +316,26 @@ private struct MessagelessConfirmationDialogHost: View {
   }
 }
 
+/// A confirmation dialog over "Behind" whose two buttons come from a `ForEach` and whose message is an `AnyView`
+/// holding an `EmptyView`.
+@MainActor
+private struct ErasedEmptyMessageDialogHost: View {
+  @Bindable var model: DialogModel
+
+  var body: some View {
+    Button("Behind") { model.behindClicks += 1 }
+      .confirmationDialog(
+        "Empty the trash?", isPresented: $model.showDialog, titleVisibility: .hidden
+      ) {
+        ForEach(["Empty Trash", "Cancel"], id: \.self) { title in
+          Button(title, role: title == "Cancel" ? .cancel : .destructive) {}
+        }
+      } message: {
+        AnyView(EmptyView())
+      }
+  }
+}
+
 /// A confirmation dialog over "Behind" with the two buttons and a message that is an `if` holding an `EmptyView`
 /// where `holdsIt` is set, and nothing where it is not.
 @MainActor
@@ -859,8 +879,8 @@ struct DialogPresentationTests {
     `a confirmationDialog with a hidden title and no message holds its buttons alone, the padding equal`()
     throws
   {
-    // A message that is a nil optional, one that is an `if` holding an `EmptyView`, and no message at all: none of
-    // them leaves a gap above the buttons.
+    // A message that is a nil optional, one that is an `if` holding an `EmptyView`, no message at all, and an
+    // `AnyView` holding an `EmptyView`, under buttons from a `ForEach`: none of them leaves a gap above the buttons.
     let hosts: [(String, (DialogModel) -> any View)] = [
       (
         "optional",
@@ -874,6 +894,7 @@ struct DialogPresentationTests {
         }
       ),
       ("none", { MessagelessConfirmationDialogHost(model: $0, titleVisibility: .hidden) }),
+      ("AnyView, its buttons a ForEach", { ErasedEmptyMessageDialogHost(model: $0) }),
     ]
     for (name, makeHost) in hosts {
       let model = DialogModel()

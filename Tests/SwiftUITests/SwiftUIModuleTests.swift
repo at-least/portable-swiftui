@@ -28,11 +28,11 @@ private struct TwoWindowApp: App {
 
 /// Two windows with a control on the app's own state, which a control reads as it draws, in no `body`.
 private struct SharedToggleApp: App {
-  @State private var isOn = false
+  @State private var level = 0.0
 
   var body: some Scene {
-    WindowGroup("First") { Toggle("Shared", isOn: $isOn) }
-    WindowGroup("Second") { Toggle("Shared", isOn: $isOn) }
+    WindowGroup("First") { Slider(value: $level) }
+    WindowGroup("Second") { Slider(value: $level) }
   }
 }
 
@@ -105,7 +105,7 @@ struct SwiftUIModuleTests {
     }
     let off = drawn()
     #expect(graphs[0].graph.sendKey(surface: graphs[0].surface, .tab))
-    #expect(graphs[0].graph.sendKey(surface: graphs[0].surface, .space))
+    #expect(graphs[0].graph.sendKey(surface: graphs[0].surface, .end))
     for (graph, surface) in graphs { #expect(graph.update() == [surface]) }
     #expect(drawn()[1] != off[1])
   }
