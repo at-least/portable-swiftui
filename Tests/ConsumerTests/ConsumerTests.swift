@@ -49,13 +49,13 @@ struct ConsumerTests {
         import SwiftUI
 
         let application: Application? = nil
-        let window: Window? = nil
+        let host: ViewWindowHost? = nil
         """, to: "Leak.swift")
       let leak = try await #require(throws: CommandError.self) {
         try await consumer.swift("build")
       }
       #expect(leak.description.contains("cannot find type 'Application' in scope"))
-      #expect(leak.description.contains("cannot find type 'Window' in scope"))
+      #expect(leak.description.contains("cannot find type 'ViewWindowHost' in scope"))
     }
   }
 }

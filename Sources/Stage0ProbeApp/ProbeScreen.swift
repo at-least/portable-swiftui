@@ -8,7 +8,7 @@ import PortableSwiftUIPlatform
 final class ProbeScreen {
   private(set) var editor = LineEditor(text: "Greet 你好 👨‍👩‍👧‍👦")
   private let application: Application
-  private let window: Window
+  private let window: PortableSwiftUIPlatform.Window
   private let fonts: FontRegistry
   private let families: [String]
 
@@ -17,7 +17,10 @@ final class ProbeScreen {
   /// Wider than any line, so that none is wrapped.
   private let unwrapped = 100_000.0
 
-  init(application: Application, window: Window, fonts: FontRegistry, families: [String]) {
+  init(
+    application: Application, window: PortableSwiftUIPlatform.Window, fonts: FontRegistry,
+    families: [String]
+  ) {
     self.application = application
     self.window = window
     self.fonts = fonts

@@ -1,7 +1,8 @@
 internal import Foundation
 public import PortableSwiftUI
+internal import PortableSwiftUIComponents
 internal import PortableSwiftUIImpeller
-internal import PortableSwiftUIPlatform
+package import PortableSwiftUIPlatform
 
 extension App {
   /// Opens the app's windows and runs until the last of them is closed. `@main` on the app calls it. Where the app
@@ -26,9 +27,122 @@ package enum AppLaunchError: Error, Equatable, CustomStringConvertible {
   package var description: String {
     switch self {
     case .noWindow(let app):
-      "the body of \(app) opens no window, so the program would run with nothing to close; name a WindowGroup in it, "
-        + "outside any condition that is false at the launch"
+      "the body of \(app) opens no window, so the program would run with nothing to close; name a WindowGroup or Window "
+        + "in it, outside any condition that is false at the launch"
     }
+  }
+}
+
+/// An `openWindow` that names no scene of the app.
+package enum OpenWindowError: Error, Equatable, CustomStringConvertible {
+  case noScene(app: String, id: String?, valueType: String?)
+
+  package var description: String {
+    switch self {
+    case .noScene(let app, let id, let valueType):
+      "openWindow(\([id.map { "id: \"\($0)\"" }, valueType.map { "value: \($0)" }].compactMap(\.self).joined(separator: ", "))) "
+        + "names no scene of \(app); declare in its body a Window, WindowGroup or Settings of that id"
+        + (valueType.map { ", as a WindowGroup(for: \($0).self)" } ?? "")
+    }
+  }
+}
+
+/// The scenes of one app and the windows of them that are open: which scene an `openWindow` opens, and whether it
+/// opens a window at all. `Handle` is what stands for one open window.
+@MainActor
+package final class SceneWindows<Handle: AnyObject> {
+  private struct OpenedWindow {
+    let scene: Int
+    let presented: PresentedWindowValue
+    let handle: Handle
+  }
+
+  private let app: String
+  private let untitled: String
+  private let scenes: [WindowSceneDescriptor]
+  private let schedule: @MainActor (@escaping @MainActor () -> Void) -> Void
+  private let fail: @MainActor (any Error) -> Void
+  private let make:
+    @MainActor (WindowSceneDescriptor, PresentedWindowValue, OpenWindowAction) throws -> Handle
+  private var opened: [OpenedWindow] = []
+
+  /// `make` opens a window: of the descriptor given, titled `untitled` where its scene names none, showing the value
+  /// given and with the action given in its environment. `schedule` runs the work of an `openWindow`, and `fail` takes
+  /// what it threw.
+  package init(
+    app: String,
+    untitled: String,
+    scenes: [WindowSceneDescriptor],
+    schedule: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
+    fail: @escaping @MainActor (any Error) -> Void,
+    make:
+      @escaping @MainActor (WindowSceneDescriptor, PresentedWindowValue, OpenWindowAction) throws ->
+      Handle
+  ) {
+    self.app = app
+    self.untitled = untitled
+    self.scenes = scenes
+    self.schedule = schedule
+    self.fail = fail
+    self.make = make
+  }
+
+  /// The windows open now, in the order they were opened.
+  package var handles: [Handle] { opened.map(\.handle) }
+
+  /// The action that the views of this app's windows call. It holds the scenes weakly, as their windows hold it.
+  package var action: OpenWindowAction {
+    OpenWindowAction { [weak self] request in
+      self?.schedule { [weak self] in
+        guard let self else { return }
+        do {
+          try self.open(request)
+        } catch {
+          self.fail(error)
+        }
+      }
+    }
+  }
+
+  package func openAtLaunch() throws {
+    for index in scenes.indices where scenes[index].opensAtLaunch {
+      try open(scene: index, value: nil)
+    }
+  }
+
+  /// A `Window` or `Settings` that is open is left as it is, and so is the window of a value that one shows already;
+  /// no window is brought to the front, which the platform has no call for. Any other request opens a window.
+  package func open(_ request: OpenWindowRequest) throws {
+    let found = scenes.indices.first { index in
+      let scene = scenes[index]
+      if let id = request.id, scene.id != id { return false }
+      return request.valueType == nil || scene.valueType == request.valueType
+    }
+    guard let index = found else {
+      throw OpenWindowError.noScene(app: app, id: request.id, valueType: request.valueTypeName)
+    }
+    let value = request.value.map { AnyHashable($0) }
+    let isThere = opened.contains { window in
+      guard window.scene == index else { return false }
+      if scenes[index].kind != .group { return true }
+      return value != nil && window.presented.value == value
+    }
+    if !isThere {
+      try open(scene: index, value: value)
+    }
+  }
+
+  /// Forgets the window of `handle`, which has closed.
+  package func closed(_ handle: Handle) {
+    opened.removeAll { $0.handle === handle }
+  }
+
+  private func open(scene index: Int, value: AnyHashable?) throws {
+    var descriptor = scenes[index]
+    if descriptor.title.isEmpty { descriptor.title = untitled }
+    let presented = PresentedWindowValue(value)
+    let handle = try make(descriptor, presented, action)
+    opened.append(OpenedWindow(scene: index, presented: presented, handle: handle))
   }
 }
 
@@ -41,60 +155,137 @@ package final class AppLauncher {
   private let fontFamilies: [String]
   /// Where `@AppStorage` keeps the app's values: the app's file under the user's configuration, read at the launch.
   private let appStorageStore: AppStorageStore
-  private var hosts: [ViewWindowHost] = []
+  /// The system's clipboard, as the views of every window read and write it.
+  private let clipboard: Clipboard
+  /// The windows opened at a launch, closed ones too, for a probe to name by their index.
+  private var launchHosts: [ViewWindowHost] = []
+  private var apps: [SceneWindows<ViewWindowHost>] = []
+  /// What an `openWindow` failed by, which ends `run()`.
+  private var openFailure: (any Error)?
 
   package init() throws {
     let (fonts, families) = try FontRegistry.withSystemFallbacks()
-    application = try Application(fonts: fonts)
+    let application = try Application(fonts: fonts)
+    self.application = application
     application.stopsAfterLastWindowCloses = true
     fontFamilies = families
     appStorageStore = try AppStorageStore(
       fileURL: AppStorageStore.defaultConfigURL(appName: Self.programName))
+    clipboard = Clipboard(
+      read: { [weak application] in application?.clipboard ?? "" },
+      write: { [weak application] in application?.clipboard = $0 })
   }
 
   package func openWindows<A: App>(of app: A) throws {
-    try Self.openWindows(of: app) { window in
-      // `stopOnClose` would end the app with the first window closed, and the others with it.
-      hosts.append(
-        try application.makeWindow(
-          title: window.title, size: window.defaultSize, fontFamilies: fontFamilies,
-          stopOnClose: false,
-          rootView: appRootView(window.makeView())))
+    let windows = SceneWindows<ViewWindowHost>(
+      app: "\(A.self)", untitled: Self.programName, scenes: try Self.scenes(of: app),
+      // A view calls `openWindow` while an event is dispatched to it, where no window is to be made.
+      schedule: { work in Task { @MainActor in work() } },
+      fail: { [weak self] error in
+        self?.openFailure = error
+        self?.application.stop()
+      },
+      make: { [unowned self] window, presented, openWindow in
+        try makeHost(window, presented: presented, openWindow: openWindow)
+      })
+    apps.append(windows)
+    try windows.openAtLaunch()
+    // No `openWindow` has run yet, as each is scheduled for later.
+    launchHosts += windows.handles
+  }
+
+  private func makeHost(
+    _ window: WindowSceneDescriptor, presented: PresentedWindowValue, openWindow: OpenWindowAction
+  ) throws -> ViewWindowHost {
+    // `stopOnClose` would end the app with the first window closed, and the others with it.
+    let host = try application.makeWindow(
+      title: window.title, size: window.defaultSize, fontFamilies: fontFamilies,
+      stopOnClose: false,
+      rootView: appRootView(window.makeViewPresenting(presented), openWindow: openWindow))
+    host.onModifiersChanged = { [weak host] modifiers in
+      guard let host else { return }
+      host.graph.updateSurfaceEnvironment(host.surfaceID) {
+        $0.pressedKeyModifiers = Self.primitiveModifiers(from: modifiers)
+      }
+    }
+    setScenePhase(of: host, isFocused: host.window.chromeState.isFocused)
+    let handle = host.window.onEvent
+    host.window.onEvent = { [weak self, weak host] event in
+      try handle(event)
+      guard let self, let host else { return }
+      switch event {
+      case .focusChanged(let isFocused): self.setScenePhase(of: host, isFocused: isFocused)
+      case .closeRequested: self.forget(host)
+      default: break
+      }
+    }
+    return host
+  }
+
+  private func setScenePhase(of host: ViewWindowHost, isFocused: Bool) {
+    host.graph.updateSurfaceEnvironment(host.surfaceID) {
+      $0.scenePhase = isFocused ? .active : .inactive
     }
   }
 
-  /// The root view of a window of the app: the window's view with the app's `@AppStorage` store and the platform's
-  /// file dialogs in its environment.
-  private func appRootView<Content: View>(_ content: Content) -> some View {
+  private func forget(_ host: ViewWindowHost) {
+    for windows in apps { windows.closed(host) }
+  }
+
+  /// The root view of a window of the app: the window's view with the app's `@AppStorage` store, the platform's file
+  /// dialogs and clipboard, and `openWindow` in its environment.
+  private func appRootView<Content: View>(
+    _ content: Content, openWindow: OpenWindowAction
+  ) -> some View {
     content
       .environment(\.appStorageStore, appStorageStore)
       .environment(\.fileDialogHandler, Self.platformFileDialogHandler)
+      .environment(\.clipboard, clipboard)
+      .environment(\.openWindow, openWindow)
   }
 
-  /// Gives `open` each window of `app` in the order its `body` names them, one without a title titled by the program's
-  /// name. An app of no window is refused.
+  /// The scenes of `app`. An app that opens no window at its launch is refused.
+  private static func scenes<A: App>(of app: A) throws -> [WindowSceneDescriptor] {
+    let windows = resolveScenes(from: app).windows
+    guard windows.contains(where: \.opensAtLaunch) else {
+      throw AppLaunchError.noWindow(app: "\(A.self)")
+    }
+    return windows
+  }
+
+  /// Gives `open` each window that `app` opens at its launch, in the order its `body` names them, one without a title
+  /// titled by the program's name.
   package static func openWindows<A: App>(
     of app: A, open: (WindowSceneDescriptor) throws -> Void
   ) throws {
-    let windows = resolveWindowScenes(from: app)
-    guard !windows.isEmpty else { throw AppLaunchError.noWindow(app: "\(A.self)") }
-    for var window in windows {
+    for var window in try scenes(of: app) where window.opensAtLaunch {
       if window.title.isEmpty { window.title = programName }
       try open(window)
     }
   }
 
+  package static func primitiveModifiers(from modifiers: KeyModifiers) -> PrimitiveKeyModifiers {
+    var result: PrimitiveKeyModifiers = []
+    if modifiers.contains(.shift) { result.insert(.shift) }
+    if modifiers.contains(.control) { result.insert(.control) }
+    if modifiers.contains(.option) { result.insert(.option) }
+    if modifiers.contains(.command) { result.insert(.command) }
+    return result
+  }
+
   package func run() throws {
     try application.run()
+    if let openFailure { throw openFailure }
   }
 
-  /// Closes the window opened as the `index`th, as its red button does: for a probe, which has no pointer.
+  /// Closes the window opened as the `index`th at a launch, as its red button does: for a probe, which has no pointer.
   package func closeWindow(at index: Int) {
-    hosts[index].handleEvent(.closeRequested)
+    forget(launchHosts[index])
+    launchHosts[index].handleEvent(.closeRequested)
   }
 
-  /// The frames each window has shown, in the order they were opened.
-  package var frameCounts: [Int] { hosts.map(\.window.frameCount) }
+  /// The frames each window opened at a launch has shown, in the order they were opened.
+  package var frameCounts: [Int] { launchHosts.map(\.window.frameCount) }
 
   /// The platform's file dialogs for `.fileImporter` and `.fileExporter`: the xdg-desktop-portal's on Linux and
   /// `IFileOpenDialog`/`IFileSaveDialog` on Windows, with a filter for each type that has a filename extension.
