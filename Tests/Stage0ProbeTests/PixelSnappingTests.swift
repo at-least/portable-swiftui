@@ -470,9 +470,13 @@ struct PixelSnappingTests {
   }
 
   /// A backdrop blur in a space moved to a fractional place has the edges of its material on the pixels of its place in
-  /// the window at every scale, as a fill has: its clip, its layer and its tint are the one snapped rect, so along the
-  /// middle row and the middle column of the rect the pixels outside are the page's paper and those inside the tint's
-  /// color; of no corner radius, no pixel of the page is a blend of the two.
+  /// the window at every scale, as a fill has: its clip, its layer and its tint are the one snapped rect. Over a white
+  /// page and tinted black, along the middle row and the middle column of the rect the pixels outside are the page's
+  /// paper and those inside the tint's color, for a material of no corner radius and of one of 8; of no corner radius,
+  /// no pixel of the page is a blend of the two. With no tint, over a page holding a black line of a point across the
+  /// rect's left and right edges and one down its top and bottom edges, the blur smears each line inside the rect and
+  /// leaves it sharp outside: the smear begins in the column and the row of the rect's left and top edges and ends
+  /// before those of its right and bottom edges.
   @Test(arguments: Scale.all)
   func aBackdropBlurIsSnappedToThePixelsOfItsPlace(scale example: Scale) throws {
     let scale = example.scale
@@ -498,6 +502,40 @@ struct PixelSnappingTests {
         #expect(colors == [Self.paper, Self.ink], "\(name)")
       }
     }
+
+    // No tint, a line of a point under each pair of edges, and a look beside a line, where the page is paper outside
+    // the rect and the line's smear inside it: the row two points above the one across, and a column a point and a half
+    // beyond the one down, which is in no scale the line's own.
+    let noTint = Color(red: 0, green: 0, blue: 0, opacity: 0)
+    let (left, top) = (pixel(place.x, scale), pixel(place.y, scale))
+    let (right, bottom) = (pixel(place.maxX, scale), pixel(place.maxY, scale))
+    let beside = Int((2 * scale).rounded())
+    let across = try renderer.image(
+      of: [
+        .fill(Self.white),
+        .fillRect(Rect(x: 0, y: 30, width: 64, height: 1), Self.black),
+        .save, .translate(x: 5.3, y: 7.25),
+        .backdropBlur(local, cornerRadius: 0, sigma: 3, tint: noTint),
+        .restore,
+      ], size: Self.page, scale: scale)
+    let aboveTheLine = Int((30 * scale).rounded()) - beside
+    #expect(across[left - 1, aboveTheLine] == Self.paper)
+    #expect(across[left, aboveTheLine] != Self.paper)
+    #expect(across[right - 1, aboveTheLine] != Self.paper)
+    #expect(across[right, aboveTheLine] == Self.paper)
+    let down = try renderer.image(
+      of: [
+        .fill(Self.white),
+        .fillRect(Rect(x: 35, y: 0, width: 1, height: 56), Self.black),
+        .save, .translate(x: 5.3, y: 7.25),
+        .backdropBlur(local, cornerRadius: 0, sigma: 3, tint: noTint),
+        .restore,
+      ], size: Self.page, scale: scale)
+    let besideTheLine = Int((36.6 * scale).rounded())
+    #expect(down[besideTheLine, top - beside] == Self.paper)
+    #expect(down[besideTheLine, top] != Self.paper)
+    #expect(down[besideTheLine, bottom - 1] != Self.paper)
+    #expect(down[besideTheLine, bottom] == Self.paper)
   }
 
   /// The filled part of a slider's track and of a progress bar fills every row of the track, from the track's top pixel
