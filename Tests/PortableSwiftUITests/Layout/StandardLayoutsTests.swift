@@ -178,7 +178,7 @@ private struct CachedRowLayout: Layout {
     let stack = LayoutNode(layout: HStackLayout(), children: [text, spacer])
 
     // 150 pt holds the text and the spacer's minimum of 8 with room to spare: the text is offered all the space
-    // less that minimum and takes its ideal width, where an equal share of 71 used to shrink it.
+    // less that minimum and takes its ideal width.
     let size = stack.layout(proposal: ProposedViewSize(width: 150, height: 40))
     #expect(size == Size(width: 150, height: 20))
     #expect(text.frame == Rect(x: 0, y: 0, width: 117, height: 20))
@@ -247,8 +247,7 @@ private struct CachedRowLayout: Layout {
       minWidth: 9, idealWidth: 126, maxWidth: 126, minHeight: 20, idealHeight: 20, maxHeight: 20)
     let stack = LayoutNode(layout: HStackLayout(spacing: 0), children: [shorter, longer])
 
-    // Both are of a finite flexibility, so they share the space equally and wrap alike. The longer one used to be
-    // sized after the shorter one, as the more flexible, and to be left the shorter one's minimum.
+    // Both are of a finite flexibility, so they share the space equally and wrap alike.
     _ = stack.layout(proposal: ProposedViewSize(width: 120, height: 20))
     #expect(shorter.frame == Rect(x: 0, y: 0, width: 60, height: 20))
     #expect(longer.frame == Rect(x: 60, y: 0, width: 60, height: 20))

@@ -567,8 +567,8 @@ public final class ViewGraph {
 
   /// Every presentation showing content at or under `node`, in traversal order, the last one on top: first what the
   /// nodes at or under `node` present, the content of a node's children before the node's own, so that of several
-  /// presentations chained on one view the outermost modifier is on top; then, for each of those in turn, what the
-  /// content it shows presents, which so sits on top of its host and of every presentation before it.
+  /// presentations chained on one view the outermost modifier is on top; each of those is followed at once by what
+  /// the content it shows presents, which so sits on top of its host and under every presentation after its host.
   internal func activePresentations(in node: Node) -> [ActivePresentation] {
     var presentations: [ActivePresentation] = []
     collectPresentations(from: node, into: &presentations)
@@ -580,8 +580,8 @@ public final class ViewGraph {
   ) {
     var own: [ActivePresentation] = []
     collectOwnPresentations(from: node, into: &own)
-    presentations.append(contentsOf: own)
     for presentation in own {
+      presentations.append(presentation)
       collectPresentations(from: presentation.content, into: &presentations)
     }
   }
@@ -875,6 +875,9 @@ public final class ViewGraph {
         node.hoverAction?(false)
       }
     }
+    // An event still on its way through the graph as it was finds nothing to run here.
+    node.hoverAction = nil
+    node.secondaryClickAction = nil
 
     if let onDisappear = node.onDisappearAction {
       node.onDisappearAction = nil
@@ -910,6 +913,7 @@ public final class ViewGraph {
     environment: EnvironmentValues
   ) {
     node.environmentBox.values = environment
+    node.hasOnlyMoved = false
     if let builtIn = view as? any GraphReconcilable {
       node.lastEnvironment = environment
       node.needsRebuild = false

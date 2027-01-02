@@ -65,7 +65,7 @@ struct SecondaryClickTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       Color.red.frame(width: 50, height: 50).onTapGesture { taps += 1 }.onSecondaryClick {
-        presses.append($0)
+        presses.append($0.layoutPoint)
       })
     _ = graph.render(surface: surface, in: canvas)
     // The view is centered in the surface, at 75...125 on both axes; the press is in the space it is laid out in.
@@ -90,7 +90,7 @@ struct SecondaryClickTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       PlainControl(label: "Control", log: log).frame(width: 50, height: 50).onSecondaryClick {
-        presses.append($0)
+        presses.append($0.layoutPoint)
       })
     _ = graph.render(surface: surface, in: canvas)
     secondaryClick(graph, surface: surface, at: Point(x: 100, y: 100))
@@ -105,7 +105,7 @@ struct SecondaryClickTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       Color.red.frame(width: 20, height: 20).scaleEffect(2).offset(x: 50).onSecondaryClick {
-        presses.append($0)
+        presses.append($0.layoutPoint)
       })
     _ = graph.render(surface: surface, in: canvas)
     // The view is laid out at 90...110 on both axes and drawn at 130...170 across and 80...120 down.
@@ -117,15 +117,14 @@ struct SecondaryClickTests {
   }
 
   @Test
-  func `onSecondaryClickWithLocalPoint gives the press in the surface and in the view's own space`()
-  {
+  func `onSecondaryClick gives the press in the surface and in the view's own space`() {
     var presses: [(surface: Point, local: Point)] = []
     let graph = ViewGraph()
     let surface = graph.addSurface(
       VStack(spacing: 0) {
         Color.red.frame(width: 40, height: 40)
-          .onSecondaryClickWithLocalPoint { surfacePoint, viewLocalPoint in
-            presses.append((surfacePoint, viewLocalPoint))
+          .onSecondaryClick { places in
+            presses.append((places.surfacePoint, places.viewLocalPoint))
           }
         Color.blue.frame(width: 10, height: 10)
       }
@@ -145,14 +144,14 @@ struct SecondaryClickTests {
 
   @Test
   func
-    `onSecondaryClickWithLocalPoint gives the view's own point under an offset and a scale inside it`()
+    `onSecondaryClick gives the view's own point under an offset and a scale inside it`()
   {
     var presses: [(surface: Point, local: Point)] = []
     let graph = ViewGraph()
     let surface = graph.addSurface(
       Color.red.frame(width: 20, height: 20).scaleEffect(2).offset(x: 50)
-        .onSecondaryClickWithLocalPoint { surfacePoint, viewLocalPoint in
-          presses.append((surfacePoint, viewLocalPoint))
+        .onSecondaryClick { places in
+          presses.append((places.surfacePoint, places.viewLocalPoint))
         })
     _ = graph.render(surface: surface, in: canvas)
     // The view is laid out at 90...110 and drawn at 130...170 across and 80...120 down: a press at (134, 90) is at
@@ -206,15 +205,16 @@ struct SecondaryClickTests {
       ZStack {
         Color.red.frame(width: 100, height: 100).onSecondaryClick { _ in disabled += 1 }.disabled(
           true)
-        // Drawn 80 points to the right of where it is laid out, at 70...130, and clipped to that.
-        Color.blue.frame(width: 60, height: 100).offset(x: 80).clipShape(Rectangle())
-          .onSecondaryClick { _ in clipped += 1 }
+        // Laid out at 70...130, drawn 30 points to the right of that, and clipped to where it is laid out, so that it
+        // is seen at 100...130.
+        Color.blue.frame(width: 60, height: 100).onSecondaryClick { _ in clipped += 1 }
+          .offset(x: 30).clipShape(Rectangle())
       }
       .frame(width: 200, height: 200)
       .onSecondaryClick { _ in around += 1 })
     _ = graph.render(surface: surface, in: canvas)
     // Inside the clip: the view clipped takes the press, over the disabled one behind it.
-    secondaryClick(graph, surface: surface, at: Point(x: 100, y: 100))
+    secondaryClick(graph, surface: surface, at: Point(x: 115, y: 100))
     #expect(clipped == 1)
     #expect(disabled == 0)
     // Over the disabled view alone: it takes nothing, and the view around the two does.
@@ -222,7 +222,7 @@ struct SecondaryClickTests {
     #expect(disabled == 0)
     #expect(around == 1)
     // Where the offset would draw the clipped view: outside its clip, so the view around takes it.
-    secondaryClick(graph, surface: surface, at: Point(x: 160, y: 100))
+    secondaryClick(graph, surface: surface, at: Point(x: 145, y: 100))
     #expect(clipped == 1)
     #expect(around == 2)
   }

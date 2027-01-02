@@ -138,7 +138,9 @@ extension ViewGraph {
       {
         node.animatedValues[.animatableData] = AnimatedValue(target: 1, trackID: trackID)
         startModifierTrack(trackID, from: 0, to: 1, animation: animation, in: entry)
-        entry.animatingNodes[trackID] = node
+        // An animation over at once leaves no track to have the node updated for.
+        entry.animatingNodes[trackID] =
+          entry.modifierTicker.currentValue(for: trackID) == nil ? nil : node
       } else {
         entry.modifierTicker.cancel(id: trackID)
         entry.animatingNodes[trackID] = nil

@@ -197,16 +197,20 @@ private struct PresentationHost<SheetContent: View, PopoverContent: View>: View 
   var onSheetDismiss: (@MainActor () -> Void)?
   let sheetContent: () -> SheetContent
   let popoverContent: () -> PopoverContent
+  /// Whether the stack of controls has a popover of its own, shown by `showPopover`, beside the sheet.
+  let presentsRootPopover: Bool
 
   init(
     model: PresentationModel,
     logs: Logs,
+    presentsRootPopover: Bool = true,
     onSheetDismiss: (@MainActor () -> Void)? = nil,
     sheetContent: @escaping () -> SheetContent,
     popoverContent: @escaping () -> PopoverContent
   ) {
     self.model = model
     self.logs = logs
+    self.presentsRootPopover = presentsRootPopover
     self.onSheetDismiss = onSheetDismiss
     self.sheetContent = sheetContent
     self.popoverContent = popoverContent
@@ -222,7 +226,9 @@ private struct PresentationHost<SheetContent: View, PopoverContent: View>: View 
         TestControl(label: "C", log: logs.c)
       }
       .sheet(isPresented: $model.showSheet, onDismiss: onSheetDismiss, content: sheetContent)
-      .popover(isPresented: $model.showPopover, content: popoverContent)
+      .popover(
+        isPresented: presentsRootPopover ? $model.showPopover : .constant(false),
+        content: popoverContent)
     }
   }
 }
@@ -1140,7 +1146,8 @@ struct OverlayPresentationTests {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       PresentationHost(
-        model: model, logs: logs, onSheetDismiss: { sheetDismissCount += 1 },
+        model: model, logs: logs, presentsRootPopover: false,
+        onSheetDismiss: { sheetDismissCount += 1 },
         sheetContent: {
           VStack(spacing: 12) {
             SheetCard(logs: logs)

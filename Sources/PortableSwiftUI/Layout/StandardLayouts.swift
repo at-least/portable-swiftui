@@ -306,8 +306,7 @@ private enum StackLayoutEngine {
       let priority: Double
       let minSize: Double
       let flexibility: Double
-      /// 0 for a rigid child, 1 for one of a finite flexibility, 2 for one of an infinite flexibility.
-      let tier: Int
+      let tier: FlexibilityTier
     }
 
     var probes: [ChildProbe] = []
@@ -326,7 +325,7 @@ private enum StackLayoutEngine {
       probes.append(
         ChildProbe(
           index: i, priority: subview.priority, minSize: minMain, flexibility: flex,
-          tier: Self.flexibilityTier(of: flex)))
+          tier: FlexibilityTier(flexibility: flex)))
     }
 
     // Order by priority descending, then by tier, rigid before finite before infinite, then flexibility ascending
@@ -336,7 +335,7 @@ private enum StackLayoutEngine {
         return lhs.priority > rhs.priority
       }
       if lhs.tier != rhs.tier {
-        return lhs.tier < rhs.tier
+        return lhs.tier.rawValue < rhs.tier.rawValue
       }
       if lhs.flexibility != rhs.flexibility {
         return lhs.flexibility < rhs.flexibility
@@ -393,11 +392,21 @@ private enum StackLayoutEngine {
     }
   }
 
-  /// The tier of a flexibility: a rigid child's, 0, is one; a finite one's another; an infinite one's the last.
-  private static func flexibilityTier(of flexibility: Double) -> Int {
-    if flexibility == 0 { return 0 }
-    if flexibility.isFinite { return 1 }
-    return 2
+  /// How flexible a child is, in the order the children of one priority are sized.
+  private enum FlexibilityTier: Int {
+    case rigid
+    case finite
+    case infinite
+
+    init(flexibility: Double) {
+      if flexibility == 0 {
+        self = .rigid
+      } else if flexibility.isFinite {
+        self = .finite
+      } else {
+        self = .infinite
+      }
+    }
   }
 
   private static func computeGaps(subviews: LayoutSubviews, spacing: Double?) -> [Double] {
