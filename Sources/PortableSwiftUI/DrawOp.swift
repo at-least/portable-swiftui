@@ -77,10 +77,13 @@ public enum ImageBufferError: Error, Hashable, Sendable, CustomStringConvertible
   }
 }
 
-/// Tightly packed RGBA8888 pixel data, top row first, four bytes per pixel.
+/// Tightly packed RGBA8888 pixel data, top row first, four bytes per pixel, its alpha premultiplied: the renderer draws
+/// the bytes as that.
 public struct ImageBuffer: Hashable, Sendable {
   public let width: Int
   public let height: Int
+  /// Premultiplied RGBA: `red`, `green` and `blue` of a pixel are already scaled by its `alpha`, so none is above it.
+  /// The initializer checks the count of the bytes alone, so straight-alpha pixels are to be premultiplied before.
   public let rgbaBytes: [UInt8]
 
   public init(width: Int, height: Int, rgbaBytes: [UInt8]) throws(ImageBufferError) {

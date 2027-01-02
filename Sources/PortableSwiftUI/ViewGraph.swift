@@ -226,6 +226,13 @@ internal final class Node {
     isHiddenMounted ? [] : children.filter { !$0.isHiddenMounted }
   }
 
+  /// Whether one click on the node runs something of its view: an `onTapGesture` or a `TapGesture` of one click,
+  /// simultaneous or not.
+  var isClickedOnce: Bool {
+    if case .tap(let tap) = gestureRecognizer, tap.count == 1 { return true }
+    return tapAction != nil
+  }
+
   func resetTransientSpecs() {
     layoutSpec = .transparent
     layoutPriorityOverride = nil
@@ -1095,10 +1102,10 @@ public final class ViewGraph {
   /// and those of what is under it. The modifiers on the wrappers of one child each between `node` and the view are
   /// read as one with those on `node`: where two set the same thing, the outermost wins.
   ///
-  /// The view itself is an element where it is a control, a text, a symbol or a view with a tap gesture; the modifiers'
-  /// label, role, value, traits and actions change that element, and a label alone on what is no element changes the
-  /// one element under it where there is exactly one. `accessibilityElement(children:)` makes one element either way, as
-  /// its behavior says of what is inside.
+  /// The view itself is an element where it is a control, a text, a symbol or a view with a tap of one click; the
+  /// modifiers' label, role, value, traits and actions change that element, and a label alone on what is no element
+  /// changes the one element under it where there is exactly one. `accessibilityElement(children:)` makes one element
+  /// either way, as its behavior says of what is inside.
   private func collectOwnAccessibilityElements(
     from node: Node,
     in entry: SurfaceEntry
@@ -1125,7 +1132,7 @@ public final class ViewGraph {
     let childElements = current.shownChildren.flatMap {
       collectAccessibilityElements(from: $0, in: entry)
     }
-    let press: Set<AccessibilityAction> = current.tapAction == nil ? [] : [.press]
+    let press: Set<AccessibilityAction> = current.isClickedOnce ? [.press] : []
     /// The element the modifiers make for the view as a container, named as they name it.
     func container() -> AccessibilityInfo {
       var info = override.applied(
@@ -1161,7 +1168,7 @@ public final class ViewGraph {
       return [element(intrinsic)]
     }
 
-    if current.tapAction != nil {
+    if current.isClickedOnce {
       return [
         element(
           AccessibilityInfo(role: .button, label: "", value: nil, bounds: current.drawnBounds))

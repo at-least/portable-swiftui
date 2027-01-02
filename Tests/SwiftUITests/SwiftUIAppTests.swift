@@ -332,8 +332,12 @@ private struct Failed: Error, Equatable {
 
 private struct DataOnlyApp: App {
   var body: some Scene {
-    WindowGroup(for: Int.self) { @MainActor $number in Text("number \(number ?? 0)") }
-    WindowGroup("Names", for: String.self) { @MainActor $name in Text(name ?? "nobody") }
+    WindowGroup(for: Int.self) { @MainActor binding in
+      Text("number \(binding.wrappedValue ?? 0)")
+    }
+    WindowGroup("Names", for: String.self) { @MainActor binding in
+      Text(binding.wrappedValue ?? "nobody")
+    }
   }
 }
 

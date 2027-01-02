@@ -167,7 +167,8 @@ extension View {
 
   /// Draws the `Text` views in this view in the system's monospaced design, under the size, weight and family of the
   /// font they otherwise have, while `isActive` is true; `false` is the default design, whatever a `monospaced(_:)`
-  /// around sets. `TextStyle.design` carries it to the renderer.
+  /// around sets. Either is the design of a font of the default design alone: a `Text` inside whose font names another,
+  /// `.serif`, `.rounded` or `.monospaced`, keeps it. `TextStyle.design` carries it to the renderer.
   public func monospaced(_ isActive: Bool = true) -> EnvironmentModifierView<Self> {
     environment(\.fontDesign, isActive ? .monospaced : .default)
   }

@@ -1229,6 +1229,43 @@ struct GesturesAndDragDropTests {
     #expect(log.taps == [Point(x: 15, y: 5)])
   }
 
+  // MARK: - Taps as assistive technology reads them
+
+  @Test func `a view with a tap of one click is read as a button that can be pressed`() throws {
+    let square = Color.red.frame(width: 50, height: 50)
+    let clickable: [(name: String, view: AnyView)] = [
+      ("onTapGesture", AnyView(square.onTapGesture {})),
+      ("onTapGesture(count: 1)", AnyView(square.onTapGesture(count: 1) {})),
+      ("coordinateSpace", AnyView(square.onTapGesture(coordinateSpace: .global) { _ in })),
+      ("gesture", AnyView(square.gesture(TapGesture()))),
+      ("simultaneousGesture", AnyView(square.simultaneousGesture(TapGesture()))),
+    ]
+    for (name, view) in clickable {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children.map(\.info.role) == [.button], "\(name)")
+      #expect(tree.children.map(\.info.actions) == [[.press]], "\(name)")
+    }
+  }
+
+  @Test func `a view with no tap of one click is not read as a button`() throws {
+    let square = Color.red.frame(width: 50, height: 50)
+    let others: [(name: String, view: AnyView)] = [
+      ("count 2", AnyView(square.onTapGesture(count: 2) {})),
+      ("TapGesture(count: 2)", AnyView(square.gesture(TapGesture(count: 2)))),
+      ("drag", AnyView(square.gesture(DragGesture()))),
+    ]
+    for (name, view) in others {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children == [], "\(name)")
+    }
+  }
+
   @Test func `a press on a disabled view with a tap gesture leaves focus where it is`() {
     let graph = ViewGraph()
     let surface = graph.addSurface(

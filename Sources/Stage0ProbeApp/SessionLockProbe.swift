@@ -47,7 +47,7 @@ func driveSessionLock() throws {
     }
     print("state-of-second-lock=\(again.state)")
   }
-  print("graphics-threads-left=\(try runningImpellerThreads())")
+  print("graphics-threads-left=\(try threadNames().filter(isImpellers))")
   print("unlock-after-run=\(refusal { try leftHeld?.unlockAndDestroy() })")
   print("state-after-run=\(leftHeld.map { "\($0.state)" } ?? "none")")
 }
@@ -107,7 +107,7 @@ func driveSessionLockReleasedByCallbacks() throws {
     }
     print("released-from-on-locked=\(held == nil)")
   }
-  print("graphics-threads-left=\(try runningImpellerThreads())")
+  print("graphics-threads-left=\(try threadNames().filter(isImpellers))")
 }
 
 @MainActor
