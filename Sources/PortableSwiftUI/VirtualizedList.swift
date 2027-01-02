@@ -76,11 +76,15 @@ internal struct MountedRowID {
 
   /// Tells apart the rows of one id among the rows to mount, whose ids `ids` gives by their index in the data,
   /// counting no row that is not mounted: a row at the index where a row of its id was mounted keeps that row's
-  /// ordinal; any other takes, of the ordinals the rows of its id had and no row has kept, the one of the earliest
-  /// row, and where none is left, the least ordinal free. So the one row of an id keeps its ordinal wherever it
-  /// moves.
+  /// ordinal. Where the data still has a row of that id at the index of a mounted row that is to be mounted no more,
+  /// as it has after a scroll, that row has left and no other takes its ordinal. Any other row takes, of the ordinals
+  /// the rows of its id had and no row has kept or left with, the one of the earliest row, and where none is left,
+  /// the least ordinal free. So the one row of an id keeps its ordinal wherever it moves. `idInData` gives the id of
+  /// the row the data has now at an index, `nil` past its end, and is asked only of a mounted row whose ordinal a row
+  /// of its id could take.
   static func assign(
-    _ ids: [(index: Int, id: AnyHashable)], after previous: [Int: MountedRowID]
+    _ ids: [(index: Int, id: AnyHashable)], after previous: [Int: MountedRowID],
+    idInData: (Int) -> AnyHashable?
   ) -> [Int: MountedRowID] {
     var assigned: [Int: MountedRowID] = [:]
     var taken: [AnyHashable: Set<Int>] = [:]
@@ -88,6 +92,11 @@ internal struct MountedRowID {
       guard let before = previous[index], before.id == id else { continue }
       assigned[index] = before
       taken[id, default: []].insert(before.ordinal)
+    }
+    let arriving = Set(ids.lazy.filter { assigned[$0.index] == nil }.map(\.id))
+    for (index, row) in previous
+    where arriving.contains(row.id) && assigned[index] == nil && idInData(index) == row.id {
+      taken[row.id, default: []].insert(row.ordinal)
     }
     var earlier: [AnyHashable: [Int]] = [:]
     for (_, row) in previous.sorted(by: { $0.key < $1.key }) {
@@ -214,8 +223,9 @@ extension VirtualizedList: GraphReconcilable {
     let collection = data
     let getID = idForElement
     let makeRow = rowContent
-    // The mounted rows are kept in the node's state storage, after the measured heights where there are any.
-    let mountedSlot = rowHeight == nil ? 1 : 0
+    // The mounted rows are kept in the node's state storage slot 0, whatever `rowHeight` is, so that a change of it
+    // leaves them as they were. Slot 0 is taken before `makeGeometry` takes slot 1.
+    let mounted = node.stateStorage(at: 0, in: graph) { [Int: MountedRowID]() }
 
     let spec = VirtualListNodeSpec(
       geometry: makeGeometry(node: node, in: graph, environment: environment),
@@ -230,11 +240,12 @@ extension VirtualizedList: GraphReconcilable {
           elements.append(element)
           ids.append((rowIndex, AnyHashable(getID(element))))
         }
-        let mounted = listNode.stateStorage(at: mountedSlot, in: targetGraph) {
-          [Int: MountedRowID]()
-        }
         // Written to the value directly, not through set(_:), which would mark the node dirty for a rebuild.
-        mounted.value = MountedRowID.assign(ids, after: mounted.value)
+        mounted.value = MountedRowID.assign(ids, after: mounted.value) { rowIndex in
+          guard rowIndex < collection.count else { return nil }
+          let elementIndex = collection.index(collection.startIndex, offsetBy: rowIndex)
+          return AnyHashable(getID(collection[elementIndex]))
+        }
 
         var activeKeys: [ChildSlotKey] = []
         var rowIndices: [Int] = []
@@ -272,7 +283,7 @@ extension VirtualizedList: GraphReconcilable {
   }
 
   /// The geometry the rows are placed by: fixed with `rowHeight`, else measured, with what earlier reconciles and
-  /// layout passes measured kept in the node's state storage slot 0 across reconciles.
+  /// layout passes measured kept in the node's state storage slot 1 across reconciles.
   private func makeGeometry(
     node: Node,
     in graph: ViewGraph,
@@ -293,7 +304,7 @@ extension VirtualizedList: GraphReconcilable {
         "PortableSwiftUI: a VirtualizedList without rowHeight: starts every row at estimatedRowHeight, else EnvironmentValues.defaultMinListRowHeight, else 28, and \(resolvedEstimate) is not finite and positive; pass estimatedRowHeight: or defaultMinListRowHeight greater than 0."
       )
     }
-    let heights = node.stateStorage(at: 0, in: graph) {
+    let heights = node.stateStorage(at: 1, in: graph) {
       VariableHeightVirtualListLayout(
         rowCount: data.count,
         estimatedRowHeight: resolvedEstimate,

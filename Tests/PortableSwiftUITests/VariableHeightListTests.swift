@@ -100,6 +100,19 @@ private struct GrowingRowPrimitive: CustomPrimitiveView {
   }
 }
 
+/// A row whose id every other row shares, so that nothing but its place tells it from another.
+private struct SameIDRow {
+  let index: Int
+  let id = 0
+}
+
+@MainActor
+private func sameIDList(rowHeight: Double?, rowCount: Int = 30) -> some View {
+  VirtualizedList(
+    (0..<rowCount).map { SameIDRow(index: $0) }, id: \.id, rowHeight: rowHeight, overscanRows: 2
+  ) { row in GrowingRow(index: row.index) }
+}
+
 private func center(of rect: Rect) -> Point {
   Point(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
 }
@@ -766,6 +779,61 @@ private func currentRowFrames(_ graph: ViewGraph, _ surface: SurfaceID) throws -
     #expect(frames[0]?.y == 0)
     #expect(frames[0]?.height == 20)
     #expect(graph.mountedNodeCount(for: surface) <= 1 + 2 * 20)
+  }
+
+  @Test func `a row of a shared id that arrives takes no state from a row that scrolled away`()
+    throws
+  {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(sameIDList(rowHeight: nil))
+    let viewport = Size(width: 300, height: 300)
+    _ = graph.render(surface: surface, in: viewport)
+    let tapPoint = center(of: try #require(try currentRowFrames(graph, surface)[0]))
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: tapPoint, timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: tapPoint, timestamp: 0.1))
+    _ = graph.render(surface: surface, in: viewport)
+
+    #expect(graph.sendScroll(surface: surface, deltaX: 0, deltaY: 600, at: Point(x: 100, y: 150)))
+    _ = graph.render(surface: surface, in: viewport)
+    let values = accessibilityValues(in: try #require(graph.accessibilityTree(for: surface)))
+    #expect(values[0] == nil)
+    #expect(!values.isEmpty)
+    #expect(values.values.allSatisfy { $0 == "taps=0" })
+  }
+
+  @Test func `rows of a shared id keep their state as rowHeight comes and goes`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(sameIDList(rowHeight: nil))
+    let viewport = Size(width: 300, height: 300)
+    _ = graph.render(surface: surface, in: viewport)
+    // Far enough that the first mounted rows are no longer the first of their id to have been mounted.
+    #expect(graph.sendScroll(surface: surface, deltaX: 0, deltaY: 400, at: Point(x: 100, y: 150)))
+    _ = graph.render(surface: surface, in: viewport)
+    let tapPoint = center(of: try #require(try currentRowFrames(graph, surface)[6]))
+    _ = graph.sendPointerEvent(
+      surface: surface, .down(button: .primary, position: tapPoint, timestamp: 0))
+    _ = graph.sendPointerEvent(
+      surface: surface, .up(button: .primary, position: tapPoint, timestamp: 0.1))
+    _ = graph.render(surface: surface, in: viewport)
+
+    for rowHeight in [60, nil, 60] as [Double?] {
+      graph.updateSurface(surface, with: sameIDList(rowHeight: rowHeight))
+      _ = graph.render(surface: surface, in: viewport)
+      let values = accessibilityValues(in: try #require(graph.accessibilityTree(for: surface)))
+      #expect(values.filter { $0.value != "taps=0" } == [6: "taps=1"])
+    }
+    graph.updateSurface(surface, with: sameIDList(rowHeight: nil))
+    _ = graph.render(surface: surface, in: viewport)
+    // Row 0, measured before the scroll and mounted no more: its height outlasts the fixed rowHeight.
+    #expect(try currentRowFrames(graph, surface)[0] == nil)
+    #expect(graph.variableHeightListLayouts(for: surface).first?.measuredHeights[0] == 20)
+
+    // Data that ends before the mounted rows did: none of them is read where the data has no row.
+    graph.updateSurface(surface, with: sameIDList(rowHeight: nil, rowCount: 3))
+    _ = graph.render(surface: surface, in: viewport)
+    #expect(try currentRowFrames(graph, surface).keys.sorted() == [0, 1, 2])
   }
 
   @Test

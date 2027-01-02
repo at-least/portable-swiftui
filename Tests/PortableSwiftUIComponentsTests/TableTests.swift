@@ -1037,11 +1037,13 @@ struct TableTests {
     let surface = graph.addSurface(
       Table(rows) { TableColumn("Name") { person in NamedCountingCell(name: person.name) } })
     _ = graph.render(surface: surface, in: size)
-    let cell = try requireNode("Row8-Count-0", tree: graph.accessibilityTree(for: surface))
-    click(graph, surface: surface, at: center(of: cell.info.bounds))
-    _ = graph.render(surface: surface, in: size)
+    for name in ["Row0", "Row4", "Row8"] {
+      let cell = try requireNode("\(name)-Count-0", tree: graph.accessibilityTree(for: surface))
+      click(graph, surface: surface, at: center(of: cell.info.bounds))
+      _ = graph.render(surface: surface, in: size)
+    }
 
-    // Five rows down: the first rows leave, Row8 stays, and rows that were not mounted arrive.
+    // Seven rows down: Row0 and Row4 leave, Row8 stays, and rows that were not mounted arrive.
     #expect(
       graph.sendScroll(surface: surface, deltaX: 0, deltaY: 24 * 7, at: Point(x: 200, y: 100)))
     _ = graph.render(surface: surface, in: size)
