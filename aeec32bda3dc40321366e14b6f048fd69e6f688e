@@ -1,0 +1,54 @@
+https://github.com/at-least/portable-swiftui/actions/runs/53251628127
+-- Linux
+package: stage-0-probes failed after 55s: all it printed: /home/runner/.cache/one-gate/failures/gate-3292_31659b99d7d600-abb347b2/portable-swiftui-2027-01-02-050945-BACE.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+e packages' dependencies took 11.4 s
+gate: the files meet the standard (20s)
+repo: no-merge-markers passed (0s)
+repo: package-lists passed (0s)
+repo: passed no-merge-markers package-lists
+package: one-manifest-for-everybody passed (0s)
+package: tests-run-on-both passed (0s)
+package: no-apple-branch passed (1s)
+package: no-legacy-ui-name passed (2s)
+package: core-is-memory-safe passed (0s)
+package: unsafe-is-confined passed (0s)
+package: wayland-protocols-in-sync passed (0s)
+package: one-impeller-pin passed (0s)
+package: impeller passed (0s)
+package: build passed (83s)
+package: test-list passed (0s)
+package: core: its output holds no warning of its tests
+package: core: 483 tests ran, as swift test list lists them
+package: core passed (10s)
+package: components: its output holds no warning of its tests
+package: components: 400 tests ran, as swift test list lists them
+package: components passed (3s)
+package: swiftui: its output holds no warning of its tests
+package: swiftui: 40 tests ran, as swift test list lists them
+package: swiftui passed (1s)
+package: consumer: its output holds no warning of its tests
+package: consumer: 4 tests ran, as swift test list lists them
+package: consumer passed (32s)
+package: stage-0-probes: its output holds no warning of its tests
+package: stage-0-probes failed after 55s: all it printed: /home/runner/.cache/one-gate/failures/gate-3292_31659b99d7d600-abb347b2/portable-swiftui-2027-01-02-050945-BACE.txt
+(389 of the 399 lines printed are left out, 0 of them marked as a failure's)
+◇ Test case passing 1 argument example → 1.0x to aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale:) started.
+◇ Test case passing 1 argument example → 1.25x to aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale:) started.
+◇ Test case passing 1 argument example → 1.5x to aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale:) started.
+◇ Test case passing 1 argument example → 2.0x to aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale:) started.
+✔ Test aFillAfterARotationByWholeTurnsIsSnappedToThePixelsOfItsPlace(scale:) with 4 test cases passed after 0.138 seconds.
+◇ Test aGradientFillInsideAScaledSpaceIsSnappedToThePixelsOfItsPlace(scale:) started.
+◇ Test case passerror: Process '/home/runner/work/portable-swiftui/portable-swiftui/.build/out/Products/Debug-linux-x86_64/Stage0ProbeTests-test-runner --skip-build --filter ^(Stage0ProbeTests)\. --no-parallel --event-stream-version 6.3 --event-stream-output-path /tmp/og-0joV1i/gate-portable-swiftui-7-CuoOfN/tmp/swiftpm-test-output-.hB9Na7/event-stream-1-Stage0ProbeTests.jsonl --testing-library
+ing 1 argument example → 1.0x to aGradientFillInsideAScaledSpaceIsSnappedToThePixelsOfItsPlace(scale:) started.
+system_error was thrown in -fno-exceptions mode with error 35 and message "thread::join failed"Note: Some test targets reported failures:
+  - Stage0ProbeTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, Stage0ProbeTests 169
+the tests started and not ended: Stage0ProbeTests.PixelSnappingTests/aGradientFillInsideAScaledSpaceIsSnappedToThePixelsOfItsPlace(scale:)
+the tests listed that the run's event stream does not show started: Stage0ProbeTests.PixelSnappingTests/aBackdropBlurIsSnappedToThePixelsOfItsPlace(scale:), Stage0ProbeTests.PixelSnappingTests/aClipInARotatedSpaceKeepsItsPoints(scale:), Stage0ProbeTests.PixelSnappingTests/aFillInARotatedSpaceKeepsItsPoints(scale:), Stage0ProbeTests.PixelSnappingTests/aFilledTrackFillsEveryRowOfItsTrack(scale:), St
+one-gate.json says why stage-0-probes is there: PLAN.md, section 2 and Stage 1W: each probe has its budget in its test
+one-gate.json says why the part package is there: the Swift package, built and tested against the pinned Impeller
+gate: failed at package/stage-0-probes
+gate: its times are noted on aeec32bda3dc, refs/notes/gate-times/linux: one-gate times compares them
