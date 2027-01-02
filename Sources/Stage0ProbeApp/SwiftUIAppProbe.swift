@@ -30,7 +30,7 @@ private struct ClosedEarlyApp: App {
 /// An `App` launched as its `main()` does, each window closed in turn: the loop ends with the last one alone.
 @MainActor
 func runSwiftUIAppProbe() throws {
-  let launcher = try AppLauncher()
+  let launcher = try AppLauncher(environment: environmentOfProgram())
   // A window closed while the next ones are still to open is the last one open, and ends nothing.
   try launcher.openWindows(of: ClosedEarlyApp())
   launcher.closeWindow(at: 0)

@@ -53,14 +53,15 @@ private struct FocusedEntry {
   }
 
   /// A value that cannot be compared is taken to have changed when another view publishes it, and, where
-  /// `tellsRepublished`, when its view was built again.
+  /// `tellsRepublished`, when its view was built again. A `Binding` has changed when another view publishes it too, equal
+  /// as what it holds may be, as it is written to another place.
   @MainActor
   func differs(from other: FocusedEntry, tellsRepublished: Bool) -> Bool {
     guard let isSame else {
       return source != other.source || other.isSame != nil
         || (tellsRepublished && publication !== other.publication)
     }
-    return !isSame(other.snapshot)
+    return (value is any FocusedSnapshotting && source != other.source) || !isSame(other.snapshot)
   }
 }
 

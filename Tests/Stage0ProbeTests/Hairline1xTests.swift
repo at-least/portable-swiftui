@@ -6,9 +6,8 @@ import Testing
 @testable import PortableSwiftUIComponents
 
 /// The hairline along the bottom of the `.toolbar` and `.searchable` strips, drawn with no window on `lavapipe`.
-// Serialized as `PixelSnappingTests` is, for the memory of `windows-2022`.
 @MainActor
-@Suite(.serialized)
+@Suite
 struct Hairline1xTests {
   private static let page = Size(width: 64, height: 48)
 

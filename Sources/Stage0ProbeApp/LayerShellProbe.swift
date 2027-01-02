@@ -1,3 +1,4 @@
+import Foundation
 import PortableSwiftUI
 import PortableSwiftUIImpeller
 import PortableSwiftUIPlatform
@@ -32,10 +33,16 @@ private func drawn(_ application: Application, _ configuration: LayerShellConfig
   async throws -> LayerSurface
 {
   let surface = try application.makeLayerSurface(configuration)
-  surface.onDraw = { [.fill(Color(red: 0, green: 0, blue: 0, opacity: 0.5))] }
-  // Bounded: a surface that is never configured fails here and not at the test's bound.
-  for _ in 0..<200 where surface.frameCount == 0 {
-    try await Task.sleep(for: .milliseconds(10))
+  let (draws, drawing) = AsyncStream.makeStream(of: Void.self)
+  let ops: [DrawOp] = [.fill(Color(red: 0, green: 0, blue: 0, opacity: 0.5))]
+  // The task that waits runs on a later turn of the loop, by which the frame of these ops is presented. A surface that
+  // is never configured fails at the test's bound.
+  surface.onDraw = {
+    drawing.yield()
+    return ops
+  }
+  for await _ in draws where surface.frameCount > 0 {
+    break
   }
   return surface
 }

@@ -173,7 +173,9 @@ extension LinearGradient: GraphReconcilable {
       return Size(width: max(0, size.width), height: max(0, size.height))
     }
     node.paintSpec = .leaf { frame in
-      guard !gradient.stops.isEmpty else { return [] }
+      guard let first = gradient.stops.first else { return [] }
+      // `DrawOp.fillLinearGradient` takes two stops at least, and a gradient of one is that color throughout.
+      guard gradient.stops.count > 1 else { return [.fillRect(frame, first.color)] }
       return [
         .fillLinearGradient(
           frame,
@@ -212,5 +214,28 @@ extension ShapeStyleFill: GraphReconcilable {
     node.layoutSpec = .leaf { proposal in shape.sizeThatFits(proposal) }
     node.paintSpec = .leaf { frame in shape.fillDrawOps(in: frame, color: color) }
     graph.finalizeChildren(of: node, activeKeys: [])
+  }
+}
+
+/// A shape stroked with the color a `ShapeStyle` resolves to in the environment of the view, as `StrokedShape` is with
+/// its `Color`.
+@MainActor
+struct ShapeStyleStroke<Sh: Shape, S: ShapeStyle>: View {
+  var shape: Sh
+  var style: S
+  var lineWidth: Double
+  var isBorder: Bool
+
+  var body: Never {
+    fatalError("PortableSwiftUI: ShapeStyleStroke is reconciled directly by ViewGraph.")
+  }
+}
+
+extension ShapeStyleStroke: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    StrokedShape(
+      shape: shape, color: style.resolveColor(in: environment), lineWidth: lineWidth,
+      isBorder: isBorder
+    ).reconcile(node: node, in: graph, environment: environment)
   }
 }

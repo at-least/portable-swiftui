@@ -10,17 +10,23 @@ func driveSessionLock() throws {
   var leftHeld: SessionLock?
   try run(application) {
     print("supports-session-lock=\(application.supportsSessionLock)")
+    // What the waits below look again at. A lock that is never answered fails at the test's bound.
+    let (changes, changed) = AsyncStream.makeStream(of: Void.self)
     let lock = try application.makeSessionLock()
     var configures = 0
+    lock.onLocked = { changed.yield() }
     lock.onSurfaceConfigured = { surface in
       configures += 1
-      surface.onDraw = { [.fill(Color(red: 0, green: 0, blue: 0))] }
+      // The task that waits runs on a later turn of the loop, by which the frame of these ops is presented.
+      surface.onDraw = {
+        changed.yield()
+        return [.fill(Color(red: 0, green: 0, blue: 0))]
+      }
     }
     print("state-at-first=\(lock.state)")
     print("surfaces=\(lock.surfaces.count)")
-    // Bounded: a lock that is never answered fails here and not at the test's bound.
-    for _ in 0..<200 where lock.state != .locked || !lock.surfaces.contains(where: isDrawn) {
-      try await Task.sleep(for: .milliseconds(10))
+    for await _ in changes where lock.state == .locked && lock.surfaces.contains(where: isDrawn) {
+      break
     }
     print("state-while-held=\(lock.state)")
     print("configured=\(configures > 0)")
@@ -32,9 +38,12 @@ func driveSessionLock() throws {
     // A second lock is granted only where the first one was released. It is left held, for the loop to abandon.
     let again = try application.makeSessionLock()
     leftHeld = again
+    let (answers, answered) = AsyncStream.makeStream(of: Void.self)
+    again.onLocked = { answered.yield() }
+    again.onFinished = { answered.yield() }
     print("another-while-held=\(refusal { _ = try application.makeSessionLock() })")
-    for _ in 0..<200 where again.state == .locking {
-      try await Task.sleep(for: .milliseconds(10))
+    for await _ in answers where again.state != .locking {
+      break
     }
     print("state-of-second-lock=\(again.state)")
   }
@@ -68,24 +77,34 @@ private func caseName(_ error: SessionLockError) -> String {
 func driveSessionLockReleasedByCallbacks() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
   var held: SessionLock?
+  let (releases, released) = AsyncStream.makeStream(of: Void.self)
   let release: @MainActor () throws -> Void = {
     try held?.unlockAndDestroy()
     held = nil
+    released.yield()
   }
   try run(application) {
     held = try application.makeSessionLock()
     print("surfaces=\(held?.surfaces.count ?? 0)")
     held?.onSurfaceConfigured = { surface in
       surface.onDraw = {
-        try release()
+        // A compositor may ask for a frame before it sends `locked`, and no lock is released while `locking`.
+        if held?.state == .locked { try release() }
         return []
       }
     }
-    for _ in 0..<200 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
+    held?.onLocked = {
+      for surface in held?.surfaces ?? [] { surface.setNeedsDisplay() }
+    }
+    for await _ in releases where held == nil {
+      break
+    }
     print("released-from-on-draw=\(held == nil)")
     held = try application.makeSessionLock()
     held?.onLocked = release
-    for _ in 0..<200 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
+    for await _ in releases where held == nil {
+      break
+    }
     print("released-from-on-locked=\(held == nil)")
   }
   print("graphics-threads-left=\(try threadNames().filter(isImpellers))")

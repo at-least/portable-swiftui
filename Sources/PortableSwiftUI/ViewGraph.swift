@@ -226,6 +226,13 @@ internal final class Node {
     isHiddenMounted ? [] : children.filter { !$0.isHiddenMounted }
   }
 
+  /// Whether one click on the node runs something of its view: an `onTapGesture` or a `TapGesture` of one click,
+  /// simultaneous or not.
+  var isClickedOnce: Bool {
+    if case .tap(let tap) = gestureRecognizer, tap.count == 1 { return true }
+    return tapAction != nil
+  }
+
   func resetTransientSpecs() {
     layoutSpec = .transparent
     layoutPriorityOverride = nil
@@ -1095,14 +1102,16 @@ public final class ViewGraph {
   /// and those of what is under it. The modifiers on the wrappers of one child each between `node` and the view are
   /// read as one with those on `node`: where two set the same thing, the outermost wins.
   ///
-  /// The view itself is an element where it is a control, a text, a symbol or a view with a tap gesture; the modifiers'
-  /// label, role, value, traits and actions change that element, and a label alone on what is no element changes the
-  /// one element under it where there is exactly one. `accessibilityElement(children:)` makes one element either way, as
-  /// its behavior says of what is inside.
+  /// The view itself is an element where it is a control, a text, a symbol or a view with a tap of one click; the
+  /// modifiers' label, role, value, traits and actions change that element, and a label alone on what is no element
+  /// changes the one element under it where there is exactly one. `accessibilityElement(children:)` makes one element
+  /// either way, as its behavior says of what is inside.
   private func collectOwnAccessibilityElements(
     from node: Node,
     in entry: SurfaceEntry
   ) -> [CollectedAccessibility] {
+    // The root of a surface or of a presentation has no parent's `shownChildren` to leave it out.
+    guard !node.isHiddenMounted else { return [] }
     var override = node.accessibilityOverride
     var actions = node.customAccessibilityActions
     var current = node
@@ -1123,7 +1132,7 @@ public final class ViewGraph {
     let childElements = current.shownChildren.flatMap {
       collectAccessibilityElements(from: $0, in: entry)
     }
-    let press: Set<AccessibilityAction> = current.tapAction == nil ? [] : [.press]
+    let press: Set<AccessibilityAction> = current.isClickedOnce ? [.press] : []
     /// The element the modifiers make for the view as a container, named as they name it.
     func container() -> AccessibilityInfo {
       var info = override.applied(
@@ -1139,7 +1148,9 @@ public final class ViewGraph {
     func element(_ info: AccessibilityInfo) -> CollectedAccessibility {
       var base = override.applied(to: info)
       base.actions.formUnion(press)
-      return CollectedAccessibility(info: base, children: childElements, actions: actions)
+      return CollectedAccessibility(
+        info: base, children: childElements, actions: actions,
+        removedTraits: override.removedTraits)
     }
 
     if let primitive = current.primitiveSpec {
@@ -1157,7 +1168,7 @@ public final class ViewGraph {
       return [element(intrinsic)]
     }
 
-    if current.tapAction != nil {
+    if current.isClickedOnce {
       return [
         element(
           AccessibilityInfo(role: .button, label: "", value: nil, bounds: current.drawnBounds))
@@ -1166,7 +1177,11 @@ public final class ViewGraph {
 
     guard !override.isEmpty else { return childElements }
     if override.childBehavior == .contain {
-      return [CollectedAccessibility(info: container(), children: childElements, actions: actions)]
+      return [
+        CollectedAccessibility(
+          info: container(), children: childElements, actions: actions,
+          removedTraits: override.removedTraits)
+      ]
     }
 
     var single: CollectedAccessibility
@@ -1174,11 +1189,14 @@ public final class ViewGraph {
       override.role == nil || override.role == childElements[0].info.role
     {
       single = childElements[0]
+      single.removedTraits.formUnion(override.removedTraits)
       single.info = override.applied(to: single.info)
+      single.info.traits.subtract(single.removedTraits)
       single.actions = actions.merged(over: single.actions)
     } else {
       single = CollectedAccessibility(
-        info: container(), children: childElements, actions: actions)
+        info: container(), children: childElements, actions: actions,
+        removedTraits: override.removedTraits)
     }
     switch override.childBehavior {
     case .ignore:
@@ -1203,6 +1221,9 @@ struct CollectedAccessibility {
   var info: AccessibilityInfo
   var children: [CollectedAccessibility] = []
   var actions: [CustomAccessibilityAction] = []
+  /// The traits the modifiers read into this element so far took from it, which those around a wrapper that lays it
+  /// out do not add back.
+  var removedTraits: AccessibilityTraits = []
 
   var node: AccessibilityNode {
     AccessibilityNode(info: info, children: children.map(\.node))
@@ -1210,7 +1231,9 @@ struct CollectedAccessibility {
 
   /// The labels of `elements` and of what is under each, in order, the empty ones left out.
   static func labels(in elements: [CollectedAccessibility]) -> [String] {
-    elements.flatMap { $0.info.label.isEmpty ? [] : [$0.info.label] + labels(in: $0.children) }
+    elements.flatMap {
+      ($0.info.label.isEmpty ? [] : [$0.info.label]) + labels(in: $0.children)
+    }
   }
 }
 

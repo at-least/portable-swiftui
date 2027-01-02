@@ -26,19 +26,32 @@ import Foundation
     return count
   }
 
-  /// The names of this process's threads, skipping any thread that exits between listing and reading.
+  /// The names of this process's threads, without those that exit. `pthread_join` returns before the kernel has taken
+  /// the thread off `/proc/self/task`, so a joined thread may still be listed there, with `PF_EXITING` set since before
+  /// the join could return.
   func threadNames() throws -> [String] {
-    try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted().compactMap {
-      thread in
-      do {
-        let name = try String(contentsOfFile: "/proc/self/task/\(thread)/comm", encoding: .utf8)
-        return name.trimmingCharacters(in: .newlines)
-      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-        return nil
-      } catch let error as POSIXError where error.code == .ENOENT {
-        return nil
+    let exiting: UInt = 0x4  // PF_EXITING, in the flags of /proc/<pid>/task/<tid>/stat.
+    return try FileManager.default.contentsOfDirectory(atPath: "/proc/self/task").sorted()
+      .compactMap { thread in
+        let path = "/proc/self/task/\(thread)/stat"
+        let stat: String
+        do {
+          stat = try String(contentsOfFile: path, encoding: .utf8)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+          return nil
+        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ESRCH {
+          return nil
+        }
+        // "<tid> (<name>) <state> <ppid> <pgrp> <session> <tty> <tpgid> <flags> ...", where the name may hold spaces.
+        guard let open = stat.firstIndex(of: "("), let close = stat.lastIndex(of: ")") else {
+          throw ProbeError(description: "\(path) names no thread: \(stat)")
+        }
+        let fields = stat[stat.index(after: close)...].split(separator: " ")
+        guard fields.count > 6, let flags = UInt(fields[6]) else {
+          throw ProbeError(description: "\(path) has no flags: \(stat)")
+        }
+        return flags & exiting == 0 ? String(stat[stat.index(after: open)..<close]) : nil
       }
-    }
   }
 #elseif os(Windows)
   /// The working set size of this process in bytes.

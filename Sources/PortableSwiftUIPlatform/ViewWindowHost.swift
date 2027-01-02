@@ -22,6 +22,7 @@ public final class ViewWindowHost {
   private let clockOrigin = ContinuousClock.now
   private var animationTask: Task<Void, Never>?
   private var isClosed = false
+  private let keptPress = KeptKeyPress()
   /// The session last sent to the window, or `nil` when none is started.
   private var lastTextInputSession: TextInputSession?
   /// The modifier keys down in the window, as its last `.modifiersChanged` event said them; none once the window is
@@ -106,7 +107,8 @@ public final class ViewWindowHost {
       timestamp: monotonicSeconds(),
       readClipboard: { [weak self] in self?.application.clipboard ?? "" },
       writeClipboard: { [weak self] text in self?.application.clipboard = text },
-      setCursor: { [weak self] shape in self?.window.setCursor(shape) })
+      setCursor: { [weak self] shape in self?.window.setCursor(shape) },
+      keptPress: keptPress)
     {
       window.setNeedsDisplay()
     }
@@ -149,11 +151,18 @@ public final class ViewWindowHost {
     }
   }
 
+  /// What `dispatchEvent` keeps from one event of a surface to the next.
+  final class KeptKeyPress {
+    /// Whether the last key going down typed a character and was taken, so that the text it types, which both keyboards
+    /// report after the key, is to reach no control.
+    var dropsText = false
+  }
+
   /// Dispatches a non-closing `WindowEvent` to `graph` on `surfaceID` using monotonic `timestamp`
   /// seconds. Clipboard shortcuts (`.c`/`.x`/`.v` with `.control` or `.command`) that the focused control
   /// takes interact with `readClipboard` / `writeClipboard`; every other key going down, and every release,
-  /// is routed by `ViewGraph.sendKeyPress`. Returns `true` when actions were produced or graph state
-  /// changed and a redraw is needed. A move, a drag and a leave of the pointer give `setCursor` the shape of the
+  /// is routed by `ViewGraph.sendKeyPress`. The text of a key press that was taken is dropped, by `keptPress`. Returns
+  /// `true` when actions were produced or graph state changed and a redraw is needed. A move, a drag and a leave of the pointer give `setCursor` the shape of the
   /// pointer style of the view under it, the arrow where there is none or the pointer has left.
   @discardableResult
   static func dispatchEvent(
@@ -163,8 +172,16 @@ public final class ViewWindowHost {
     timestamp: Double,
     readClipboard: () -> String = { "" },
     writeClipboard: (String) -> Void = { _ in },
-    setCursor: (CursorShape) -> Void = { _ in }
+    setCursor: (CursorShape) -> Void = { _ in },
+    keptPress: KeptKeyPress = KeptKeyPress()
   ) -> Bool {
+    let dropsText = keptPress.dropsText
+    switch event {
+    case .keyDown, .keyUp, .textCommitted, .textComposing, .pointerDown, .focusChanged(false):
+      keptPress.dropsText = false
+    default:
+      break
+    }
     switch event {
     case .focusChanged(let focused):
       graph.updateSurfaceEnvironment(surfaceID) { $0.appearsActive = focused }
@@ -224,12 +241,18 @@ public final class ViewWindowHost {
           break
         }
       }
-      return sendKeyPress(key, modifiers, phase: .down, to: graph, surfaceID: surfaceID)
+      let taken = sendKeyPress(key, modifiers, phase: .down, to: graph, surfaceID: surfaceID)
+      // A key that types nothing is followed by no text of its own: the next text is another key's.
+      let types = keyPressCharacters(for: key, modifiers: modifiers).0.character.unicodeScalars
+        .allSatisfy { $0.value >= 0x20 && !(0xF700...0xF8FF).contains($0.value) }
+      keptPress.dropsText = taken && types
+      return taken
 
     case .keyUp(let key, let modifiers):
       return sendKeyPress(key, modifiers, phase: .up, to: graph, surfaceID: surfaceID)
 
     case .textCommitted(let text):
+      guard !dropsText else { return false }
       return graph.sendTextCommitted(surface: surfaceID, text)
 
     case .textComposing(let text, let selection):

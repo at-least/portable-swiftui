@@ -7,13 +7,27 @@ public import PortableSwiftUI
 /// system, which opens `http`, `https` and `mailto` URLs alone. On Windows the system opens one only for an action read
 /// from `EnvironmentValues.openURL` in a window of an `App`, which gives it the program's environment variables.
 public struct OpenURLAction: Sendable {
-  public enum Result: Hashable, Sendable {
+  public struct Result: Hashable, Sendable {
+    fileprivate enum Choice: Hashable, Sendable {
+      case handled
+      case discarded
+      /// The system opens `url`, or the URL the action was called with where it is `nil`.
+      case system(url: URL?)
+    }
+
+    fileprivate let choice: Choice
+
     /// The handler opened the URL itself.
-    case handled
+    public static let handled = Result(choice: .handled)
     /// Nothing opens the URL.
-    case discarded
+    public static let discarded = Result(choice: .discarded)
     /// The system opens the URL.
-    case systemAction
+    public static let systemAction = Result(choice: .system(url: nil))
+
+    /// The system opens `url` in the place of the URL the action was called with.
+    public static func systemAction(_ url: URL) -> Result {
+      Result(choice: .system(url: url))
+    }
   }
 
   private let handler: @MainActor @Sendable (URL) -> Result
@@ -46,13 +60,13 @@ public struct OpenURLAction: Sendable {
   }
 
   /// Opens `url` and calls `completion` with whether it was opened: at once where the handler says `.handled` or
-  /// `.discarded`, and when the system's command ends where it says `.systemAction`.
+  /// `.discarded`, and when the system's command ends where it says `.systemAction`, with the URL given to it or not.
   @MainActor
   public func callAsFunction(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
-    switch handler(url) {
+    switch handler(url).choice {
     case .handled: completion(true)
     case .discarded: completion(false)
-    case .systemAction: system(url, systemEnvironment, completion)
+    case .system(let other): system(other ?? url, systemEnvironment, completion)
     }
   }
 }
@@ -90,12 +104,13 @@ final class SystemURLOpener {
   }
 
   /// The program that opens `url` and its arguments. On Windows it is not `cmd /c start`, which reads `&`, `|` and `^`
-  /// of a URL as its own. `nil` where `environment` does not say, as `SystemRoot`, where Windows has its programs.
+  /// of a URL as its own. `nil` where `environment` does not say, as `windowsSystemRoot(in:)` reads it, where Windows has
+  /// its programs.
   static func command(
     for url: URL, environment: [String: String]
   ) -> (executable: URL, arguments: [String])? {
     #if os(Windows)
-      guard let root = environment["SystemRoot"] else { return nil }
+      guard let root = windowsSystemRoot(in: environment) else { return nil }
       return (
         URL(filePath: "\(root)\\System32\\rundll32.exe"),
         ["url.dll,FileProtocolHandler", url.absoluteString]
@@ -115,8 +130,8 @@ final class SystemURLOpener {
     }
     guard let command = Self.command(for: url, environment: environment) else {
       report(
-        "\(String(reflecting: url.absoluteString)) was not opened: openURL was given no SystemRoot; call the action read "
-          + "from @Environment(\\.openURL) in a window of an App whose environment has SystemRoot"
+        "\(String(reflecting: url.absoluteString)) was not opened: openURL was given no SystemRoot that is an absolute path; "
+          + "call the action read from @Environment(\\.openURL) in a window of an App whose environment has one"
       )
       completion(false)
       return

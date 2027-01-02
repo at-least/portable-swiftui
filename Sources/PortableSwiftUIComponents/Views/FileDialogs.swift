@@ -302,10 +302,10 @@ struct FileExporterModifier<Document: FileDocument>: ViewModifier {
   }
 
   /// Writes `data` whole to the file `url` stands for, a symbolic link staying one: to a file beside it that is renamed
-  /// over it, so that it is either the file it was or the whole of the new one.
+  /// over it, so that it is either the file it was or the whole of the new one. What is not a regular file is refused.
   static func write(_ data: Data, to url: URL) throws {
     do {
-      try data.write(to: symbolicLinkTarget(of: url), options: .atomic)
+      try data.write(to: regularFileTarget(of: url).url, options: .atomic)
     } catch {
       throw FileExportError.writeFailed(url: url, reason: "\(error)")
     }

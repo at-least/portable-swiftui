@@ -19,6 +19,9 @@ private final class Log {
   var controlActions: [PointerAction] = []
 
   /// A binding that records what it is set to under `name`.
+  /// The surface a callback cancels the press of, set once it is added.
+  var surface: SurfaceID?
+
   func binding(_ name: String) -> Binding<Bool> {
     Binding(
       get: { false },
@@ -932,8 +935,9 @@ struct GesturesAndDragDropTests {
     _ = settle(graph, surface, in: canvas)
     let center = Point(x: 100, y: 100)
 
-    // Shown: the hover, a click and a drag of the red square are told; a drag of the corner source, at 170...190
-    // across, is dropped on the red target over the green one.
+    // Shown: the hover, a click and a drag of the red square are told, and its own source is dragged out of it and
+    // dropped on the green target behind; a drag of the corner source, at 170...190 across, is dropped on the red target
+    // over the green one.
     move(graph, surface, to: center, time: 0)
     #expect(log.hover == [.active(Point(x: 25, y: 25))])
     click(graph, surface, at: center, time: 1)
@@ -946,16 +950,19 @@ struct GesturesAndDragDropTests {
     #expect(log.ends.count == 1)
     #expect(log.taps == [center])
     #expect(log.hover.last == .ended)
+    #expect(log.given == 1)
+    #expect(log.drops == ["behind 80,50"])
+    #expect(log.targeted == ["front-true", "front-false"])
     let hoverCount = log.hover.count
     press(graph, surface, at: Point(x: 180, y: 100), time: 3)
     move(graph, surface, to: Point(x: 185, y: 100), time: 3.1)
-    #expect(log.given == 1)
-    #expect(log.targeted == [])
-    move(graph, surface, to: Point(x: 120, y: 100), time: 3.2)
-    #expect(log.targeted == ["front-true"])
-    release(graph, surface, at: Point(x: 120, y: 100), time: 3.3)
-    #expect(log.drops == ["front 45,25"])
+    #expect(log.given == 2)
     #expect(log.targeted == ["front-true", "front-false"])
+    move(graph, surface, to: Point(x: 120, y: 100), time: 3.2)
+    #expect(log.targeted.suffix(1) == ["front-true"])
+    release(graph, surface, at: Point(x: 120, y: 100), time: 3.3)
+    #expect(log.drops == ["behind 80,50", "front 45,25"])
+    #expect(log.targeted == ["front-true", "front-false", "front-true", "front-false"])
     #expect(log.hover.count == hoverCount + 2)
 
     // Hidden: the hover is told ended by the layout that hides it, and nothing on the square is told again.
@@ -980,7 +987,7 @@ struct GesturesAndDragDropTests {
     move(graph, surface, to: Point(x: 120, y: 100), time: 8.2)
     #expect(log.targeted.suffix(1) == ["behind-true"])
     release(graph, surface, at: Point(x: 120, y: 100), time: 8.3)
-    #expect(log.drops == ["front 45,25", "behind 70,50"])
+    #expect(log.drops == ["behind 80,50", "front 45,25", "behind 70,50"])
     #expect(log.targeted.suffix(2) == ["behind-true", "behind-false"])
     #expect(log.given == told.4 + 1)
   }
@@ -1008,5 +1015,272 @@ struct GesturesAndDragDropTests {
     #expect(tree.children.map(\.info.label) == ["Square"])
     #expect(tree.children.map(\.info.bounds) == [Rect(x: 90, y: 90, width: 20, height: 20)])
     #expect(tree.children.flatMap(\.children).isEmpty)
+  }
+
+  // MARK: - Views drawn over a gesture or a drag source
+
+  @Test func `a passive view drawn over a gesture or an onDrag leaves the press to it`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      ZStack {
+        Color.red.frame(width: 50, height: 50)
+          .gesture(TapGesture().onEnded { _ in log.singles += 1 })
+          .onDrag {
+            log.given += 1
+            return .plainText("payload")
+          }
+        Color.white.frame(width: 50, height: 50)
+        Text("badge")
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    #expect(log.singles == 1)
+    press(graph, surface, at: Point(x: 100, y: 100), time: 1)
+    move(graph, surface, to: Point(x: 120, y: 100), time: 1.1)
+    #expect(log.given == 1)
+  }
+
+  @Test func `a view with a gesture drawn over another takes the press from it`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      ZStack {
+        Color.red.frame(width: 50, height: 50)
+          .gesture(TapGesture().onEnded { _ in log.singles += 1 })
+        Color.white.frame(width: 50, height: 50)
+          .gesture(TapGesture().onEnded { _ in log.doubles += 1 })
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    #expect(log.singles == 0)
+    #expect(log.doubles == 1)
+  }
+
+  @Test func `an onDrop of the foreground takes a drop before the one in its background`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      ZStack {
+        Color.blue.frame(width: 60, height: 60)
+          .onDrop(of: ["public.plain-text"], isTargeted: log.binding("front")) { _, _ in
+            log.drops.append("front")
+            return true
+          }
+          .background {
+            Color.green.frame(width: 100, height: 100)
+              .onDrop(of: ["public.plain-text"], isTargeted: log.binding("back")) { _, _ in
+                log.drops.append("back")
+                return true
+              }
+          }
+        Color.red.frame(width: 20, height: 20).onDrag { .plainText("payload") }
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    press(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    move(graph, surface, to: Point(x: 110, y: 100), time: 0.1)
+    release(graph, surface, at: Point(x: 110, y: 100), time: 0.2)
+    #expect(log.targeted == ["front-true", "front-false"])
+    #expect(log.drops == ["front"])
+  }
+
+  // MARK: - Tap counts
+
+  @Test func `a tap of count 4 ends at the fourth click in a row`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).onTapGesture(count: 4, coordinateSpace: .global) {
+        _ in log.singles += 1
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    for index in 0..<4 {
+      click(graph, surface, at: Point(x: 100, y: 100), time: Double(index) * 0.2)
+    }
+    #expect(log.singles == 1)
+  }
+
+  @Test func `onTapGesture(count:) with no place runs at that many clicks`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).onTapGesture(count: 2) { log.doubles += 1 })
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    #expect(log.doubles == 0)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0.2)
+    #expect(log.doubles == 1)
+  }
+
+  @Test func `a click on a view with no tap gesture between two clicks ends the streak`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).onTapGesture(count: 2, coordinateSpace: .global) {
+        _ in log.doubles += 1
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    click(graph, surface, at: Point(x: 10, y: 10), time: 0.15)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0.3)
+    #expect(log.doubles == 0)
+  }
+
+  // MARK: - A DragGesture of no distance
+
+  @Test func `a DragGesture of no distance or less begins at the press`() {
+    for distance in [0.0, -10.0] {
+      let log = Log()
+      let graph = ViewGraph()
+      let surface = graph.addSurface(
+        Color.red.frame(width: 50, height: 50).gesture(
+          DragGesture(minimumDistance: distance)
+            .onChanged { log.changes.append($0) }
+            .onEnded { log.ends.append($0) }))
+      _ = graph.render(surface: surface, in: canvas)
+      press(graph, surface, at: Point(x: 100, y: 100), time: 0)
+      #expect(log.changes.map(\.translation) == [Size(width: 0, height: 0)], "\(distance)")
+      release(graph, surface, at: Point(x: 100, y: 100), time: 0.1)
+      #expect(log.changes.count == 1, "\(distance)")
+      #expect(log.ends.map(\.translation) == [Size(width: 0, height: 0)], "\(distance)")
+    }
+  }
+
+  // MARK: - A press cancelled by what it tells
+
+  @Test func `a press cancelled by a drag's onChanged stays cancelled`() {
+    let log = Log()
+    let graph = ViewGraph()
+    log.surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).gesture(
+        DragGesture(minimumDistance: 5)
+          .onChanged {
+            log.changes.append($0)
+            if let surface = log.surface { cancel(graph, surface) }
+          }
+          .onEnded { log.ends.append($0) }))
+    guard let surface = log.surface else { return }
+    _ = graph.render(surface: surface, in: canvas)
+    press(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    move(graph, surface, to: Point(x: 110, y: 100), time: 0.1)
+    move(graph, surface, to: Point(x: 120, y: 100), time: 0.2)
+    release(graph, surface, at: Point(x: 120, y: 100), time: 0.3)
+    #expect(log.changes.count == 1)
+    #expect(log.ends == log.changes)
+  }
+
+  @Test func `a press cancelled as a drop target is told targeted drops nothing`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let targeted = Binding<Bool>(
+      get: { false },
+      set: {
+        log.targeted.append("\($0)")
+        if $0, let surface = log.surface { cancel(graph, surface) }
+      })
+    log.surface = graph.addSurface(
+      ZStack {
+        Color.green.frame(width: 100, height: 100)
+          .onDrop(of: ["public.plain-text"], isTargeted: targeted) { _, _ in
+            log.drops.append("green")
+            return true
+          }
+        Color.red.frame(width: 20, height: 20).onDrag { .plainText("payload") }
+      })
+    guard let surface = log.surface else { return }
+    _ = graph.render(surface: surface, in: canvas)
+    press(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    move(graph, surface, to: Point(x: 110, y: 100), time: 0.1)
+    move(graph, surface, to: Point(x: 120, y: 100), time: 0.2)
+    release(graph, surface, at: Point(x: 120, y: 100), time: 0.3)
+    #expect(log.targeted == ["true", "false"])
+    #expect(log.drops == [])
+  }
+
+  // MARK: - Tap gestures beside the taps of onTapGesture
+
+  @Test func `a view with a tap gesture and an onDrag is clicked and dragged alike`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50)
+        .gesture(TapGesture().onEnded { _ in log.singles += 1 })
+        .onDrag {
+          log.given += 1
+          return .plainText("payload")
+        })
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 100, y: 100), time: 0)
+    #expect(log.singles == 1)
+    press(graph, surface, at: Point(x: 100, y: 100), time: 1)
+    move(graph, surface, to: Point(x: 110, y: 100), time: 1.1)
+    #expect(log.given == 1)
+  }
+
+  @Test func `sendPointerClick runs a tap gesture of one click, with its place`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).onTapGesture(count: 1, coordinateSpace: .local) {
+        log.taps.append($0)
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    #expect(graph.sendPointerClick(surface: surface, at: Point(x: 90, y: 80)))
+    #expect(log.taps == [Point(x: 15, y: 5)])
+  }
+
+  // MARK: - Taps as assistive technology reads them
+
+  @Test func `a view with a tap of one click is read as a button that can be pressed`() throws {
+    let square = Color.red.frame(width: 50, height: 50)
+    let clickable: [(name: String, view: AnyView)] = [
+      ("onTapGesture", AnyView(square.onTapGesture {})),
+      ("onTapGesture(count: 1)", AnyView(square.onTapGesture(count: 1) {})),
+      ("coordinateSpace", AnyView(square.onTapGesture(coordinateSpace: .global) { _ in })),
+      ("gesture", AnyView(square.gesture(TapGesture()))),
+      ("simultaneousGesture", AnyView(square.simultaneousGesture(TapGesture()))),
+    ]
+    for (name, view) in clickable {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children.map(\.info.role) == [.button], "\(name)")
+      #expect(tree.children.map(\.info.actions) == [[.press]], "\(name)")
+    }
+  }
+
+  @Test func `a view with no tap of one click is not read as a button`() throws {
+    let square = Color.red.frame(width: 50, height: 50)
+    let others: [(name: String, view: AnyView)] = [
+      ("count 2", AnyView(square.onTapGesture(count: 2) {})),
+      ("TapGesture(count: 2)", AnyView(square.gesture(TapGesture(count: 2)))),
+      ("drag", AnyView(square.gesture(DragGesture()))),
+    ]
+    for (name, view) in others {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children == [], "\(name)")
+    }
+  }
+
+  @Test func `a press on a disabled view with a tap gesture leaves focus where it is`() {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        KeyPad(name: "pad", log: KeyLog(), isInput: true)
+        Color.red.frame(width: 50, height: 50)
+          .gesture(TapGesture().onEnded { _ in })
+          .disabled(true)
+      })
+    _ = graph.render(surface: surface, in: canvas)
+    graph.sendKey(surface: surface, .tab)
+    let focused = graph.focusedID(for: surface)
+    #expect(focused != nil)
+    // The pad is 80 by 20 above the square, the two centered: the square is at 85...135 down.
+    click(graph, surface, at: Point(x: 100, y: 110), time: 0)
+    #expect(graph.focusedID(for: surface) == focused)
   }
 }

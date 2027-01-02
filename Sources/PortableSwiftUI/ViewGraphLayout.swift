@@ -155,8 +155,9 @@ extension ViewGraph {
   }
 
   /// Dispatches a primary pointer click at `point` (in surface content coordinates) using `HitTestTree`.
-  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler was invoked. A presentation showing content
-  /// takes the click first: one outside a popover dismisses it, and one on a sheet's scrim reaches nothing.
+  /// Returns `true` if an enabled, unclipped `.onTapGesture` handler or tap gesture of one click was invoked. A
+  /// presentation showing content takes the click first: one outside a popover dismisses it, and one on a sheet's scrim
+  /// reaches nothing.
   @discardableResult
   public func sendPointerClick(surface id: SurfaceID, at point: Point) -> Bool {
     guard let entry = surfaces[id], let root = entry.rootNode else { return false }
@@ -166,7 +167,8 @@ extension ViewGraph {
       return false
     }
     var actionsByID: [InteractionID: @MainActor () -> Void] = [:]
-    let target = buildTapOnlyHitTarget(for: topmost?.content ?? root, actions: &actionsByID)
+    let target = buildTapOnlyHitTarget(
+      for: topmost?.content ?? root, at: point, actions: &actionsByID)
     let tree = HitTestTree(roots: [target])
     guard let hitID = tree.hitTest(point), let action = actionsByID[hitID] else {
       return false
@@ -176,8 +178,8 @@ extension ViewGraph {
   }
 
   /// Dispatches a scroll delta at `point` (in surface content coordinates) to the front-most enabled
-  /// `ScrollView` or `List`. Returns `true` if a scrollable view accepted the scroll and its offset changed.
-  /// While a presentation shows content, only the scroll views in it are scrolled.
+  /// `ScrollView` or `VirtualizedList`. Returns `true` if a scrollable view accepted the scroll and its offset
+  /// changed. While a presentation shows content, only the scroll views in it are scrolled.
   @discardableResult
   public func sendScroll(
     surface id: SurfaceID,
@@ -499,7 +501,7 @@ extension ViewGraph {
       let rowIndex = rowIndices[childOffset]
       guard let row = measuredRows[rowIndex] else {
         fatalError(
-          "PortableSwiftUI: row \(rowIndex) of a List that measures its rows was mounted after the layout pass measured its rows."
+          "PortableSwiftUI: row \(rowIndex) of a VirtualizedList that measures its rows was mounted after the layout pass measured its rows."
         )
       }
       // Measured at `proposal` above; placing at the same proposal reads that measurement from the cache.
@@ -850,28 +852,40 @@ extension ViewGraph {
     emitDrawOps(from: node, in: entry, into: &ops)
   }
 
-  /// The tap view at or under `node` takes the click, where one is enabled and takes hit testing; a view that takes
-  /// none, as `allowsHitTesting(false)` says, is disabled in the tree with all that is inside it.
+  /// The tap view or tap gesture at or under `node` takes the click at `point`, where one is enabled and takes hit
+  /// testing; a view that takes none, as `allowsHitTesting(false)` says, is disabled in the tree with all that is inside
+  /// it.
   private func buildTapOnlyHitTarget(
     for node: Node,
+    at point: Point,
     allowsHitTesting ancestorAllowsHitTesting: Bool = true,
     actions: inout [InteractionID: @MainActor () -> Void]
   ) -> HitTarget {
     let interactionID = InteractionID("tap-\(node.id.rawValue)")
-    let hasTap = node.tapAction != nil
+    var takesClick = false
     if let tap = node.tapAction {
       actions[interactionID] = tap
+      takesClick = true
+    } else if let recognizer = node.gestureRecognizer, !node.isSimultaneousGesture {
+      // A gesture that waits for more clicks takes this one, and runs nothing at it.
+      takesClick = true
+      if case .tap(let tap) = recognizer, tap.count == 1 {
+        actions[interactionID] = {
+          tap.onEnded(self.surfacePoint(point, in: tap.coordinateSpace, of: node))
+        }
+      }
     }
     let allowsHitTesting = ancestorAllowsHitTesting && node.allowsHitTesting
     let orderedChildren = paintOrderedChildren(of: node)
     let childTargets = orderedChildren.map {
-      buildTapOnlyHitTarget(for: $0, allowsHitTesting: allowsHitTesting, actions: &actions)
+      buildTapOnlyHitTarget(
+        for: $0, at: point, allowsHitTesting: allowsHitTesting, actions: &actions)
     }
     return HitTarget(
       id: interactionID,
       bounds: node.drawnBounds,
       isEnabled: node.lastEnvironment.isEnabled && allowsHitTesting,
-      acceptsHit: hasTap,
+      acceptsHit: takesClick,
       clipRect: node.surfaceClip,
       children: childTargets)
   }

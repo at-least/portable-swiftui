@@ -167,6 +167,21 @@ public struct WindowGroup<Content: View>: Scene {
     self.init(optionalTitle: title, optionalID: id, for: type, content: content)
   }
 
+  /// A group with no `id`, whose windows `openWindow(value:)` opens for a value of `type`. The binding is `nil` in the
+  /// window opened at the launch.
+  public init<Data: Codable & Hashable & Sendable>(
+    for type: Data.Type, @ViewBuilder content: @escaping @MainActor (Binding<Data?>) -> Content
+  ) {
+    self.init(optionalTitle: nil, optionalID: nil, for: type, content: content)
+  }
+
+  public init<Data: Codable & Hashable & Sendable>(
+    _ title: String, for type: Data.Type,
+    @ViewBuilder content: @escaping @MainActor (Binding<Data?>) -> Content
+  ) {
+    self.init(optionalTitle: title, optionalID: nil, for: type, content: content)
+  }
+
   private init(
     optionalTitle: String?, optionalID: String?, content: @escaping @MainActor () -> Content
   ) {

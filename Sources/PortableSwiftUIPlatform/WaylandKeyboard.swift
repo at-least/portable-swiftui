@@ -320,8 +320,26 @@
       case XKB_KEY_Escape: return .escape
       case XKB_KEY_Tab, XKB_KEY_ISO_Left_Tab: return .tab
       case XKB_KEY_space: return .space
-      default: return nil
+      default: return digitKey(xkbKeycode: xkbKeycode)
       }
+    }
+
+    /// The digit that the key carries on its first or second level, whichever the modifiers down select: Shift makes a
+    /// digit of a US layout its punctuation, and a French layout has the digit under Shift alone. Windows reports such a
+    /// key as its digit both ways.
+    private func digitKey(xkbKeycode: UInt32) -> Key? {
+      guard let state = unsafe state, let keymap = unsafe keymap else { return nil }
+      let layout = unsafe xkb_state_key_get_layout(state, xkbKeycode)
+      for level in UInt32(0)...1 {
+        var syms: UnsafePointer<xkb_keysym_t>?
+        let count = unsafe xkb_keymap_key_get_syms_by_level(
+          keymap, xkbKeycode, layout, level, &syms)
+        guard count == 1, let sym = unsafe syms?.pointee else { continue }
+        if case XKB_KEY_0...XKB_KEY_9 = Int32(bitPattern: sym) {
+          return Key.digits[Int(Int32(bitPattern: sym) - XKB_KEY_0)]
+        }
+      }
+      return nil
     }
 
     private func translateUTF8(xkbKeycode: UInt32) -> String? {

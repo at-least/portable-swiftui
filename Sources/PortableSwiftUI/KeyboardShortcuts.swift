@@ -182,14 +182,16 @@ extension ViewGraph {
   ///
   /// 1. the `onKeyPress` actions on the focused control and the views around it, innermost first;
   /// 2. the focused control;
-  /// 3. `Tab` without Command or Control, which moves focus;
+  /// 3. `Tab` without Command or Control, which moves focus; with either held it moves none, and runs the shortcut that
+  ///    matches it or is not taken;
   /// 4. `onExitCommand` for Escape and `onDeleteCommand` for Delete, around the focus, innermost first;
   /// 5. the first enabled `keyboardShortcut` on screen that matches, of the topmost presentation alone while one is
   ///    presented;
   /// 6. for Escape, the topmost presentation, which it dismisses.
   ///
   /// A release reaches `onKeyPress` alone, and a repeat `onKeyPress`, the control and `Tab`. While a text input has
-  /// focus, a key that types a character runs no shortcut. Returns whether the event was taken.
+  /// focus, neither a key that types a character nor C, X or V with Command or Control alone runs a shortcut. Returns
+  /// whether the event was taken.
   @discardableResult
   public func sendKeyPress(
     surface id: SurfaceID,
@@ -230,7 +232,7 @@ extension ViewGraph {
     }
     let isCommandChord = !press.modifiers.isDisjoint(with: [.command, .control])
     if press.key == .tab {
-      if isCommandChord, press.phase == .down, performShortcut(press, in: entry) { return true }
+      if isCommandChord { return press.phase == .down && performShortcut(press, in: entry) }
       return moveFocus(press.modifiers.contains(.shift) ? .backward : .forward, in: entry)
     }
     if let focused, let primitive, focused.handleKey(primitive.key, primitive.modifiers) {
@@ -239,7 +241,12 @@ extension ViewGraph {
     guard press.phase == .down else { return false }
     if performCommand(press.key, along: chain) { return true }
     let types = focused?.acceptsTextInput == true && !isCommandChord && isPrintable(press.key)
-    if !types, performShortcut(press, in: entry) { return true }
+    // A text input keeps its clipboard chords also where there is nothing to copy, cut or paste.
+    let clipboardChord =
+      focused?.acceptsTextInput == true && isCommandChord && !press.modifiers.contains(.shift)
+      && !press.modifiers.contains(.option)
+      && (["c", "x", "v"] as [KeyEquivalent]).contains { $0.isSameKey(as: press.key) }
+    if !types, !clipboardChord, performShortcut(press, in: entry) { return true }
     return press.key == .escape && dismissTopmostPresentation(in: entry)
   }
 
@@ -285,12 +292,19 @@ extension ViewGraph {
     return node.shownChildren.contains { performShortcut(press, at: $0) }
   }
 
-  /// Runs the first enabled tap view or control at or under `node`; returns whether there was one to run. A view that
-  /// has a shortcut of its own inside keeps what is in it.
+  /// Runs the first enabled tap view, tap gesture of one click or control at or under `node`; returns whether there was
+  /// one to run. A view that has a shortcut of its own inside keeps what is in it.
   private func activate(_ node: Node) -> Bool {
     if node.lastEnvironment.isEnabled {
       if let tap = node.tapAction {
         tap()
+        return true
+      }
+      // A gesture is given the place of a click, which a key has none of: the middle of the view stands for it.
+      if case .tap(let tap) = node.gestureRecognizer, tap.count == 1, !node.isSimultaneousGesture {
+        let bounds = node.drawnBounds
+        let middle = Point(x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2)
+        tap.onEnded(surfacePoint(middle, in: tap.coordinateSpace, of: node))
         return true
       }
       // Space and Return are typing to a text input, which a shortcut is not to do.

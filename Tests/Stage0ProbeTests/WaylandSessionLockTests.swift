@@ -135,6 +135,16 @@ struct WaylandSessionLockTests {
     #expect(sent.count { $0.contains(".get_lock_surface(") } >= 2)
     #expect(sent.count { $0.contains(".unlock_and_destroy()") } == 1)
     #expect(sent.count { $0.contains(".destroy()") } == 0)
+
+    // labwc 0.8.3 focuses a lock surface from an idle callback after its first frame, and the unlock frees what that
+    // callback reads: a roundtrip has to stand between the last frame and the unlock.
+    let lines = report.description.split(separator: "\n")
+    let unlock = try #require(lines.firstIndex { $0.contains(".unlock_and_destroy()") })
+    let lastCommit = lines[..<unlock].lastIndex {
+      $0.contains(" -> wl_surface#") && $0.contains(".commit()")
+    }
+    let commit = try #require(lastCommit)
+    #expect(lines[commit..<unlock].contains { $0.contains(" -> wl_display#1.sync(") })
   }
 
   @Test func aCallbackReleasesALockOfTwoOutputsAndDropsIt() async throws {

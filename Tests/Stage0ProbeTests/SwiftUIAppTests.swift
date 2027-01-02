@@ -1,7 +1,7 @@
 import TestSupport
 import Testing
 
-struct SwiftUIAppTests {
+struct SwiftUIAppProbeTests {
   @Test(
     .enabled(
       if: Machine.isLinux,

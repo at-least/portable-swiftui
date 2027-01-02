@@ -217,6 +217,10 @@ internal struct GesturePress {
     }
   }
 
+  /// What tells one press from another, for a pass that calls out and then reads the press anew.
+  final class Identity {}
+
+  let identity = Identity()
   /// Where the press was made, on the surface.
   let startLocation: Point
   var taps: [Tap] = []
@@ -351,6 +355,13 @@ extension View {
       isSimultaneous: false)
   }
 
+  /// Runs `action` once `count` clicks in a row are made on this view, as `onTapGesture(count:coordinateSpace:perform:)`
+  /// does, without the place of the click.
+  public func onTapGesture(count: Int, perform action: @escaping @MainActor () -> Void) -> some View
+  {
+    onTapGesture(count: count, coordinateSpace: .local) { _ in action() }
+  }
+
   /// Has the graph recognize `gesture` on this view: a `TapGesture` or a `DragGesture`, with `onChanged(_:)` and
   /// `onEnded(_:)` on it. The view takes the press as `onTapGesture(perform:)` makes it, and the gesture yields to what
   /// takes the press inside the view, where it does not run: a control, a view with `onTapGesture`, or a view with a
@@ -419,7 +430,12 @@ extension ViewGraph {
       press.dragAndDrop = DragAndDropSession(
         source: source.node, giveItem: source.giveItem, startLocation: position)
     }
-    if !press.isEmpty { entry.gesturePress = press }
+    // A click that starts no tap gesture comes between the clicks of a streak, which ends there.
+    if press.taps.isEmpty { entry.tapStreak = nil }
+    guard !press.isEmpty else { return }
+    entry.gesturePress = press
+    // A drag of no distance has begun as the press is made.
+    tellDrags(at: position, time: time, of: press.identity, in: entry)
   }
 
   /// Tells each drag of the press in progress of the pointer at `position`, beginning it where the pointer has moved
@@ -427,22 +443,31 @@ extension ViewGraph {
   private func moveGesturePress(
     to position: Point, time: Double, in entry: SurfaceEntry, hitRoot: Node
   ) {
-    guard var press = entry.gesturePress else { return }
-    for index in press.drags.indices {
+    guard let identity = entry.gesturePress?.identity else { return }
+    tellDrags(at: position, time: time, of: identity, in: entry)
+    moveDragAndDrop(to: position, of: identity, in: entry, hitRoot: hitRoot)
+  }
+
+  /// Tells the drags of the press `identity` of `entry` that have begun, or begin at `position`, of the pointer there. An
+  /// `onChanged` may cancel or change the press, so the press is read anew after each and written before each.
+  private func tellDrags(
+    at position: Point, time: Double, of identity: GesturePress.Identity, in entry: SurfaceEntry
+  ) {
+    for node in entry.gesturePress(identity)?.drags.map(\.node) ?? [] {
+      guard let press = entry.gesturePress(identity),
+        let index = press.drags.firstIndex(where: { $0.node === node }), node.isShown
+      else { continue }
       var drag = press.drags[index]
-      guard drag.node.isShown else { continue }
       if !drag.isActive {
-        let minimum = drag.recognizer.minimumDistance
+        let minimum = max(0, drag.recognizer.minimumDistance)
         guard press.squaredDistance(fromPressAt: position) >= minimum * minimum else { continue }
         drag.isActive = true
       }
       let value = drag.value(at: position, time: time, in: self)
       drag.lastValue = value
-      press.drags[index] = drag
+      entry.gesturePress?.drags[index] = drag
       drag.recognizer.onChanged(value)
     }
-    moveDragAndDrop(to: position, press: &press, in: entry, hitRoot: hitRoot)
-    entry.gesturePress = press
   }
 
   /// Ends the press in progress at `position`: each drag with the pointer's place there, the taps that made their count
@@ -475,6 +500,8 @@ extension ViewGraph {
       return
     }
     let configuration = entry.pointerDispatcher.configuration
+    // The streak wraps at the dispatcher's click count, or at the largest count a tap here waits for.
+    let longestStreak = taps.reduce(configuration.maxClickCount) { max($0, $1.recognizer.count) }
     var count = 1
     if let streak = entry.tapStreak, streak.node === innermost.node, time >= streak.time,
       time - streak.time <= configuration.doubleClickInterval
@@ -483,7 +510,7 @@ extension ViewGraph {
       let dy = position.y - streak.position.y
       let maxDistance = configuration.doubleClickMaxDistance
       if dx * dx + dy * dy <= maxDistance * maxDistance {
-        count = streak.count >= configuration.maxClickCount ? 1 : streak.count + 1
+        count = streak.count >= longestStreak ? 1 : streak.count + 1
       }
     }
     entry.tapStreak = TapStreak(node: innermost.node, time: time, position: position, count: count)
@@ -502,16 +529,14 @@ extension ViewGraph {
     for drag in press.drags where drag.isActive && drag.node.isShown {
       drag.recognizer.onEnded(drag.lastValue)
     }
-    if var dragAndDrop = press.dragAndDrop { untarget(&dragAndDrop) }
+    if let dragAndDrop = press.dragAndDrop { untarget(dragAndDrop) }
   }
 
   /// Takes the target away from the drag-and-drop of the press in progress, the pointer having left the surface; the
   /// press goes on until its release or its cancel.
   private func leaveGesturePress(in entry: SurfaceEntry) {
-    guard var press = entry.gesturePress, var dragAndDrop = press.dragAndDrop else { return }
-    untarget(&dragAndDrop)
-    press.dragAndDrop = dragAndDrop
-    entry.gesturePress = press
+    guard let identity = entry.gesturePress?.identity else { return }
+    untarget(identity, in: entry)
   }
 
   /// Brings the press in progress in step with the tree as laid out: a recognizer whose view is no longer shown hears
@@ -522,42 +547,47 @@ extension ViewGraph {
     guard var press = entry.gesturePress else { return }
     press.taps.removeAll { !$0.node.isShown }
     press.drags.removeAll { !$0.node.isShown }
-    if var dragAndDrop = press.dragAndDrop {
-      if dragAndDrop.source.isShown {
-        if let targeted = dragAndDrop.targeted, !targeted.isShown { untarget(&dragAndDrop) }
-        if dragAndDrop.isActive, let position = entry.pointerPosition {
-          let hitRoot = activePresentations(in: root).last?.content ?? root
-          retarget(&dragAndDrop, to: dropTarget(at: position, in: hitRoot, for: dragAndDrop.items))
-        }
-        press.dragAndDrop = dragAndDrop
-      } else {
-        untarget(&dragAndDrop)
-        press.dragAndDrop = nil
-      }
+    var ended: DragAndDropSession?
+    if let dragAndDrop = press.dragAndDrop, !dragAndDrop.source.isShown {
+      ended = dragAndDrop
+      press.dragAndDrop = nil
     }
     entry.gesturePress = press.isEmpty ? nil : press
+    if let ended {
+      untarget(ended)
+      return
+    }
+    guard let dragAndDrop = press.dragAndDrop else { return }
+    if let targeted = dragAndDrop.targeted, !targeted.isShown {
+      untarget(press.identity, in: entry)
+    }
+    if dragAndDrop.isActive, let position = entry.pointerPosition {
+      let hitRoot = activePresentations(in: root).last?.content ?? root
+      retarget(
+        press.identity, in: entry,
+        to: dropTarget(at: position, in: hitRoot, for: dragAndDrop.items))
+    }
   }
 
   /// Ends what the press in progress of `entry` started at or under `node`, which is unmounted: the recognizers there
   /// hear nothing more and are dropped, a drag-and-drop whose source is there ends, and the target it told targeted
   /// there is told no more.
   func forgetGesturePress(under node: Node, in entry: SurfaceEntry) {
+    if let streak = entry.tapStreak, streak.node.isAtOrUnder(node) { entry.tapStreak = nil }
     guard var press = entry.gesturePress else { return }
     press.taps.removeAll { $0.node.isAtOrUnder(node) }
     press.drags.removeAll { $0.node.isAtOrUnder(node) }
-    if var dragAndDrop = press.dragAndDrop {
-      if dragAndDrop.source.isAtOrUnder(node) {
-        untarget(&dragAndDrop)
-        press.dragAndDrop = nil
-      } else {
-        if let targeted = dragAndDrop.targeted, targeted.isAtOrUnder(node) {
-          untarget(&dragAndDrop)
-        }
-        press.dragAndDrop = dragAndDrop
-      }
+    var ended: DragAndDropSession?
+    if let dragAndDrop = press.dragAndDrop, dragAndDrop.source.isAtOrUnder(node) {
+      ended = dragAndDrop
+      press.dragAndDrop = nil
     }
     entry.gesturePress = press.isEmpty ? nil : press
-    if let streak = entry.tapStreak, streak.node.isAtOrUnder(node) { entry.tapStreak = nil }
+    if let ended {
+      untarget(ended)
+    } else if let targeted = press.dragAndDrop?.targeted, targeted.isAtOrUnder(node) {
+      untarget(press.identity, in: entry)
+    }
   }
 }
 

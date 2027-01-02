@@ -277,7 +277,7 @@ private let surfaceSize = Size(width: 100, height: 200)
   }
 
   @Test @MainActor
-  func `a layoutValue on a List reaches the layout that places it`() {
+  func `a layoutValue on a VirtualizedList reaches the layout that places it`() {
     let graph = ViewGraph()
     let surface = graph.addSurface(
       tagStack {

@@ -487,3 +487,163 @@ private func counterValue(_ surface: SurfaceID, in graph: ViewGraph, label: Stri
     }
   }
 }
+
+private let mkfifo = "/usr/bin/mkfifo"
+
+/// Awaited and not waited for: `Process.waitUntilExit` runs the run loop inside the main actor's job.
+@MainActor
+private func makeFIFO(at url: URL) async throws {
+  let process = Process()
+  process.executableURL = URL(filePath: mkfifo)
+  process.arguments = [url.path]
+  let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+    process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+    do {
+      try process.run()
+    } catch {
+      process.terminationHandler = nil
+      continuation.resume(throwing: error)
+    }
+  }
+  try #require(status == 0)
+}
+
+private func fileType(at url: URL) throws -> FileAttributeType? {
+  try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+}
+
+@Suite struct AppStorageFileTests {
+  @Test(arguments: [#"{"name":null}"#, #"{"a":1,"name":null}"#])
+  @MainActor
+  func `a stored null is refused with what a stored value can be`(json: String) async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "preferences.json")
+      try Data(json.utf8).write(to: url)
+      let error = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: url)
+      }
+      #expect(error.description.contains("A stored value is a Bool, a number or a String"))
+    }
+  }
+
+  @Test(.enabled(if: FileManager.default.fileExists(atPath: mkfifo), "a FIFO is made by mkfifo"))
+  @MainActor
+  func `a write over a FIFO is refused and the FIFO stays`() async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "preferences.json")
+      let store = try AppStorageStore(fileURL: url)
+      try await makeFIFO(at: url)
+      let error = try #require(throws: AppStorageStoreError.self) {
+        try store.set(1, forKey: "count")
+      }
+      #expect(error.description.contains("not a regular file"))
+      #expect(store.keys.isEmpty)
+      #expect(try fileType(at: url) != .typeRegular)
+    }
+  }
+
+  @Test(
+    .enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/env"), "the mode is a POSIX one"))
+  @MainActor
+  func `a write keeps the permissions of the file it replaces`() async throws {
+    try await withTemporaryDirectory { directory in
+      let files = FileManager.default
+      let url = directory.appending(path: "preferences.json")
+      try Data("{}".utf8).write(to: url)
+      try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      try AppStorageStore(fileURL: url).set(1, forKey: "count")
+      let mode = try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+      #expect(mode == 0o600)
+    }
+  }
+}
+
+@Suite struct NonRegularFileTests {
+  private static let hasFIFOs = FileManager.default.fileExists(atPath: mkfifo)
+
+  @Test(.enabled(if: hasFIFOs, "a FIFO is made by mkfifo"), .timeLimit(.minutes(1)))
+  @MainActor
+  func `a store of a FIFO is refused at once`() async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "store.json")
+      try await makeFIFO(at: url)
+      let preferences = try #require(throws: AppStorageStoreError.self) {
+        try AppStorageStore(fileURL: url)
+      }
+      #expect(preferences.description.contains("not a regular file"))
+      let scenes = try #require(throws: SceneStorageStoreError.self) {
+        try SceneStorageStore(fileURL: url)
+      }
+      #expect(scenes.description.contains("not a regular file"))
+    }
+  }
+
+  @Test(.enabled(if: hasFIFOs, "a FIFO is made by mkfifo"))
+  @MainActor
+  func `a scene store's write over a FIFO is refused and the FIFO stays`() async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "scenes.json")
+      let store = try SceneStorageStore(fileURL: url)
+      try await makeFIFO(at: url)
+      let error = try #require(throws: SceneStorageStoreError.self) {
+        try store.set(1, forKey: "count", inScene: "a")
+      }
+      #expect(error.description.contains("not a regular file"))
+      #expect(store.sceneIDs.isEmpty)
+      #expect(try fileType(at: url) != .typeRegular)
+    }
+  }
+
+  @Test(.enabled(if: hasFIFOs, "a FIFO is made by mkfifo"))
+  @MainActor
+  func `a fileExporter's write over a FIFO is refused and the FIFO stays`() async throws {
+    try await withTemporaryDirectory { directory in
+      let url = directory.appending(path: "export.txt")
+      try await makeFIFO(at: url)
+      let handler = FileDialogHandler(
+        open: { _ in .failure(CancellationError()) }, save: { _ in .success(url) })
+      let (outcomes, continuation) = AsyncStream.makeStream(of: Result<URL, any Error>.self)
+      var isPresented = true
+      let graph = ViewGraph()
+      _ = graph.addSurface(
+        Color.clear
+          .fileExporter(
+            isPresented: Binding(get: { isPresented }, set: { isPresented = $0 }),
+            document: ExportedBytes(), contentType: .plainText,
+            onCompletion: { continuation.yield($0) }
+          )
+          .environment(\.fileDialogHandler, handler))
+      graph.update()
+      var iterator = outcomes.makeAsyncIterator()
+      let outcome = await iterator.next()
+      guard case .failure(let error)? = outcome else {
+        Issue.record(
+          "fileExporter onto a FIFO reported \(String(describing: outcome)), wanted .failure")
+        return
+      }
+      #expect("\(error)".contains("not a regular file"))
+      #expect(try fileType(at: url) != .typeRegular)
+    }
+  }
+
+  @Test func `Windows variables are found whatever their case, and SystemRoot is to be absolute`() {
+    #expect(windowsEnvironmentValue("APPDATA", in: ["AppData": "x"]) == "x")
+    #expect(windowsEnvironmentValue("APPDATA", in: ["APPDATA": "x", "appdata": "y"]) == "x")
+    #expect(windowsEnvironmentValue("APPDATA", in: [:]) == nil)
+    #expect(windowsSystemRoot(in: ["SYSTEMROOT": "C:\\Windows"]) == "C:\\Windows")
+    for root in ["", "Windows", "C:Windows", "\\Windows"] {
+      #expect(windowsSystemRoot(in: ["SystemRoot": root]) == nil)
+    }
+  }
+}
+
+private struct ExportedBytes: FileDocument {
+  static let readableContentTypes: [UTType] = [.plainText]
+
+  init() {}
+  init(data: Data) throws {}
+
+  func serialize() throws -> Data {
+    Data("new".utf8)
+  }
+}
