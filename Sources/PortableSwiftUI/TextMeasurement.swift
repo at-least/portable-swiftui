@@ -68,6 +68,8 @@ public struct FixedWidthTextMeasurer: TextMeasurer, Hashable, Sendable {
     let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false)
     var totalLineCount = 0
     var widestLine = 0.0
+    // A line past the `lineLimit` is not shown, and gives the text no width.
+    let shownLineCount = style.lineLimit ?? .max
 
     for rawLine in rawLines {
       if rawLine.isEmpty {
@@ -77,14 +79,16 @@ public struct FixedWidthTextMeasurer: TextMeasurer, Hashable, Sendable {
 
       guard let maxLineWidth else {
         totalLineCount += 1
-        widestLine = max(widestLine, Double(rawLine.count) * charWidth)
+        if totalLineCount <= shownLineCount {
+          widestLine = max(widestLine, Double(rawLine.count) * charWidth)
+        }
         continue
       }
 
       let wrapped = wrapLine(rawLine, charWidth: charWidth, maxWidth: maxLineWidth)
       for segmentWidth in wrapped {
         totalLineCount += 1
-        widestLine = max(widestLine, segmentWidth)
+        if totalLineCount <= shownLineCount { widestLine = max(widestLine, segmentWidth) }
       }
     }
 
