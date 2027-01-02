@@ -352,6 +352,15 @@ public struct SessionLockTracker: Hashable, Sendable {
       if unsafe lockProxy == nil, tracker.state != .unlocked {
         throw SessionLockError.connectionEnded
       }
+      // Refuses a lock that cannot be released before anything is sent for it.
+      var asked = tracker
+      _ = try asked.unlock()
+      // labwc 0.8.3 focuses a lock surface from an idle callback after its first frame, through a pointer that the
+      // unlock frees, and crashes where it reads that frame and the unlock in one batch. Once this roundtrip has
+      // returned, the frames sent so far and what they left to idle are done.
+      try application.syncWithCompositor()
+      // An event of that roundtrip may have had a callback release the lock.
+      guard tracker.state != .unlocked else { return }
       let release = try tracker.unlock()
       if let proxy = unsafe lockProxy {
         switch release {
