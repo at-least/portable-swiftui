@@ -73,14 +73,6 @@ private func rotateDegrees(in ops: [DrawOp]) -> [Double] {
   }
 }
 
-/// The points the `.translate` ops of `ops` move the origin to.
-private func translations(in ops: [DrawOp]) -> [Point] {
-  ops.compactMap { op in
-    guard case .translate(x: let x, y: let y) = op else { return nil }
-    return Point(x: x, y: y)
-  }
-}
-
 private func blurShadowFrames(in ops: [DrawOp]) -> [Rect] {
   ops.compactMap { op in
     guard case .blurShadow(let rect, _, _, _, _, _, _) = op else { return nil }
@@ -205,6 +197,31 @@ private struct FlavorOptions: View {
   }
 }
 
+/// A menu picker whose options shrink as `options.includeThird` turns false.
+@MainActor
+private struct ShrinkingPicker: View {
+  var options: OptionToggle
+  var selection: Binding<String>
+
+  var body: some View {
+    Picker("Flavor", selection: selection) {
+      Text("Chocolate").tag("chip")
+      Text("Vanilla").tag("vanilla")
+      if options.includeThird {
+        Text("Strawberry").tag("berry")
+      }
+    }
+    .pickerStyle(.menu)
+  }
+}
+
+/// Whether a picker's third option is shown, observed by the view that builds the options.
+@Observable
+@MainActor
+private final class OptionToggle {
+  var includeThird = true
+}
+
 /// A `Picker` of the three flavors titled "Flavor", in the style of `style`, on `selection`.
 @MainActor
 private func flavorPicker<Style: PickerStyle>(
@@ -308,6 +325,28 @@ extension Mounted {
   func key(_ key: PrimitiveKey) -> Bool {
     graph.sendKey(surface: surface, key)
   }
+
+  /// Moves the pointer to `point` without pressing, renders and takes the frame's commands.
+  @MainActor
+  @discardableResult
+  mutating func move(to point: Point) -> [DrawOp] {
+    _ = graph.sendPointerEvent(surface: surface, .move(position: point, timestamp: 0.5))
+    return render()
+  }
+
+  /// The open list's container: the popover the picker presents, or `nil` while it is closed.
+  @MainActor
+  var popover: AccessibilityNode? { findNode(role: .group, label: "Popover", in: tree) }
+}
+
+/// The row of a picker's list, filling `list` between its insets, that the highlight in `ops` is on, in the accent
+/// color or in the pressed one, or `nil` where none is.
+private func highlightedRow(in ops: [DrawOp], list: Rect) -> Int? {
+  let highlight =
+    (squircles(of: SequoiaTheme.light.colors.accent, in: ops)
+    + squircles(of: SequoiaTheme.light.colors.accentPressed, in: ops)).first
+  guard let highlight else { return nil }
+  return Int((highlight.y - list.y - listVerticalInset) / regularRowHeight)
 }
 
 /// The popup button of the flavor picker in `root`.
@@ -315,16 +354,23 @@ private func popupButton(in root: AccessibilityNode) -> AccessibilityNode? {
   findNode(role: .button, label: "Flavor", in: root)
 }
 
-/// The open list of the flavor picker in `root`, or `nil` while it is closed.
+/// The popover of the flavor picker's open list in `root`, or `nil` while it is closed: as wide and tall as the
+/// list, whose rows and material are its children.
 private func openList(in root: AccessibilityNode) -> AccessibilityNode? {
-  findNode(role: .group, label: "Flavor", in: root)
+  findNode(role: .group, label: "Popover", in: root)
+}
+
+/// Row `index` of `count` rows filling `bounds` between its insets: each as tall as the list was made for.
+private func rowRect(_ index: Int, of count: Int, in bounds: Rect) -> Rect {
+  let rowHeight = max(0, (bounds.height - listVerticalInset * 2) / Double(count))
+  return Rect(
+    x: bounds.x, y: bounds.y + listVerticalInset + Double(index) * rowHeight, width: bounds.width,
+    height: rowHeight)
 }
 
 /// The point at the center of row `index` of `count` rows filling `bounds` between its insets.
 private func rowCenter(_ index: Int, of count: Int, in bounds: Rect) -> Point {
-  Point(
-    x: bounds.x + bounds.width * 0.5,
-    y: bounds.y + bounds.height * (Double(index) + 0.5) / Double(count))
+  center(of: rowRect(index, of: count, in: bounds))
 }
 
 // MARK: - Tests
@@ -537,16 +583,19 @@ struct PickerTests {
     #expect(texts(in: mounted.ops) == ["Outside", "Flavor", "Chocolate"])
     let closedNodeCount = mounted.graph.mountedNodeCount(for: mounted.surface)
 
-    // A click opens the list: under the button, on its bottom edge, as wide as it and starting where it starts; the
-    // selected row on the accent color, with its checkmark.
+    // A click opens the list: under the button, 6 pt under its bottom edge, as wide as it and starting where it
+    // starts; the selected row on the accent color, with its checkmark, and each row a button of its own.
     _ = mounted.click(at: center(of: button.info.bounds))
     let list = try #require(openList(in: mounted.tree))
     #expect(mounted.graph.mountedNodeCount(for: mounted.surface) > closedNodeCount)
     #expect(nearlyEqual(list.info.bounds.x, button.info.bounds.x))
     #expect(nearlyEqual(list.info.bounds.width, button.info.bounds.width))
-    #expect(nearlyEqual(list.info.bounds.y, button.info.bounds.maxY))
+    #expect(
+      nearlyEqual(list.info.bounds.y, button.info.bounds.maxY + PresentationMetrics.popoverSpacing))
     #expect(nearlyEqual(list.info.bounds.height, listVerticalInset * 2 + regularRowHeight * 3))
-    #expect(list.info.value == "Chocolate")
+    #expect(list.children.map(\.info.label) == ["popover"] + flavorTitles)
+    #expect(list.children.map(\.info.value) == [nil, "selected", nil, nil])
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 0)
     #expect(texts(in: mounted.ops) == ["Outside", "Flavor", "Chocolate"] + flavorTitles)
     #expect(backdropBlurs(in: mounted.ops).map(\.rect) == [list.info.bounds])
     #expect(blurShadowFrames(in: mounted.ops).contains(list.info.bounds))
@@ -557,16 +606,17 @@ struct PickerTests {
             x: list.info.bounds.x + 4, y: list.info.bounds.y + listVerticalInset,
             width: list.info.bounds.width - 8, height: regularRowHeight)
         ])
-    // Four bars make the two chevrons of the button and two the checkmark of the selected row.
-    #expect(rotateDegrees(in: mounted.ops) == [45, -45, 45, -45, 45, -45])
+    // Two bars make the chevron of the button and two the checkmark of the selected row.
+    #expect(rotateDegrees(in: mounted.ops) == [-135, -45, 45, -45])
 
-    // Pressing the second row moves the highlight to it; releasing there picks it and closes the list.
+    // Pressing the second row moves the highlight to it, in the pressed accent color while the button is held;
+    // releasing there picks it and closes the list.
     let vanilla = rowCenter(1, of: 3, in: list.info.bounds)
     _ = mounted.press(at: vanilla)
     #expect(
-      squircles(of: accent, in: mounted.ops).map(\.y)
+      squircles(of: SequoiaTheme.light.colors.accentPressed, in: mounted.ops).map(\.y)
         == [list.info.bounds.y + listVerticalInset + regularRowHeight])
-    #expect(openList(in: mounted.tree)?.info.value == "Vanilla")
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 1)
     #expect(selection.value == "chip")
     mounted.rawUp(at: vanilla, timestamp: 1.1)
     #expect(selection.value == "vanilla")
@@ -624,7 +674,8 @@ struct PickerTests {
     #expect(hasFocusRing(in: mounted.ops, color: focusRing))
     #expect(mounted.key(.enter))
     let list = try #require(openList(in: mounted.readTree()))
-    #expect(nearlyEqual(list.info.bounds.y, button.info.bounds.maxY))
+    #expect(
+      nearlyEqual(list.info.bounds.y, button.info.bounds.maxY + PresentationMetrics.popoverSpacing))
 
     // While the list is open it is the surface's only focusable control: Tab moves the focus into it, and the arrow
     // keys move the highlight from row to row, wrapping at the ends; Home and End go to the first and the last row.
@@ -632,18 +683,23 @@ struct PickerTests {
     #expect(mounted.key(.tab))
     let listFocus = try #require(mounted.graph.focusedID(for: mounted.surface))
     #expect(mounted.key(.down))
-    #expect(openList(in: mounted.readTree())?.info.value == "Vanilla")
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 1)
     #expect(
       squircles(of: accent, in: mounted.ops).map(\.y)
         == [list.info.bounds.y + listVerticalInset + regularRowHeight])
     #expect(mounted.key(.up))
-    #expect(openList(in: mounted.readTree())?.info.value == "Chocolate")
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 0)
     #expect(mounted.key(.up))
-    #expect(openList(in: mounted.readTree())?.info.value == "Strawberry")
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 2)
     #expect(mounted.key(.home))
-    #expect(openList(in: mounted.readTree())?.info.value == "Chocolate")
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 0)
     #expect(mounted.key(.end))
-    #expect(openList(in: mounted.readTree())?.info.value == "Strawberry")
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list.info.bounds) == 2)
     #expect(mounted.graph.focusedID(for: mounted.surface) == listFocus)
     #expect(selection.value == "chip")
 
@@ -657,8 +713,10 @@ struct PickerTests {
     #expect(mounted.key(.tab))
     #expect(mounted.key(.space))
     let reopened = try #require(openList(in: mounted.readTree()))
-    #expect(reopened.info.value == "Strawberry")
-    #expect(nearlyEqual(reopened.info.bounds.y, button.info.bounds.maxY))
+    #expect(highlightedRow(in: mounted.ops, list: reopened.info.bounds) == 2)
+    #expect(
+      nearlyEqual(
+        reopened.info.bounds.y, button.info.bounds.maxY + PresentationMetrics.popoverSpacing))
     #expect(mounted.key(.escape))
     #expect(openList(in: mounted.readTree()) == nil)
     #expect(selection.value == "berry")
@@ -709,7 +767,7 @@ struct PickerTests {
 
   @Test
   func
-    `menu picker places its list above the button, meeting its top edge, where it would leave the surface below`()
+    `menu picker places its list above the button, ending 6 pt over its top edge, where it would leave the surface below`()
     throws
   {
     let size = Size(width: 240, height: 120)
@@ -724,7 +782,8 @@ struct PickerTests {
 
     _ = mounted.click(at: center(of: button.info.bounds))
     let list = try #require(openList(in: mounted.tree))
-    #expect(nearlyEqual(list.info.bounds.maxY, button.info.bounds.y))
+    #expect(
+      nearlyEqual(list.info.bounds.maxY, button.info.bounds.y - PresentationMetrics.popoverSpacing))
     #expect(nearlyEqual(list.info.bounds.x, button.info.bounds.x))
     #expect(nearlyEqual(list.info.bounds.width, button.info.bounds.width))
   }
@@ -765,45 +824,32 @@ struct PickerTests {
       let frame = button.info.bounds
       let ops = mounted.ops
 
-      // The button: a bordered control's shadow, fill and hairline, the title in the label color at the control's
-      // padding, and the indicator: two chevrons of two accent-colored bars each, in the checkmark column at the
-      // button's trailing edge.
+      // The button: the chrome `SequoiaButtonRenderer` draws for a bordered button, its shadow, fill and hairline,
+      // the title in the label color at the control's padding, and a chevron of two accent-colored bars in the
+      // checkmark column at the button's trailing edge.
+      let chrome = SequoiaButtonRenderer().render(
+        title: "", style: .bordered, size: .regular, state: .normal, frame: frame, theme: theme,
+        textMeasurer: FixedWidthTextMeasurer()
+      )
+      .drawOps
+      let buttonOps = Array(ops.drop(while: { !isText($0, titled: "Flavor") }).dropFirst())
+      #expect(Array(buttonOps.prefix(chrome.count)) == chrome, "\(scheme)")
       #expect(blurShadowFrames(in: ops) == [frame], "\(scheme)")
-      #expect(
-        ops.contains(
-          .blurShadow(
-            frame, cornerRadius: theme.radii.control(for: .regular), continuous: true,
-            offset: Point(x: 0, y: 0.5), blurSigma: 1.5, spread: 0, theme.colors.shadowColor)),
-        "\(scheme)")
-      #expect(squircles(of: theme.colors.controlFill, in: ops) == [frame], "\(scheme)")
-      #expect(
-        ops.contains {
-          if case .strokeSquircle(let rect, _, let lineWidth, let color) = $0 {
-            return rect == frame && lineWidth == 1 && color == theme.colors.controlBorder
-          }
-          return false
-        }, "\(scheme)")
       #expect(texts(in: ops) == ["Flavor", "Chocolate"], "\(scheme)")
       #expect(colors(of: "Chocolate", in: ops) == [theme.colors.labelPrimary], "\(scheme)")
       let title = try #require(textOp("Chocolate", in: ops), "\(scheme)")
       #expect(title.point.x == frame.x + regularPadding, "\(scheme)")
       #expect(title.width == frame.width - regularPadding * 2 - 14, "\(scheme)")
-      // Each leg is a bar as long as the diagonal of half the chevron's width, running from the chevron's point:
-      // down and out for the upper one, which points up, and up and out for the lower one, which points down.
-      let leg = 3 * 2.squareRoot()
-      let legStarts = roundedRectFills(of: theme.colors.accent, in: ops).map(\.x)
-      #expect(legStarts == [0, -leg, -leg, 0], "\(scheme)")
-      let indicatorCenterX = frame.maxX - regularPadding - 3
-      let indicatorCenterY = frame.y + frame.height / 2
-      #expect(
-        translations(in: ops)
-          == [
-            Point(x: indicatorCenterX, y: indicatorCenterY - 3.5),
-            Point(x: indicatorCenterX, y: indicatorCenterY - 3.5),
-            Point(x: indicatorCenterX, y: indicatorCenterY + 3.5),
-            Point(x: indicatorCenterX, y: indicatorCenterY + 3.5),
-          ], "\(scheme)")
-      #expect(rotateDegrees(in: ops) == [45, -45, 45, -45], "\(scheme)")
+      // The chevron's legs run from its point, half a point and a half up from the button's bottom padding, up and
+      // out to the two top corners of its box.
+      let chevron = SequoiaGlyphs.chevron(
+        in: Rect(
+          x: frame.maxX - regularPadding - 6, y: frame.y + (regularRowHeight - 3.75) / 2, width: 6,
+          height: 3.75),
+        direction: .down, color: theme.colors.accent, thickness: 1.5)
+      #expect(Array(buttonOps.suffix(chevron.count)) == chevron, "\(scheme)")
+      #expect(roundedRectFills(of: theme.colors.accent, in: ops).count == 2, "\(scheme)")
+      #expect(rotateDegrees(in: ops) == [-135, -45], "\(scheme)")
 
       // The open list: the popover material's shadow, blur and hairline around the list, a row per option, the
       // selected row on the accent color with its text and checkmark in the on-accent color.
@@ -811,7 +857,8 @@ struct PickerTests {
       let list = try #require(openList(in: mounted.tree))
       let material = SequoiaMaterialSurface().style(for: .popover, theme: theme)
       let blur = BackdropBlur(
-        rect: list.info.bounds, radius: 6, sigma: material.sigma, tint: material.tint)
+        rect: list.info.bounds, radius: theme.radii.panel, sigma: material.sigma,
+        tint: material.tint)
       #expect(backdropBlurs(in: mounted.ops) == [blur], "\(scheme)")
       #expect(blurShadowFrames(in: mounted.ops).last == list.info.bounds, "\(scheme)")
       #expect(texts(in: mounted.ops) == ["Flavor", "Chocolate"] + flavorTitles, "\(scheme)")
@@ -820,7 +867,7 @@ struct PickerTests {
       #expect(titleColors == [theme.colors.labelPrimary, onAccent], "\(scheme)")
       #expect(colors(of: "Vanilla", in: mounted.ops) == [theme.colors.labelPrimary], "\(scheme)")
       #expect(squircles(of: theme.colors.accent, in: mounted.ops).count == 1, "\(scheme)")
-      #expect(rotateDegrees(in: mounted.ops) == [45, -45, 45, -45, 45, -45], "\(scheme)")
+      #expect(rotateDegrees(in: mounted.ops) == [-135, -45, 45, -45], "\(scheme)")
       // The checkmark's two bars are the on-accent color, as they are on the highlighted selected row.
       #expect(roundedRectFills(of: onAccent, in: mounted.ops).count == 2, "\(scheme)")
       snapshots.append(mounted.ops.snapshot)
@@ -929,9 +976,15 @@ struct PickerTests {
     #expect(!mounted.key(.tab))
     #expect(selection.value == "chip")
     #expect(colors(of: "Chocolate", in: mounted.ops) == [theme.colors.labelDisabled])
-    #expect(roundedRectFills(of: theme.colors.labelDisabled, in: mounted.ops).count == 4)
-    let disabledFill = theme.colors.controlFillDisabled
-    #expect(squircles(of: disabledFill, in: mounted.ops) == [button.info.bounds])
+    // Its chrome is a bordered button's disabled one, and its chevron's two bars the disabled label color.
+    let chrome = SequoiaButtonRenderer().render(
+      title: "", style: .bordered, size: .regular, state: .disabled, frame: button.info.bounds,
+      theme: theme, textMeasurer: FixedWidthTextMeasurer()
+    )
+    .drawOps
+    let buttonOps = Array(mounted.ops.drop(while: { !isText($0, titled: "Flavor") }).dropFirst())
+    #expect(Array(buttonOps.prefix(chrome.count)) == chrome)
+    #expect(roundedRectFills(of: theme.colors.labelDisabled, in: mounted.ops).count == 2)
   }
 
   @Test func `menu picker follows the control size of its environment`() throws {
@@ -941,8 +994,349 @@ struct PickerTests {
     #expect(button.info.bounds.height == smallRowHeight)
     _ = mounted.click(at: center(of: button.info.bounds))
     let list = try #require(openList(in: mounted.tree))
-    #expect(nearlyEqual(list.info.bounds.y, button.info.bounds.maxY))
+    #expect(
+      nearlyEqual(list.info.bounds.y, button.info.bounds.maxY + PresentationMetrics.popoverSpacing))
     #expect(nearlyEqual(list.info.bounds.height, listVerticalInset * 2 + smallRowHeight * 3))
     #expect(nearlyEqual(list.info.bounds.width, button.info.bounds.width))
   }
+
+  @Test
+  func `an open picker list survives its options shrinking, and the arrows come back to an option`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    let options = OptionToggle()
+    var mounted = render(ShrinkingPicker(options: options, selection: selection.binding))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let list = try #require(mounted.popover).info.bounds
+    #expect(mounted.key(.tab))
+    // Down twice highlights the last option, Strawberry at index 2.
+    #expect(mounted.key(.down))
+    #expect(mounted.key(.down))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    // Strawberry goes: the highlighted index is past the options now.
+    options.includeThird = false
+    _ = mounted.readTree()
+    #expect(mounted.popover != nil)
+    #expect(mounted.key(.enter))
+    #expect(selection.value == "chip")
+    // Down wraps to the first option, and Enter picks it.
+    #expect(mounted.key(.down))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+    #expect(mounted.key(.enter))
+    #expect(selection.value == "chip")
+    _ = mounted.readTree()
+    #expect(mounted.popover == nil)
+  }
+
+  @Test
+  func
+    `the popover of an open picker list is as tall as the list, and a press just under its rows dismisses it`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    var mounted = render(flavorPicker(.menu, selection: selection.binding))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let popover = try #require(mounted.popover)
+    // The list alone: three rows and the inset above and under them, with nothing unseen under it.
+    #expect(popover.info.bounds.height == listVerticalInset * 2 + regularRowHeight * 3)
+    // A press just under the rows is outside the popover: it dismisses the list and picks nothing.
+    let under = Point(x: popover.info.bounds.x + 5, y: popover.info.bounds.maxY + 1)
+    _ = mounted.click(at: under)
+    #expect(mounted.popover == nil)
+    #expect(selection.value == "chip")
+  }
+
+  @Test
+  func `the picker list opens under the button where only its rows fit under it`() throws {
+    // The button ends at 108 pt; under it the list needs 6 pt of spacing and 76 pt of rows, which fit in the 184 pt
+    // the surface leaves, where a band under the rows would not.
+    var mounted = render(
+      VStack(spacing: 0) {
+        Color.clear.frame(height: 86)
+        flavorPicker(.menu, selection: SelectionBox("chip").binding)
+      })
+    let button = try #require(popupButton(in: mounted.tree))
+    #expect(nearlyEqual(button.info.bounds.maxY, 108))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let popover = try #require(mounted.popover)
+    #expect(
+      nearlyEqual(
+        popover.info.bounds.y, button.info.bounds.maxY + PresentationMetrics.popoverSpacing))
+  }
+
+  @Test
+  func
+    `a disabled option of a menu picker is drawn disabled, takes no click, key or hover, and the arrows skip it`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    let theme = SequoiaTheme.light
+    var mounted = render(
+      Picker("Flavor", selection: selection.binding) {
+        Text("Chocolate").tag("chip")
+        Text("Vanilla").tag("vanilla").disabled(true)
+        Text("Strawberry").tag("berry")
+      }.pickerStyle(.menu))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let list = try #require(mounted.popover).info.bounds
+    #expect(colors(of: "Vanilla", in: mounted.ops) == [theme.colors.labelDisabled])
+    #expect(colors(of: "Chocolate", in: mounted.ops).last == theme.colors.labelOnAccent)
+    let vanilla = try #require(findNode(role: .button, label: "Vanilla", in: mounted.tree))
+    #expect(vanilla.info.actions.isEmpty)
+    // Hovering Vanilla leaves the highlight on the selected Chocolate.
+    _ = mounted.move(to: center(of: vanilla.info.bounds))
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+    // Clicking Vanilla picks nothing and leaves the list open.
+    _ = mounted.click(at: center(of: vanilla.info.bounds))
+    #expect(selection.value == "chip")
+    #expect(mounted.popover != nil)
+    // The arrows skip Vanilla: Down goes to Strawberry, Up back to Chocolate, Home and End to the first and the last.
+    #expect(mounted.key(.tab))
+    #expect(mounted.key(.down))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    #expect(mounted.key(.up))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+    #expect(mounted.key(.end))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    #expect(mounted.key(.home))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+  }
+
+  @Test
+  func
+    `a disabled option of a segmented picker and of a radio group picker takes no click and is drawn disabled`()
+    throws
+  {
+    let theme = SequoiaTheme.light
+    @MainActor
+    @ViewBuilder
+    func options() -> some View {
+      Text("Chocolate").tag("chip")
+      Text("Vanilla").tag("vanilla").disabled(true)
+      Text("Strawberry").tag("berry")
+    }
+    let segmentedSelection = SelectionBox("chip")
+    var segmented = render(
+      Picker("Flavor", selection: segmentedSelection.binding, content: options).pickerStyle(
+        .segmented))
+    let group = try #require(findNode(role: .group, label: "Flavor", in: segmented.tree))
+    let rects = SequoiaSegmentedRenderer().segmentRects(count: 3, in: group.info.bounds)
+    _ = segmented.click(at: center(of: rects[1]))
+    #expect(segmentedSelection.value == "chip")
+    #expect(segmented.key(.tab))
+    #expect(segmented.key(.right))
+    #expect(segmentedSelection.value == "chip")
+
+    let radioSelection = SelectionBox("chip")
+    var radio = render(
+      Picker("Flavor", selection: radioSelection.binding, content: options).pickerStyle(.radioGroup)
+    )
+    let radioGroup = try #require(findNode(role: .group, label: "Flavor", in: radio.tree))
+    let radioRects = SequoiaRadioGroupRenderer().optionRects(
+      of: ["Chocolate", "Vanilla", "Strawberry"].map { SequoiaRadioOption(id: $0, label: $0) },
+      axis: .vertical, spacing: 6, in: radioGroup.info.bounds,
+      textMeasurer: FixedWidthTextMeasurer())
+    _ = radio.click(at: center(of: radioRects[1]))
+    #expect(radioSelection.value == "chip")
+    #expect(radio.key(.tab))
+    #expect(radio.key(.down))
+    #expect(radioSelection.value == "berry")
+    #expect(colors(of: "Vanilla", in: radio.ops) == [theme.colors.labelDisabled])
+  }
+
+  @Test
+  func `a picker reads the title of a modified Text label for accessibility`() throws {
+    @MainActor
+    func labeledPicker() -> some View {
+      Picker(selection: SelectionBox("chip").binding) {
+        Text("Chocolate").tag("chip")
+      } label: {
+        Text("Flavor").foregroundStyle(SequoiaTheme.light.colors.destructive)
+      }
+    }
+    let menu = render(labeledPicker().pickerStyle(.menu))
+    #expect(popupButton(in: menu.tree)?.info.label == "Flavor")
+    let segmented = render(labeledPicker().pickerStyle(.segmented))
+    #expect(findNode(role: .group, label: "Flavor", in: segmented.tree) != nil)
+    let radio = render(labeledPicker().pickerStyle(.radioGroup))
+    #expect(findNode(role: .group, label: "Flavor", in: radio.tree) != nil)
+  }
+
+  @Test func `a Divider in the content of a Picker is passed over`() throws {
+    let selection = SelectionBox("chip")
+    @MainActor
+    @ViewBuilder
+    func options() -> some View {
+      Divider()
+      Text("Chocolate").tag("chip")
+      Divider()
+      Text("Vanilla").tag("vanilla")
+    }
+    let tagged = options().taggedOptions()
+    #expect(tagged.map(\.title) == ["Chocolate", "Vanilla"])
+    var mounted = render(
+      Picker("Flavor", selection: selection.binding, content: options).pickerStyle(.menu))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    #expect(texts(in: mounted.ops) == ["Flavor", "Chocolate", "Chocolate", "Vanilla"])
+  }
+
+  @Test
+  func `an open picker list of 200 options is bounded to the surface`() throws {
+    var mounted = render(
+      Picker("Flavor", selection: SelectionBox(0).binding) {
+        ForEach(0..<200) { Text("Option \($0)").tag($0) }
+      }.pickerStyle(.menu))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let popover = try #require(mounted.popover)
+    // The surface is 200 pt tall; the list is held 8 pt inside its edges: 184 pt at most.
+    #expect(popover.info.bounds.height == 184)
+    #expect(popover.info.bounds.maxY <= pickerSize.height - PresentationMetrics.surfaceInset)
+    #expect(mounted.graph.mountedNodeCount(for: mounted.surface) > 200)
+  }
+
+  @Test
+  func
+    `the rows of an open picker list highlight on hover, wrap at the ends, take Home and End, and Space picks`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    var mounted = render(flavorPicker(.menu, selection: selection.binding))
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let list = try #require(mounted.popover).info.bounds
+    // Hovering a row highlights it, and hovering a row that is not there leaves the highlight where it was.
+    _ = mounted.move(to: rowCenter(2, of: 3, in: list))
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    // The arrows wrap over the rows; Home and End go to the first and the last; Space picks the highlighted one.
+    #expect(mounted.key(.tab))
+    #expect(mounted.key(.down))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+    #expect(mounted.key(.up))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    #expect(mounted.key(.home))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 0)
+    #expect(mounted.key(.end))
+    _ = mounted.render()
+    #expect(highlightedRow(in: mounted.ops, list: list) == 2)
+    #expect(mounted.key(.space))
+    #expect(selection.value == "berry")
+    _ = mounted.readTree()
+    #expect(mounted.popover == nil)
+  }
+
+  @Test
+  func
+    `pressing a row and releasing over another picks that one, and releasing outside the list picks nothing`()
+    throws
+  {
+    let selection = SelectionBox("chip")
+    var mounted = render(flavorPicker(.menu, selection: selection.binding))
+    let theme = SequoiaTheme.light
+    let button = try #require(popupButton(in: mounted.tree))
+    _ = mounted.click(at: center(of: button.info.bounds))
+    let list = try #require(mounted.popover).info.bounds
+    // The highlight follows the pointer from the pressed Chocolate to Vanilla, in the plain accent color on a row
+    // other than the pressed one; released there, Vanilla is picked.
+    _ = mounted.rawDown(at: rowCenter(0, of: 3, in: list), timestamp: 1)
+    _ = mounted.move(to: rowCenter(1, of: 3, in: list))
+    #expect(
+      squircles(of: theme.colors.accent, in: mounted.ops).map(\.y)
+        == [list.y + listVerticalInset + regularRowHeight])
+    #expect(squircles(of: theme.colors.accentPressed, in: mounted.ops).isEmpty)
+    mounted.rawUp(at: rowCenter(1, of: 3, in: list), timestamp: 1.1)
+    #expect(selection.value == "vanilla")
+    _ = mounted.readTree()
+    #expect(mounted.popover == nil)
+
+    // Released outside the list, over the button, nothing is picked and the list stays open.
+    let buttonAfter = try #require(popupButton(in: mounted.tree)).info.bounds
+    _ = mounted.click(at: center(of: buttonAfter))
+    let openList = try #require(mounted.popover).info.bounds
+    _ = mounted.rawDown(at: rowCenter(0, of: 3, in: openList), timestamp: 2)
+    _ = mounted.move(to: center(of: buttonAfter))
+    #expect(squircles(of: theme.colors.accentPressed, in: mounted.ops).isEmpty)
+    #expect(squircles(of: theme.colors.accent, in: mounted.ops).isEmpty)
+    mounted.rawUp(at: center(of: buttonAfter), timestamp: 2.1)
+    #expect(selection.value == "vanilla")
+    #expect(mounted.popover != nil)
+  }
+
+  @Test
+  func
+    `the popup button is a Sequoia bordered button with one chevron, and the list's checkmark is the shared glyph`()
+    throws
+  {
+    let theme = SequoiaTheme.light
+    let measurer = FixedWidthTextMeasurer()
+    var mounted = render(flavorPicker(.menu, selection: SelectionBox("chip").binding))
+    let frame = try #require(popupButton(in: mounted.tree)).info.bounds
+    // The button's ops are those after the label's text: the chrome a bordered button draws, its title, one chevron.
+    let buttonOps = Array(mounted.ops.drop(while: { !isText($0, titled: "Flavor") }).dropFirst())
+    let chrome = SequoiaButtonRenderer().render(
+      title: "", style: .bordered, size: .regular, state: .normal, frame: frame, theme: theme,
+      textMeasurer: measurer
+    )
+    .drawOps
+    #expect(Array(buttonOps.prefix(chrome.count)) == chrome)
+    let rest = Array(buttonOps.dropFirst(chrome.count))
+    let chevronBox = Rect(
+      x: frame.maxX - regularPadding - 6, y: frame.y + (regularRowHeight - 3.75) / 2, width: 6,
+      height: 3.75)
+    let chevron = SequoiaGlyphs.chevron(
+      in: chevronBox, direction: .down, color: theme.colors.accent, thickness: 1.5)
+    #expect(Array(rest.suffix(chevron.count)) == chevron)
+    let titleStyle = TextStyle(
+      families: theme.typography.families, size: theme.metrics(for: .regular).fontSize,
+      weight: .regular, color: theme.colors.labelPrimary)
+    #expect(
+      rest.first
+        == .text(
+          "Chocolate", titleStyle,
+          at: Point(
+            x: frame.x + regularPadding,
+            y: frame.y
+              + centeredTitleY(
+                "Chocolate", style: titleStyle, top: 0, height: regularRowHeight, measurer: measurer
+              )),
+          width: frame.width - regularPadding * 2 - 14))
+    #expect(rest.count == 1 + chevron.count)
+
+    // The selected row's checkmark is the shared glyph, on the accent color.
+    _ = mounted.click(at: center(of: frame))
+    let list = try #require(mounted.popover).info.bounds
+    let row = rowRect(0, of: 3, in: list)
+    let checkmark = SequoiaGlyphs.checkmark(
+      in: Rect(x: row.x + regularPadding, y: row.y + (row.height - 12) / 2, width: 12, height: 12),
+      color: theme.colors.labelOnAccent, lineWidth: max(1.3, 12 * 0.13))
+    #expect(containsSlice(checkmark, in: mounted.ops))
+    #expect(roundedRectFills(of: theme.colors.labelOnAccent, in: mounted.ops).count == 2)
+    #expect(rotateDegrees(in: mounted.ops) == [-135, -45, 45, -45])
+  }
+}
+
+/// Whether `op` is the `.text` op drawing `string`.
+private func isText(_ op: DrawOp, titled string: String) -> Bool {
+  if case .text(let drawn, _, _, _) = op { return drawn == string }
+  return false
+}
+
+/// Whether `ops` holds the ops of `slice` one after another.
+private func containsSlice(_ slice: [DrawOp], in ops: [DrawOp]) -> Bool {
+  guard slice.count <= ops.count else { return false }
+  return (0...(ops.count - slice.count)).contains { Array(ops[$0..<($0 + slice.count)]) == slice }
 }

@@ -3,25 +3,22 @@ public import PortableSwiftUI
 /// The dimensions of the popup button and the dropdown list of a `Picker` in the `.menu` style on macOS 15 Sequoia.
 /// They are the design's values, not ones measured in the macOS 15 Tart VM.
 enum PickerMenuMetrics: Sendable {
-  /// Between the selected option's title and the chevrons of the popup button; in the list, the checkmark column is
-  /// as wide as this gap and the chevrons together, so the list is as wide as the button.
+  /// Between the selected option's title and the chevron of the popup button; in the list, the checkmark column is
+  /// as wide as this gap and the chevron, so the list is as wide as the button.
   static let titleIndicatorGap: Double = 8
-  /// The chevrons of the popup button: two, one pointing up over one pointing down, each this wide.
-  static let indicatorWidth: Double = 6
-  /// Between the two chevrons.
-  static let indicatorGap: Double = 1
-  /// A chevron's height: half its width, as its legs meet at 45 degrees.
-  static var indicatorHeight: Double { indicatorWidth / 2 }
-  /// The checkmark column of the list: as wide as the gap and the chevrons of the button.
-  static var checkColumnWidth: Double { titleIndicatorGap + indicatorWidth }
+  /// The chevron of the popup button, pointing down: this wide, and as tall as a chevron whose legs meet at 45 degrees
+  /// are, `chevronThickness` thick.
+  static let chevronWidth: Double = 6
+  static let chevronThickness: Double = 1.5
+  static var chevronHeight: Double { chevronWidth / 2 + chevronThickness / 2 }
+  /// The checkmark column of the list: as wide as the gap and the chevron of the button.
+  static var checkColumnWidth: Double { titleIndicatorGap + chevronWidth }
   /// Above the first row of the list and under the last one.
   static let listVerticalInset: Double = 5
   /// Between each side of the list and the highlight of a row.
   static let highlightInset: Double = 4
   /// The checkmark of the selected row, as wide as it is tall.
   static let checkmarkWidth: Double = 12
-  /// The corner radius of the list's surface.
-  static let cornerRadius: Double = 6
   /// Between the label of a radio group picker and its options.
   static let radioGroupLabelSpacing: Double = 6
 
@@ -51,11 +48,11 @@ enum PickerMenuMetrics: Sendable {
   }
 }
 
-/// Pure-Swift renderer for the popup button of a `Picker` in the `.menu` style and for the dropdown list it opens,
-/// on macOS 15 Sequoia: a bordered control with the selected option's title and two accent-colored chevrons, and a
-/// list on the popover material with a checkmark on the selected row and the highlighted one on the accent color.
+/// Pure-Swift renderer for the popup button of a `Picker` in the `.menu` style and for a row of the dropdown list it
+/// opens, on macOS 15 Sequoia: a `SequoiaButtonRenderer` bordered button with the selected option's title and an
+/// accent-colored chevron, and a row with a checkmark on the selected one and the highlighted one on the accent color.
 /// Each title has its capital letters centered in its row by what the `textMeasurer` given to `renderButton` and
-/// `renderList` measures of them.
+/// `renderRow` measures of them.
 struct PickerMenuRenderer: Sendable {
   /// The text style of a title of the control's `metrics`, in `color`.
   static func titleStyle(
@@ -64,7 +61,7 @@ struct PickerMenuRenderer: Sendable {
     TextStyle(families: families, size: metrics.fontSize, weight: weight, color: color)
   }
 
-  /// The width `titles` makes the popup button and the list: that of the widest of them, measured by `textMeasurer`.
+  /// The width `titles` make the popup button and the list: that of the widest of them, measured by `textMeasurer`.
   @MainActor
   static func width(
     titles: [String],
@@ -83,10 +80,12 @@ struct PickerMenuRenderer: Sendable {
       widestTitle: widest, horizontalPadding: metrics.horizontalPadding)
   }
 
-  /// Draws the popup button titled `title` in `frame`. The widest of the titles of the picker's options sizes the
-  /// button (`width(titles:metrics:families:textMeasurer:)`), so it keeps its width as the selection changes; `title`
-  /// is the selected one's, or empty where no option is selected. `isOpen` draws it pressed, as it looks while its
-  /// list is open. `textMeasurer` measures the title, whose capitals are centered in the button.
+  /// Draws the popup button titled `title` in `frame`: the chrome `SequoiaButtonRenderer` draws for a bordered
+  /// button, pressed while the list is `isOpen`, the title at the control's padding, and a chevron in the checkmark
+  /// column at the trailing edge. The widest of the titles of the picker's options sizes the button
+  /// (`width(titles:metrics:families:textMeasurer:)`), so it keeps its width as the selection changes; `title` is
+  /// the selected one's, or empty where no option is selected. `textMeasurer` measures the title, whose capitals are
+  /// centered in the button. The control is named `accessibilityLabel` and tells `title` as its value.
   @MainActor
   func renderButton(
     title: String,
@@ -99,72 +98,44 @@ struct PickerMenuRenderer: Sendable {
     textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let metrics = theme.metrics(for: size)
-    let cornerRadius = theme.radii.control(for: size)
-    let isPressed = state.isPressed || isOpen
-    var ops: [DrawOp] = []
-
-    if !state.isDisabled && !isPressed {
-      ops.append(
-        .blurShadow(
-          frame,
-          cornerRadius: cornerRadius,
-          continuous: true,
-          offset: Point(x: 0, y: 0.5),
-          blurSigma: 1.5,
-          spread: 0,
-          theme.colors.shadowColor))
+    var buttonState = state
+    if isOpen {
+      buttonState.isPressed = true
     }
-    ops.append(
-      .fillSquircle(
-        frame,
-        cornerRadius: cornerRadius,
-        Self.buttonFill(state: state, isPressed: isPressed, theme: theme)))
-    ops.append(
-      .strokeSquircle(
-        frame,
-        cornerRadius: cornerRadius,
-        lineWidth: 1,
-        state.isDisabled ? theme.colors.controlBorderDisabled : theme.colors.controlBorder))
-
-    if state.showsFocusRing {
-      let outset = theme.radii.focusRingOutset
-      ops.append(
-        .strokeSquircle(
-          Rect(
-            x: frame.x - outset,
-            y: frame.y - outset,
-            width: frame.width + outset * 2,
-            height: frame.height + outset * 2),
-          cornerRadius: cornerRadius + outset,
-          lineWidth: theme.radii.focusRingLineWidth,
-          theme.colors.focusRing))
-    }
+    var ops = SequoiaButtonRenderer().render(
+      title: "",
+      style: .bordered,
+      role: nil,
+      size: size,
+      state: buttonState,
+      frame: frame,
+      theme: theme,
+      textMeasurer: textMeasurer
+    ).drawOps
 
     let textColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary
     if !title.isEmpty {
       let titleStyle = Self.titleStyle(
         metrics: metrics, families: theme.typography.families, color: textColor)
       let titleMetrics = textMeasurer.measureMetrics(title, style: titleStyle, proposedWidth: nil)
-      let titleY =
-        frame.y + (frame.height + titleMetrics.capHeight) / 2 - titleMetrics.firstBaseline
-      let titleX = frame.x + metrics.horizontalPadding
       ops.append(
         .text(
           title,
           titleStyle,
-          at: Point(x: titleX, y: titleY),
+          at: Point(
+            x: frame.x + metrics.horizontalPadding,
+            y: frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: titleMetrics)),
           width: max(
             0, frame.width - metrics.horizontalPadding * 2 - PickerMenuMetrics.checkColumnWidth)))
     }
 
-    let indicatorColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.accent
+    let chevronColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.accent
     ops.append(
-      contentsOf: Self.chevrons(
-        centerX: frame.maxX - metrics.horizontalPadding - PickerMenuMetrics.indicatorWidth / 2,
-        centerY: frame.y + frame.height / 2,
-        width: PickerMenuMetrics.indicatorWidth,
-        gap: PickerMenuMetrics.indicatorGap,
-        color: indicatorColor))
+      contentsOf: SequoiaGlyphs.chevron(
+        in: Self.chevronBox(in: frame, horizontalPadding: metrics.horizontalPadding),
+        direction: .down,
+        color: chevronColor,
+        thickness: PickerMenuMetrics.chevronThickness))
 
     let accessibility = AccessibilityInfo(
       role: .button,
@@ -175,29 +146,14 @@ struct PickerMenuRenderer: Sendable {
     return RenderedControl(drawOps: ops, accessibility: accessibility)
   }
 
-  /// The fill of the popup button: that of a bordered button, pressed while its list is open.
-  private static func buttonFill(
-    state: ControlState, isPressed: Bool, theme: SequoiaTheme
-  ) -> Color {
-    if state.isDisabled { return theme.colors.controlFillDisabled }
-    if isPressed { return theme.colors.controlFillPressed }
-    if !state.appearsActive { return theme.colors.controlFill }
-    if state.isHovered { return theme.colors.controlFillHover }
-    return theme.colors.controlFill
-  }
-
-  /// Two chevrons one over the other, the upper pointing up and the lower pointing down, `width` wide each and `gap`
-  /// apart, centered on `(centerX, centerY)`: the indicator of a popup button.
-  static func chevrons(
-    centerX: Double, centerY: Double, width: Double, gap: Double, color: Color
-  ) -> [DrawOp] {
-    let height = width / 2
-    let top = centerY - (height * 2 + gap) / 2
-    return
-      chevron(vertex: Point(x: centerX, y: top), width: width, pointsDown: false, color: color)
-      + chevron(
-        vertex: Point(x: centerX, y: top + height + gap + height), width: width, pointsDown: true,
-        color: color)
+  /// The box the popup button's chevron is drawn in: `PickerMenuMetrics.chevronWidth` wide at the trailing edge of
+  /// `frame`, `horizontalPadding` inside it, and centered across the button.
+  static func chevronBox(in frame: Rect, horizontalPadding: Double) -> Rect {
+    Rect(
+      x: frame.maxX - horizontalPadding - PickerMenuMetrics.chevronWidth,
+      y: frame.y + (frame.height - PickerMenuMetrics.chevronHeight) / 2,
+      width: PickerMenuMetrics.chevronWidth,
+      height: PickerMenuMetrics.chevronHeight)
   }
 
   /// One chevron `width` wide whose point is `vertex`, pointing down or up: two legs meeting there at 45 degrees.
@@ -223,114 +179,71 @@ struct PickerMenuRenderer: Sendable {
     return ops
   }
 
-  /// Draws the open list of `titles` in `frame` on the popover material, its rows those of
-  /// `PickerMenuMetrics.rowRects(count:in:)`: a checkmark on the `selectedIndex` row, and the `highlightedIndex` row
-  /// filled with the accent color, rounded by `highlightCornerRadius`, its text and checkmark in the on-accent color.
-  /// `textMeasurer` measures each title, whose capitals are centered in its row.
+  /// Draws one row of the open list in `frame`: the `highlighted` row filled with the accent color, rounded by
+  /// `highlightCornerRadius` and pressed where `isPressed`, its title and its checkmark in the on-accent color; a
+  /// disabled row's title in the disabled label color; a checkmark, `SequoiaGlyphs`', on the `selected` row.
+  /// `textMeasurer` measures the title, whose capitals are centered in the row.
   @MainActor
-  func renderList(
-    titles: [String],
-    selectedIndex: Int?,
-    highlightedIndex: Int?,
-    label: String,
+  func renderRow(
+    title: String,
+    isSelected: Bool,
+    isHighlighted: Bool,
+    isPressed: Bool,
+    isDisabled: Bool,
     metrics: SequoiaControlMetrics,
     highlightCornerRadius: Double,
-    state: ControlState,
     frame: Rect,
     theme: SequoiaTheme,
     textMeasurer: any TextMeasurer
   ) -> RenderedControl {
-    var ops = SequoiaMaterialSurface().drawOps(
-      role: .popover,
-      frame: frame,
-      cornerRadius: PickerMenuMetrics.cornerRadius,
-      showsShadow: true,
-      theme: theme)
-    let validSelected = selectedIndex.flatMap { titles.indices.contains($0) ? $0 : nil }
-    let validHighlighted =
-      state.isDisabled ? nil : highlightedIndex.flatMap { titles.indices.contains($0) ? $0 : nil }
-    let rects = PickerMenuMetrics.rowRects(count: titles.count, in: frame)
-
-    for (index, rect) in rects.enumerated() {
-      let isHighlighted = index == validHighlighted
-      if isHighlighted {
-        let highlight = Rect(
-          x: frame.x + PickerMenuMetrics.highlightInset,
-          y: rect.y,
-          width: max(0, frame.width - PickerMenuMetrics.highlightInset * 2),
-          height: rect.height)
-        ops.append(
-          .fillSquircle(highlight, cornerRadius: highlightCornerRadius, theme.colors.accent))
-      }
-      let textColor: Color
-      if isHighlighted {
-        textColor = theme.colors.labelOnAccent
-      } else if state.isDisabled {
-        textColor = theme.colors.labelDisabled
-      } else {
-        textColor = theme.colors.labelPrimary
-      }
-      if index == validSelected {
-        let box = PickerMenuMetrics.checkmarkWidth
-        ops.append(
-          contentsOf: Self.checkmark(
-            in: Rect(
-              x: rect.x + metrics.horizontalPadding,
-              y: rect.y + (rect.height - box) / 2,
-              width: box,
-              height: box),
-            color: textColor))
-      }
-      let textX = rect.x + metrics.horizontalPadding + PickerMenuMetrics.checkColumnWidth
-      let titleStyle = Self.titleStyle(
-        metrics: metrics, families: theme.typography.families, color: textColor)
-      let titleMetrics =
-        textMeasurer.measureMetrics(titles[index], style: titleStyle, proposedWidth: nil)
-      let textY = rect.y + (rect.height + titleMetrics.capHeight) / 2 - titleMetrics.firstBaseline
+    let textColor: Color =
+      isHighlighted
+      ? theme.colors.labelOnAccent
+      : (isDisabled ? theme.colors.labelDisabled : theme.colors.labelPrimary)
+    var ops: [DrawOp] = []
+    if isHighlighted {
       ops.append(
-        .text(
-          titles[index],
-          titleStyle,
-          at: Point(x: textX, y: textY),
-          width: max(0, rect.maxX - textX - metrics.horizontalPadding)))
+        .fillSquircle(
+          Rect(
+            x: frame.x + PickerMenuMetrics.highlightInset,
+            y: frame.y,
+            width: max(0, frame.width - PickerMenuMetrics.highlightInset * 2),
+            height: frame.height),
+          cornerRadius: highlightCornerRadius,
+          isPressed ? theme.colors.accentPressed : theme.colors.accent))
     }
+    if isSelected {
+      let box = PickerMenuMetrics.checkmarkWidth
+      ops.append(
+        contentsOf: SequoiaGlyphs.checkmark(
+          in: Rect(
+            x: frame.x + metrics.horizontalPadding,
+            y: frame.y + (frame.height - box) / 2,
+            width: box,
+            height: box),
+          color: textColor,
+          lineWidth: max(1.3, box * 0.13)))
+    }
+    let textX = frame.x + metrics.horizontalPadding + PickerMenuMetrics.checkColumnWidth
+    let titleStyle = Self.titleStyle(
+      metrics: metrics, families: theme.typography.families, color: textColor)
+    let titleMetrics = textMeasurer.measureMetrics(title, style: titleStyle, proposedWidth: nil)
+    ops.append(
+      .text(
+        title,
+        titleStyle,
+        at: Point(
+          x: textX,
+          y: frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: titleMetrics)),
+        width: max(0, frame.maxX - textX - metrics.horizontalPadding)))
 
     let accessibility = AccessibilityInfo(
-      role: .group,
-      label: label,
-      value: validHighlighted.map { titles[$0] },
+      role: .button,
+      label: title,
+      value: isSelected ? "selected" : nil,
       bounds: frame,
-      actions: [])
+      actions: isDisabled ? [] : [.press, .focus])
     return RenderedControl(drawOps: ops, accessibility: accessibility)
-  }
-
-  /// A checkmark in `rect`: a short leg and a long leg meeting at its vertex, as the checkbox of a toggle draws it.
-  static func checkmark(in rect: Rect, color: Color) -> [DrawOp] {
-    let boxSize = rect.width
-    let stroke = max(1.3, boxSize * 0.13)
-    let corner = stroke * 0.5
-    let pivotX = rect.x + boxSize * 0.42
-    let pivotY = rect.y + boxSize * 0.67
-    let shortLength = boxSize * 0.28
-    let longLength = boxSize * 0.50
-    return [
-      .save,
-      .translate(x: pivotX, y: pivotY),
-      .rotate(degrees: 45),
-      .fillRoundedRect(
-        Rect(x: -shortLength + corner, y: -corner, width: shortLength, height: stroke),
-        cornerRadius: corner,
-        color),
-      .restore,
-      .save,
-      .translate(x: pivotX, y: pivotY),
-      .rotate(degrees: -45),
-      .fillRoundedRect(
-        Rect(x: -corner, y: -corner, width: longLength, height: stroke),
-        cornerRadius: corner,
-        color),
-      .restore,
-    ]
   }
 }
 
@@ -341,25 +254,31 @@ struct PickerMenuRenderer: Sendable {
 /// an optional selection wraps: `Picker("Flavor", selection: $flavor) { Text("Chocolate").tag("Chip") }`. An option's
 /// title is the content of the `Text` it is, through the modifiers around it; a view of any other type is titled by its
 /// accessibility label, else by nothing. An option without a tag, or with a tag of another type, is refused when the
-/// picker's content is read.
+/// picker's content is read. An option disabled by `.disabled(true)`, inside its `.tag(_:)` or around it, takes no
+/// click and no key, whatever the style; in the `.menu` and `.radioGroup` styles it is drawn disabled too.
 ///
 /// How it looks and behaves comes from `pickerStyle(_:)` in its environment, `.automatic` where none is set, which is
 /// `.menu` on the macOS 15 Sequoia desktop:
 /// - `.menu`: the label, then a popup button as wide as its widest option, showing the selected option's title or
 ///   nothing where no option's tag equals the selection. A click on it, or Space or Return while it has the keyboard
-///   focus, opens the list of the options as a popover under the button, meeting its bottom edge and as wide as it,
-///   the selected row with a checkmark. A click on a row picks it and closes the list; a press outside the list, or
-///   Escape, closes it without a pick. While the list is open it is the surface's only focusable control, so `Tab`
-///   moves the keyboard focus into it, as into a sheet's controls: Up and Down move the highlight from row to row,
-///   wrapping at the ends, and Return picks the highlighted row. While the button has the focus and the list is
-///   closed, Up and Down pick the previous and the next option.
+///   focus, opens the list of the options as a popover `PresentationMetrics.popoverSpacing` under the button, as wide
+///   as it, the selected row with a checkmark; where the list would leave the surface below, it opens above the
+///   button, and where the surface is too short for it, its rows scroll in it. The row the pointer hovers or presses
+///   is highlighted, and the one Up, Down, Home and End move the highlight to, wrapping at the ends; a click on a row,
+///   a press on one followed by a release over another, or Return or Space on the highlighted one picks it and closes
+///   the list; a press outside the list, or Escape, closes it without a pick. While the list is open it is the
+///   surface's only focusable control, so `Tab` moves the keyboard focus into it, as into a sheet's controls. While
+///   the button has the focus and the list is closed, Up and Down pick the previous and the next option.
 /// - `.segmented`: a `SegmentedControl` with a segment for each option; the label is shown nowhere. A click on a
-///   segment, or Left and Right while it has the keyboard focus, picks an option.
+///   segment, or Left and Right while it has the keyboard focus, picks an option, a disabled one never, and Left and
+///   Right stay on the segment before one; a disabled option's segment is drawn as the others are, as
+///   `SegmentedControl` has no disabled segment.
 /// - `.radioGroup`: the label over a `RadioGroup` with a radio button for each option. A click on one, or the arrow
-///   keys while it has the keyboard focus, picks an option.
+///   keys while it has the keyboard focus, picks an option, skipping the disabled ones.
 ///
-/// The label names the picker for accessibility, as a `Text` by its content and as a view of any other type by
-/// nothing, and the selected option's title is its value. Light and Dark come from `EnvironmentValues.sequoiaTheme`.
+/// The label names the picker for accessibility, as a `Text` by its content through the modifiers around it and as a
+/// view of any other type by its first `Text`, and the selected option's title is its value. Light and Dark come from
+/// `EnvironmentValues.sequoiaTheme`.
 @MainActor
 public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View {
   /// The segment index `SegmentedControl` draws as none selected, for a selection that is no option's tag.
@@ -396,7 +315,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
 
   public var body: some View {
     let options = pickerOptions()
-    let labelTitle = (label as? Text)?.content ?? ""
+    let labelTitle = label.optionTitle()
     switch pickerStyle {
     case .segmented:
       segmentedPicker(options, labelTitle: labelTitle)
@@ -408,7 +327,8 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
   }
 
   /// The `.segmented` picker: the segments are the options' titles, and the selected segment the option whose tag
-  /// equals the selection.
+  /// equals the selection. A disabled option is never selected: a click on its segment, or Left or Right reaching it,
+  /// changes nothing.
   private func segmentedPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
     SegmentedControl(
       label: labelTitle,
@@ -416,38 +336,38 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
       selectedIndex: Binding(
         get: { selectedIndex(in: options) ?? Self.noSegmentIndex },
         set: { index in
-          if options.indices.contains(index) {
+          if options.indices.contains(index), !options[index].isDisabled {
             selection.wrappedValue = value(of: options[index])
           }
         }))
   }
 
-  /// The `.radioGroup` picker: the label over a radio button for each option, the radio IDs being the options'
-  /// indexes, as `RadioGroup` selects by a `String`.
+  /// The `.radioGroup` picker: the label over a radio button for each option, disabled with it, the radio IDs being
+  /// the options' indexes, as `RadioGroup` selects by a `String`.
   private func radioGroupPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
     VStack(alignment: .leading, spacing: PickerMenuMetrics.radioGroupLabelSpacing) {
       label
       RadioGroup(
         label: labelTitle,
         options: options.enumerated().map { index, option in
-          SequoiaRadioOption(id: Self.radioID(for: index), label: option.title)
+          SequoiaRadioOption(
+            id: Self.radioID(for: index), label: option.title, isDisabled: option.isDisabled)
         },
         selection: Binding(
           get: { selectedIndex(in: options).map { Self.radioID(for: $0) } ?? Self.noRadioID },
           set: { id in
-            if let index = options.indices.first(where: { Self.radioID(for: $0) == id }) {
+            if let index = options.indices.first(where: { Self.radioID(for: $0) == id }),
+              !options[index].isDisabled
+            {
               selection.wrappedValue = value(of: options[index])
             }
           }))
     }
   }
 
-  /// The `.menu` picker: the label, then the popup button, which presents the open list as a popover attached at
-  /// `menuAnchor(controlHeight:)`, with the band `menuBandHeight(controlHeight:)` under the list.
+  /// The `.menu` picker: the label, then the popup button, which presents the open list as a popover of its bounds.
   private func menuPicker(_ options: [TaggedOption], labelTitle: String) -> some View {
-    let controlHeight =
-      resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize).height
-    return HStack(spacing: defaultStackSpacing) {
+    HStack(spacing: defaultStackSpacing) {
       label
       PickerMenuButton(
         titles: options.map(\.title),
@@ -457,21 +377,11 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         onOpen: { isMenuPresented = true },
         onStep: { stepSelection($0, in: options) }
       )
-      .popover(
-        isPresented: $isMenuPresented,
-        attachmentAnchor: .point(Self.menuAnchor(controlHeight: controlHeight)),
-        arrowEdge: .top
-      ) {
-        PickerMenuPresentation(bandHeight: Self.menuBandHeight(controlHeight: controlHeight)) {
-          PickerMenuList(
-            label: labelTitle,
-            titles: options.map(\.title),
-            selectedIndex: selectedIndex(in: options),
-            onSelect: { index in
-              selection.wrappedValue = value(of: options[index])
-              isMenuPresented = false
-            })
-        }
+      .popover(isPresented: $isMenuPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+        PickerMenuList(
+          options: options,
+          selectedIndex: selectedIndex(in: options),
+          onSelect: { pick($0, in: options) })
       }
     }
   }
@@ -502,41 +412,32 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     return value
   }
 
-  /// Picks the option `delta` rows from the selected one in `options`, wrapping at the ends; the first one for a
-  /// step forward and the last one for a step back where no option is selected. Nothing where there is no option.
-  private func stepSelection(_ delta: Int, in options: [TaggedOption]) {
-    let index = stepped(delta, from: selectedIndex(in: options), count: options.count)
-    guard options.indices.contains(index) else { return }
+  /// Picks the option at `index` of `options`, where there is one and it is not disabled, and closes the list.
+  private func pick(_ index: Int, in options: [TaggedOption]) {
+    guard options.indices.contains(index), !options[index].isDisabled else { return }
     selection.wrappedValue = value(of: options[index])
+    isMenuPresented = false
   }
 
-  /// The index `delta` rows from `index` among `count` options, wrapping at the ends; the first one for a step
-  /// forward and the last one for a step back where `index` is `nil`. `0` where there is no option, which the caller
-  /// finds to be past the options.
-  private func stepped(_ delta: Int, from index: Int?, count: Int) -> Int {
-    guard count > 0 else { return 0 }
-    guard let index else { return delta > 0 ? 0 : count - 1 }
-    return (index + delta + count) % count
+  /// Picks the option `delta` rows from the selected one in `options`, wrapping at the ends and passing over the
+  /// disabled ones; the first one that can be picked for a step forward and the last one for a step back where no
+  /// option is selected. Nothing where there is no option that can be picked.
+  private func stepSelection(_ delta: Int, in options: [TaggedOption]) {
+    let enabled = options.indices.filter { !options[$0].isDisabled }
+    guard !enabled.isEmpty else { return }
+    let current = selectedIndex(in: options)
+    let target: Int
+    if let current, let position = enabled.firstIndex(of: current) {
+      target = enabled[(position + delta + enabled.count) % enabled.count]
+    } else {
+      target = delta > 0 ? enabled[0] : enabled[enabled.count - 1]
+    }
+    selection.wrappedValue = value(of: options[target])
   }
 
   /// The ID `RadioGroup` knows the option at `index` by.
   private static func radioID(for index: Int) -> String {
     "option-\(index)"
-  }
-
-  /// Where the open list is attached to the popup button: the point of the button's horizontal center that is
-  /// `PresentationMetrics.popoverSpacing` above its bottom edge. A popover lies that far below what it is attached
-  /// to, so the list meets the button's bottom edge; placed above the button, the list ends that far above the point,
-  /// and the band `menuBandHeight(controlHeight:)` under it there makes its rows meet the button's top edge.
-  private static func menuAnchor(controlHeight: Double) -> UnitPoint {
-    UnitPoint(x: 0.5, y: (controlHeight - PresentationMetrics.popoverSpacing) / controlHeight)
-  }
-
-  /// The band under the open list, as tall as the control is taller than twice `PresentationMetrics.popoverSpacing`:
-  /// unseen below the button, and between the list and the button where the list is placed above it, where the list
-  /// would otherwise cover the button's lower part.
-  private static func menuBandHeight(controlHeight: Double) -> Double {
-    max(0, controlHeight - PresentationMetrics.popoverSpacing * 2)
   }
 }
 
@@ -552,8 +453,6 @@ struct PickerMenuButton: CustomPrimitiveView {
   var onOpen: @MainActor () -> Void
   var onStep: @MainActor (Int) -> Void
 
-  @State private var measurerBox = TextMeasurerBox()
-
   var isFocusable: Bool { true }
 
   func sizeThatFits(
@@ -561,14 +460,11 @@ struct PickerMenuButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     return Size(
       width: PickerMenuRenderer.width(
-        titles: titles,
-        metrics: metrics,
-        families: theme.typography.families,
+        titles: titles, metrics: metrics, families: theme.typography.families,
         textMeasurer: textMeasurer),
       height: metrics.height)
   }
@@ -578,7 +474,19 @@ struct PickerMenuButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp] {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .drawOps
   }
 
   func accessibility(
@@ -586,7 +494,19 @@ struct PickerMenuButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    render(frame: frame, environment: environment, interaction: interaction).accessibility
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .accessibility
   }
 
   func handlePointer(_ action: PointerAction, in frame: Rect) {
@@ -614,7 +534,8 @@ struct PickerMenuButton: CustomPrimitiveView {
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
-    interaction: PrimitiveInteractionState
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     PickerMenuRenderer().renderButton(
       title: title,
@@ -624,77 +545,111 @@ struct PickerMenuButton: CustomPrimitiveView {
       state: controlState(from: interaction),
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
-      textMeasurer: measurerBox.measurer)
+      textMeasurer: textMeasurer)
   }
 }
 
-/// What a `Picker` in the `.menu` style presents while its list is open: the list, which `PickerMenuList` draws on
-/// the popover material, and under it a transparent band `bandHeight` tall that draws nothing, so the `.popover`
-/// draws no card of its own. `Picker.menuAnchor(controlHeight:)` and `Picker.menuBandHeight(controlHeight:)` say
-/// where the band takes the place the popover's spacing leaves.
+/// The open list of a `Picker` in the `.menu` style, on the popover material of `MenuListSurface`: a row for each of
+/// `options`, as wide as the popup button, with a checkmark on the `selectedIndex` one. The highlighted row is that
+/// one when the list mounts, else the first that can be picked, and then the row the pointer hovers or presses, or
+/// the one Up, Down, Home and End move the highlight to, wrapping at the ends and passing over the disabled rows; a
+/// disabled row is drawn in the disabled label color and takes no pointer and no key. A click picks the row it is on,
+/// a press on a row followed by a release over another picks that one, and Return or Space the highlighted one,
+/// running `onSelect`; Escape is left to the presentation, which closes the list. The rows are the list's only
+/// focusable controls while it is open.
 @MainActor
-struct PickerMenuPresentation: PresentationChromeView {
-  var bandHeight: Double
-  var list: PickerMenuList
+struct PickerMenuList: View, PresentationChromeView {
+  var options: [TaggedOption]
+  var selectedIndex: Int?
+  var onSelect: @MainActor (Int) -> Void
 
-  init(bandHeight: Double, @ViewBuilder list: () -> PickerMenuList) {
-    self.bandHeight = bandHeight
-    self.list = list()
+  @Environment(\.self) private var environment
+  @State private var highlightedIndex: Int?
+
+  init(
+    options: [TaggedOption],
+    selectedIndex: Int?,
+    onSelect: @escaping @MainActor (Int) -> Void
+  ) {
+    self.options = options
+    self.selectedIndex = selectedIndex
+    self.onSelect = onSelect
+    let enabled = options.indices.filter { !options[$0].isDisabled }
+    _highlightedIndex = State(
+      initialValue: selectedIndex.flatMap { enabled.contains($0) ? $0 : nil } ?? enabled.first)
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      list
-      EmptyView().frame(height: bandHeight)
+    let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
+    MenuListSurface(
+      sizing: MenuListSizing(
+        titles: options.map(\.title),
+        leadingInset: metrics.horizontalPadding,
+        trailingInset: metrics.horizontalPadding + PickerMenuMetrics.checkColumnWidth,
+        rowCount: options.count,
+        separatorCount: 0,
+        verticalInset: PickerMenuMetrics.listVerticalInset)
+    ) {
+      ScrollView(.vertical) {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(options.indices) { index in
+            PickerMenuRow(
+              index: index,
+              options: options,
+              selectedIndex: selectedIndex,
+              highlightedIndex: $highlightedIndex,
+              onSelect: onSelect
+            )
+            .disabled(options[index].isDisabled)
+          }
+        }
+        .padding(.vertical, PickerMenuMetrics.listVerticalInset)
+      }
     }
   }
 }
 
-/// The open list of a `Picker` in the `.menu` style, drawn by `PickerMenuRenderer` in one place: a row for each of
-/// `titles`, with a checkmark on the `selectedIndex` one. The highlighted row is that one when the list mounts, then
-/// the row the pointer presses or drags over, or the one Up, Down, Home and End move the highlight to, wrapping at
-/// the ends. A click picks the row it is on and Return the highlighted one, running `onSelect`; Escape is left to
-/// the presentation, which closes the list. The list takes the keyboard focus while it is open.
+/// One row of the open list of a `Picker`: the option at `index` of `options`, as wide as it is proposed, by
+/// `MenuListSurface`, and as tall as the control. It takes the pointer and the keys for its row alone and moves the
+/// highlight over `options` as `PickerMenuList` says.
 @MainActor
-struct PickerMenuList: CustomPrimitiveView {
-  var label: String
-  var titles: [String]
+struct PickerMenuRow: CustomPrimitiveView {
+  var index: Int
+  var options: [TaggedOption]
   var selectedIndex: Int?
+  var highlightedIndex: Binding<Int?>
   var onSelect: @MainActor (Int) -> Void
 
-  @State private var highlightedIndex: Int?
-  @State private var measurerBox = TextMeasurerBox()
-
-  init(
-    label: String,
-    titles: [String],
-    selectedIndex: Int?,
-    onSelect: @escaping @MainActor (Int) -> Void
-  ) {
-    self.label = label
-    self.titles = titles
-    self.selectedIndex = selectedIndex
-    self.onSelect = onSelect
-    _highlightedIndex = State(initialValue: selectedIndex ?? titles.indices.first)
+  private var option: TaggedOption {
+    guard options.indices.contains(index) else {
+      fatalError(
+        "PortableSwiftUI: a picker list row was asked for option \(index) of \(options.count).")
+    }
+    return options[index]
   }
 
-  var isFocusable: Bool { true }
+  private var enabledIndices: [Int] {
+    options.indices.filter { !options[$0].isDisabled }
+  }
+
+  var isFocusable: Bool { !option.isDisabled }
 
   func sizeThatFits(
     _ proposal: ProposedViewSize,
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
-    return Size(
-      width: PickerMenuRenderer.width(
-        titles: titles,
-        metrics: metrics,
-        families: theme.typography.families,
-        textMeasurer: textMeasurer),
-      height: PickerMenuMetrics.listHeight(count: titles.count, rowHeight: metrics.height))
+    guard let proposedWidth = proposal.width, proposedWidth.isFinite else {
+      // Proposed no width, outside a `PickerMenuList`: as wide as its own title makes the popup button.
+      return Size(
+        width: PickerMenuRenderer.width(
+          titles: [option.title], metrics: metrics, families: theme.typography.families,
+          textMeasurer: textMeasurer),
+        height: metrics.height)
+    }
+    return Size(width: max(0, proposedWidth), height: metrics.height)
   }
 
   func draw(
@@ -702,7 +657,19 @@ struct PickerMenuList: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp] {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .drawOps
   }
 
   func accessibility(
@@ -710,71 +677,98 @@ struct PickerMenuList: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    render(frame: frame, environment: environment, interaction: interaction).accessibility
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .accessibility
   }
 
   func handlePointer(_ action: PointerAction, in frame: Rect) {
+    guard !option.isDisabled else { return }
     switch action {
-    case .pressed(_, .primary, let position, _):
-      highlightedIndex = rowIndex(at: position, in: frame)
-    case .dragged(_, .primary, let position, let isInside):
-      highlightedIndex = isInside ? rowIndex(at: position, in: frame) : nil
-    case .clicked(_, .primary, let position, _):
-      if let index = rowIndex(at: position, in: frame) {
-        onSelect(index)
+    case .hoverEntered, .pressed(_, .primary, _, _):
+      highlightedIndex.wrappedValue = index
+    case .dragged(_, .primary, let position, _):
+      highlightedIndex.wrappedValue = enabledRow(at: position, around: frame)
+    case .released(_, .primary, let position, let isInside):
+      if !isInside, let row = enabledRow(at: position, around: frame) {
+        onSelect(row)
       }
+    case .clicked(_, .primary, _, _):
+      onSelect(index)
     default:
       break
     }
   }
 
   func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
-    guard !titles.isEmpty else { return false }
-    let current = highlightedIndex ?? selectedIndex ?? 0
+    let enabled = enabledIndices
+    guard !enabled.isEmpty else { return false }
+    let current = highlightedIndex.wrappedValue ?? index
     switch key {
     case .down:
-      highlightedIndex = (current + 1) % titles.count
+      highlightedIndex.wrappedValue = enabled.first { $0 > current } ?? enabled[0]
       return true
     case .up:
-      highlightedIndex = (current - 1 + titles.count) % titles.count
+      highlightedIndex.wrappedValue = enabled.last { $0 < current } ?? enabled[enabled.count - 1]
       return true
     case .home:
-      highlightedIndex = 0
+      highlightedIndex.wrappedValue = enabled[0]
       return true
     case .end:
-      highlightedIndex = titles.count - 1
+      highlightedIndex.wrappedValue = enabled[enabled.count - 1]
       return true
-    case .enter:
-      if let index = highlightedIndex {
-        onSelect(index)
-      }
+    case .enter, .space:
+      onSelect(highlightedIndex.wrappedValue ?? index)
       return true
     default:
       return false
     }
   }
 
-  /// The row containing `point`, or `nil` outside every row.
-  private func rowIndex(at point: Point, in frame: Rect) -> Int? {
-    PickerMenuMetrics.rowRects(count: titles.count, in: frame).firstIndex { $0.contains(point) }
+  /// The frame of the whole list, from this row's own `frame`: the inset and the rows above it, and the rows under.
+  private func listFrame(for frame: Rect) -> Rect {
+    Rect(
+      x: frame.x,
+      y: frame.y - PickerMenuMetrics.listVerticalInset - Double(index) * frame.height,
+      width: frame.width,
+      height: PickerMenuMetrics.listVerticalInset * 2 + Double(options.count) * frame.height)
+  }
+
+  /// The option that can be picked whose row holds `position` in the list this `frame` is a row of, or `nil`.
+  private func enabledRow(at position: Point, around frame: Rect) -> Int? {
+    let rects = PickerMenuMetrics.rowRects(count: options.count, in: listFrame(for: frame))
+    return zip(rects, options.indices).first {
+      $0.contains(position) && !options[$1].isDisabled
+    }?.1
   }
 
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
-    interaction: PrimitiveInteractionState
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let theme = resolvedSequoiaTheme(in: environment)
-    return PickerMenuRenderer().renderList(
-      titles: titles,
-      selectedIndex: selectedIndex,
-      highlightedIndex: highlightedIndex,
-      label: label,
+    return PickerMenuRenderer().renderRow(
+      title: option.title,
+      isSelected: selectedIndex == index,
+      isHighlighted: highlightedIndex.wrappedValue == index,
+      isPressed: interaction.isPressed,
+      isDisabled: option.isDisabled,
       metrics: theme.metrics(for: environment.controlSize),
       highlightCornerRadius: theme.radii.control(for: environment.controlSize),
-      state: controlState(from: interaction),
       frame: frame,
       theme: theme,
-      textMeasurer: measurerBox.measurer)
+      textMeasurer: textMeasurer)
   }
 }

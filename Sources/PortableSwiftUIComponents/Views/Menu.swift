@@ -1,7 +1,7 @@
 public import PortableSwiftUI
 
-/// The distances a menu on macOS 15 Sequoia is drawn with: the values this wave's task gives, not ones measured in
-/// the macOS 15 Tart VM.
+/// The distances a menu on macOS 15 Sequoia is drawn with: the design's values, not ones measured in the macOS 15
+/// Tart VM.
 enum MenuMetrics {
   /// Between the edge of a menu and the title of an item, on either side.
   static let itemHorizontalPadding: Double = 14
@@ -109,175 +109,139 @@ public struct Divider: CustomPrimitiveView {
 
 /// Reads the content of a `Menu` or of a `.contextMenu` into the entries of its menu.
 ///
-/// A `Button` titled by one `Text` is an item that runs the button's action, colored by its role; a `Text` is an item
-/// that is disabled, as a line of a menu that does nothing is; a `Divider` is a separator. A `Group`, an `if`, an
-/// optional, the `TupleView` of several views and the modifiers a view can carry around any of these are looked
-/// through. Of those modifiers, `.disabled(_:)` alone is read, through `EnvironmentModifierView`, as it is the one
-/// that says whether the item can be picked; the rest, a font or an accessibility label, do not reach the menu.
-/// Anything else in the content is refused, naming what was found.
+/// A `Button` is an item that runs the button's action, colored by its role and titled by the first `Text` in its
+/// label, through the modifiers around it, as `optionTitle()` reads it; a `Text` is an item that is disabled, as a
+/// line of a menu that does nothing is; a `Divider` is a separator. A `Section` is read as its header, its content
+/// and its footer, one after another. A nested `Menu` is read as a disabled item titled by its label over the entries
+/// of its content, as no submenu is shown yet. A `Group`, a stack, an `if`, an optional, the `TupleView` of several
+/// views, the `body` of a view of its own and the modifiers a view can carry around any of these are looked through,
+/// as `optionChildren(of:)` finds them. Of those modifiers, `.disabled(_:)` alone changes what is read, through
+/// `EnvironmentTransformingView.apply(to:)`: an item is disabled where the environment around it leaves it, so a
+/// `.disabled(false)` inside a `.disabled(true)` enables nothing, as it does not in the graph. A `ForEach`, a view
+/// tagged with `.tag(_:)` and any other view the graph reconciles itself is refused, naming what was found.
 @MainActor
 enum MenuContentReader {
   static func entries(of content: any View) -> [MenuEntry] {
     var entries: [MenuEntry] = []
-    appendEntries(of: content, isDisabled: false, into: &entries)
+    appendEntries(of: content, environment: EnvironmentValues(), into: &entries)
     return entries
   }
 
   static func appendEntries(
     of content: any View,
-    isDisabled: Bool,
+    environment: EnvironmentValues,
     into entries: inout [MenuEntry]
   ) {
+    // The environment as this view leaves the views inside it.
+    var innerEnvironment = environment
+    if let transforming = content as? any EnvironmentTransformingView {
+      transforming.apply(to: &innerEnvironment)
+    }
+    let isDisabled = !innerEnvironment.isEnabled
+
     switch content {
+    case is EmptyView:
+      return
     case is Divider:
       entries.append(.separator)
     case let text as Text:
       entries.append(.item(MenuItem(text.content, isDisabled: true) {}))
     case let button as any MenuButton:
-      guard let title = button.menuTitle else {
+      let title = button.menuLabel.optionTitle()
+      guard !title.isEmpty else {
         fatalError(
-          "PortableSwiftUI: a Button in the content of a Menu or of a contextMenu is titled by one Text, as "
-            + "Button(\"Title\") { … } is; found a label of \(String(describing: type(of: button.menuLabel)))"
-        )
+          "PortableSwiftUI: a Button in the content of a Menu or of a contextMenu is titled by a Text in its label, as "
+            + "Button(\"Title\") { … } is; found a label of \(String(describing: type(of: button.menuLabel))) "
+            + "that holds no Text")
       }
       entries.append(
         .item(
           MenuItem(title, role: button.menuRole, isDisabled: isDisabled, action: button.menuAction))
       )
-    case let flattening as any MenuContentFlattening:
-      flattening.appendMenuEntries(isDisabled: isDisabled, into: &entries)
-    case is EmptyView:
-      break
-    default:
+    case let section as any MenuSection:
+      appendEntries(of: section.menuHeader, environment: innerEnvironment, into: &entries)
+      appendEntries(of: section.menuContent, environment: innerEnvironment, into: &entries)
+      appendEntries(of: section.menuFooter, environment: innerEnvironment, into: &entries)
+    case let menu as any NestedMenu:
+      let title = menu.menuLabel.optionTitle()
+      if !title.isEmpty {
+        entries.append(.item(MenuItem(title, isDisabled: true) {}))
+      }
+      appendEntries(of: menu.menuContent, environment: innerEnvironment, into: &entries)
+    case is any TaggedOptionSource:
       fatalError(
-        "PortableSwiftUI: the content of a Menu or of a contextMenu holds Button, Text, Divider and Group views; "
-          + "found \(String(describing: type(of: content))), which cannot be shown in a menu")
+        "PortableSwiftUI: a ForEach, or a view tagged with .tag(_:), in the content of a Menu or of a contextMenu "
+          + "cannot be shown in a menu, as a menu reads its items by value; write the Buttons one by one, in a Group "
+          + "or in the body of a view of their own")
+    default:
+      if content is any ContentWrappingView || content is any StructuralContentView {
+        for child in wrappingChildren(of: content) {
+          appendEntries(of: child, environment: innerEnvironment, into: &entries)
+        }
+        return
+      }
+      guard let body = optionChildren(of: content).first else {
+        fatalError(
+          "PortableSwiftUI: the content of a Menu or of a contextMenu holds Button, Text, Divider, Section, Menu and "
+            + "Group views, and the modifiers around them; found \(String(describing: type(of: content))), which "
+            + "cannot be shown in a menu")
+      }
+      appendEntries(of: body, environment: innerEnvironment, into: &entries)
     }
   }
 }
 
-/// A `Button` seen by `MenuContentReader`: its title where its label is one `Text`, its role and its action.
+/// A `Button` seen by `MenuContentReader`: its label, its role and its action.
 @MainActor
 private protocol MenuButton {
   var menuLabel: any View { get }
-  var menuTitle: String? { get }
   var menuRole: ButtonRole? { get }
   var menuAction: @MainActor () -> Void { get }
 }
 
 extension Button: MenuButton {
   var menuLabel: any View { label }
-  var menuTitle: String? { (label as? Text)?.content }
   var menuRole: ButtonRole? { role }
   var menuAction: @MainActor () -> Void { action }
 }
 
-/// A view that holds other views and shows them in its place, which `MenuContentReader` reads the entries of one
-/// after another.
+/// A `Section` seen by `MenuContentReader`: its header, its content and its footer. Its `body` is not read, as it
+/// reads the form style from its environment in the graph.
 @MainActor
-private protocol MenuContentFlattening {
-  func appendMenuEntries(isDisabled: Bool, into entries: inout [MenuEntry])
+private protocol MenuSection {
+  var menuHeader: any View { get }
+  var menuContent: any View { get }
+  var menuFooter: any View { get }
 }
 
-/// A view that stands around one content: `Group`, a modifier's view or an accessibility modifier's, read as its
-/// content is.
+extension Section: MenuSection {
+  var menuHeader: any View { header }
+  var menuContent: any View { content }
+  var menuFooter: any View { footer }
+}
+
+/// A `Menu` nested in the content of another, seen by `MenuContentReader`: its label and its content. Its `body` is
+/// not read, as it reads the theme from its environment in the graph.
 @MainActor
-private protocol MenuContentHolding: MenuContentFlattening {
+private protocol NestedMenu {
+  var menuLabel: any View { get }
   var menuContent: any View { get }
 }
 
-extension MenuContentHolding {
-  func appendMenuEntries(isDisabled: Bool, into entries: inout [MenuEntry]) {
-    MenuContentReader.appendEntries(of: menuContent, isDisabled: isDisabled, into: &entries)
-  }
-}
-
-extension Group: MenuContentHolding {
+extension Menu: NestedMenu {
+  var menuLabel: any View { label }
   var menuContent: any View { content }
 }
 
-extension LayoutModifierView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension ModifiedContent: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension IDView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension EquatableView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension LifecycleView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension OnChangeView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension TaskView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension AccessibilityModifierView: MenuContentHolding {
-  var menuContent: any View { content }
-}
-
-extension ConditionalView: MenuContentHolding {
-  var menuContent: any View {
-    switch self {
-    case .first(let view): view
-    case .second(let view): view
-    }
-  }
-}
-
-extension Optional: MenuContentFlattening where Wrapped: View {
-  func appendMenuEntries(isDisabled: Bool, into entries: inout [MenuEntry]) {
-    if let wrapped = self {
-      MenuContentReader.appendEntries(of: wrapped, isDisabled: isDisabled, into: &entries)
-    }
-  }
-}
-
-extension TupleView: MenuContentFlattening {
-  func appendMenuEntries(isDisabled: Bool, into entries: inout [MenuEntry]) {
-    for child in repeat each value {
-      MenuContentReader.appendEntries(of: child, isDisabled: isDisabled, into: &entries)
-    }
-  }
-}
-
-extension EnvironmentModifierView: MenuContentFlattening {
-  func appendMenuEntries(isDisabled: Bool, into entries: inout [MenuEntry]) {
-    MenuContentReader.appendEntries(
-      of: content, isDisabled: isDisabledByOwnModifiers(isDisabled), into: &entries)
-  }
-
-  /// Whether the environment modifiers this view applies around its content disable it: `isDisabled` as the views
-  /// around already have it, turned by what the transform of this one does to `isEnabled`. The transform is what
-  /// `EnvironmentModifierView` keeps to itself, so it is read by reflection; one no longer found there fails here,
-  /// which `MenuTests` pins, until `Environment.swift` lets a menu read it.
-  private func isDisabledByOwnModifiers(_ isDisabled: Bool) -> Bool {
-    for child in Mirror(reflecting: self).children where child.label == "transform" {
-      guard let transform = child.value as? @MainActor (inout EnvironmentValues) -> Void else {
-        continue
-      }
-      var probe = EnvironmentValues()
-      let wasEnabled = probe.isEnabled
-      transform(&probe)
-      return probe.isEnabled == wasEnabled ? isDisabled : !probe.isEnabled
-    }
-    fatalError(
-      "PortableSwiftUI: a menu reads .disabled(_:) on an item of its content through the transform that "
-        + "EnvironmentModifierView holds, which it no longer finds by reflection; make the transform readable in "
-        + "Environment.swift")
-  }
+/// What the primitives of a menu and of a picker's list, which lay text out as they draw, say when asked to draw
+/// without the graph's measurer: the graph draws and reads them by `draw(in:environment:interaction:textMeasurer:)`
+/// and `accessibility(in:environment:interaction:textMeasurer:)` alone.
+@MainActor
+enum MenuAndPickerText {
+  static let drawnWithoutMeasurer =
+    "PortableSwiftUI: a menu or picker primitive is drawn with the measurer of its graph, by "
+    + "draw(in:environment:interaction:textMeasurer:); the three-argument draw(in:environment:interaction:) and "
+    + "accessibility(in:environment:interaction:) are not called on it."
 }
 
 // MARK: - The trigger
@@ -294,9 +258,6 @@ struct MenuTrigger: CustomPrimitiveView {
   var highlightedIndex: Binding<Int?>
   var firstEnabledIndex: Int?
 
-  @Environment(\.buttonStyle) private var buttonStyle
-  @State private var measurerBox = TextMeasurerBox()
-
   var isFocusable: Bool { true }
 
   func sizeThatFits(
@@ -304,7 +265,6 @@ struct MenuTrigger: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
     let theme = resolvedSequoiaTheme(in: environment)
     let metrics = theme.metrics(for: environment.controlSize)
     guard let title, !title.isEmpty else {
@@ -314,7 +274,7 @@ struct MenuTrigger: CustomPrimitiveView {
     let textStyle = TextStyle(
       families: theme.typography.families,
       size: metrics.fontSize,
-      weight: SequoiaButtonRenderer().titleWeight(for: buttonStyle),
+      weight: SequoiaButtonRenderer().titleWeight(for: environment.buttonStyle),
       color: theme.colors.labelPrimary)
     let textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
     return Size(
@@ -326,7 +286,19 @@ struct MenuTrigger: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp] {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .drawOps
   }
 
   func accessibility(
@@ -334,8 +306,18 @@ struct MenuTrigger: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    var info = render(frame: frame, environment: environment, interaction: interaction)
-      .accessibility
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo {
+    var info = render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    ).accessibility
     info.value = isPresented.wrappedValue ? "expanded" : "collapsed"
     return info
   }
@@ -359,7 +341,8 @@ struct MenuTrigger: CustomPrimitiveView {
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
-    interaction: PrimitiveInteractionState
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     var state = controlState(from: interaction)
     if isPresented.wrappedValue {
@@ -367,29 +350,126 @@ struct MenuTrigger: CustomPrimitiveView {
     }
     return SequoiaButtonRenderer().render(
       title: title ?? "",
-      style: buttonStyle,
+      style: environment.buttonStyle,
       role: nil,
       size: environment.controlSize,
       state: state,
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
-      textMeasurer: measurerBox.measurer)
+      textMeasurer: textMeasurer)
   }
 }
 
 // MARK: - The list
 
-/// The entries of a menu, one row each, as `MenuSurface` shows them: an item is a row of the control's height with its
-/// title `MenuMetrics.itemHorizontalPadding` from the menu's edge, a separator a line of 1 pt, and every row as wide
-/// as the widest title. The item at `highlightedIndex` is drawn on the accent color, in `labelOnAccent`, as the pointer
-/// hovering an item or the arrow keys move the highlight to it; a disabled item, by `.disabled(_:)`, is drawn in
-/// `labelDisabled` and takes no pointer and no focus; a destructive one is drawn in the destructive color.
+/// What sizes the surface of a list of menu rows, as `MenuListSurface` measures it once for all its rows: the widest
+/// of `titles`, `leadingInset` before it and `trailingInset` after it make the list's width, and `verticalInset`
+/// above and under `rowCount` rows of the control's height and `separatorCount` separators of 1 pt make its height.
+struct MenuListSizing: Hashable, Sendable {
+  var titles: [String]
+  var leadingInset: Double
+  var trailingInset: Double
+  var rowCount: Int
+  var separatorCount: Int
+  var verticalInset: Double
+}
+
+/// The surface of a list of menu rows, `MenuList`'s or the open list of a `Picker`'s, and what sizes it: the `.popover`
+/// material of `SequoiaMaterialSurface` as a squircle of the panel corner radius over its shadow, in the Light or Dark
+/// theme of the environment, and an accessibility group named for the material's role, as the background of a
+/// `MaterialPanel` is. The `content`, the rows, is laid out over the surface, as wide and tall as it; where the
+/// surface is shorter than its rows, as a presentation holds it inside the surface, the rows scroll in it. A
+/// `.popover` presenting it draws no card of its own.
+@MainActor
+struct MenuListSurface<Content: View>: View, PresentationChromeView {
+  var sizing: MenuListSizing
+  var content: Content
+
+  @Environment(\.sequoiaTheme) private var theme
+
+  init(sizing: MenuListSizing, @ViewBuilder content: () -> Content) {
+    self.sizing = sizing
+    self.content = content()
+  }
+
+  var body: some View {
+    MenuListSizer(sizing: sizing, cornerRadius: theme.radii.panel)
+      .overlay(alignment: .topLeading) { content }
+  }
+}
+
+/// What `MenuListSurface` is sized and painted by: the popover material over its frame, and the measure of the list
+/// by `sizing`, each title measured once. The width is the list's own whatever the proposal; the height is the list's
+/// own where the proposal asks no shorter one, and that shorter one else.
+@MainActor
+struct MenuListSizer: CustomPrimitiveView {
+  var sizing: MenuListSizing
+  var cornerRadius: Double
+
+  func sizeThatFits(
+    _ proposal: ProposedViewSize,
+    environment: EnvironmentValues,
+    textMeasurer: any TextMeasurer
+  ) -> Size {
+    let theme = resolvedSequoiaTheme(in: environment)
+    let metrics = theme.metrics(for: environment.controlSize)
+    let style = TextStyle(
+      families: theme.typography.families, size: metrics.fontSize, weight: .regular, color: .black)
+    let widest =
+      sizing.titles
+      .map { title in
+        title.isEmpty ? 0 : textMeasurer.measure(title, style: style, proposedWidth: nil).width
+      }
+      .max() ?? 0
+    let width = sizing.leadingInset + widest + sizing.trailingInset
+    let height =
+      sizing.verticalInset * 2 + Double(sizing.rowCount) * metrics.height
+      + Double(sizing.separatorCount)
+    if let proposedHeight = proposal.height, proposedHeight.isFinite {
+      return Size(width: width, height: min(height, max(0, proposedHeight)))
+    }
+    return Size(width: width, height: height)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> [DrawOp] {
+    SequoiaMaterialSurface().drawOps(
+      role: .popover,
+      frame: frame,
+      cornerRadius: cornerRadius,
+      showsShadow: true,
+      theme: resolvedSequoiaTheme(in: environment))
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> AccessibilityInfo {
+    AccessibilityInfo(
+      role: .group, label: SequoiaMaterialRole.popover.rawValue, value: nil, bounds: frame,
+      actions: [])
+  }
+}
+
+/// The entries of a menu, one row each, on the popover material of `MenuListSurface`: an item is a row of the
+/// control's height with its title `MenuMetrics.itemHorizontalPadding` from the menu's edge, a separator a line of
+/// 1 pt, and every row as wide as the widest title, which `MenuListSurface` measures once. Where the entries are
+/// taller than the surface has room for, they scroll in it. The item at `highlightedIndex` is drawn on the accent
+/// color, in `labelOnAccent`, as the pointer hovers an item or the arrow keys move the highlight to it; a disabled
+/// item, by `.disabled(_:)`, is drawn in `labelDisabled` and takes no pointer and no focus; a separator takes none
+/// either; a destructive one is drawn in the destructive color.
 ///
 /// Picking an item, by a click or by Return or Space on the row with the keyboard focus, sets `isPresented` to false
-/// and runs the item's action. Down and Up move the highlight to the next or the previous item that can be picked,
-/// past separators and disabled items; where nothing is highlighted they start from the row with the focus.
+/// and runs the item's action; a press on an item followed by a release over another that can be picked picks that
+/// one. Down and Up move the highlight to the next or the previous item that can be picked, wrapping at the ends,
+/// past separators and disabled items; Home and End move it to the first and the last of them; where nothing is
+/// highlighted they start from the row with the focus.
 @MainActor
-public struct MenuList: View {
+public struct MenuList: View, PresentationChromeView {
   public var entries: [MenuEntry]
   public var highlightedIndex: Binding<Int?>
   public var isPresented: Binding<Bool>
@@ -401,32 +481,44 @@ public struct MenuList: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(entries.indices) { index in
-        MenuEntryRow(
-          index: index,
-          entries: entries,
-          highlightedIndex: highlightedIndex,
-          isPresented: isPresented
-        )
-        .disabled(entries[index].item?.isDisabled ?? false)
+    MenuListSurface(
+      sizing: MenuListSizing(
+        titles: entries.compactMap(\.item).map(\.title),
+        leadingInset: MenuMetrics.itemHorizontalPadding,
+        trailingInset: MenuMetrics.itemHorizontalPadding,
+        rowCount: entries.filter { $0.item != nil }.count,
+        separatorCount: entries.filter { $0.item == nil }.count,
+        verticalInset: MenuMetrics.verticalPadding)
+    ) {
+      ScrollView(.vertical) {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(entries.indices) { index in
+            MenuEntryRow(
+              index: index,
+              entries: entries,
+              highlightedIndex: highlightedIndex,
+              isPresented: isPresented
+            )
+            // A separator is disabled too, so that it takes no pointer: hovering it leaves the highlight where it is.
+            .disabled(entries[index].item?.isDisabled ?? true)
+          }
+        }
+        .padding(.vertical, MenuMetrics.verticalPadding)
       }
     }
-    .padding(.vertical, MenuMetrics.verticalPadding)
   }
 }
 
-/// One row of a `MenuList`: the item at `index` of `entries`, or the separator there. It takes the pointer and the
-/// keys for its item alone, and moves the highlight over `entries` as `MenuList` says. An item's title has its capital
-/// letters centered in the row by what the measurer of `sizeThatFits` measures of them.
+/// One row of a `MenuList`: the item at `index` of `entries`, or the separator there. It is as wide as it is proposed,
+/// by `MenuListSurface`, and takes the pointer and the keys for its item alone, moving the highlight over `entries`
+/// as `MenuList` says. An item's title has its capital letters centered in the row by what the graph's measurer
+/// measures of them.
 @MainActor
 struct MenuEntryRow: CustomPrimitiveView {
   var index: Int
   var entries: [MenuEntry]
   var highlightedIndex: Binding<Int?>
   var isPresented: Binding<Bool>
-
-  @State private var measurerBox = TextMeasurerBox()
 
   private var entry: MenuEntry {
     guard entries.indices.contains(index) else {
@@ -435,33 +527,43 @@ struct MenuEntryRow: CustomPrimitiveView {
     return entries[index]
   }
 
-  var isFocusable: Bool { entry.item != nil }
+  var isFocusable: Bool { entry.item?.isDisabled == false }
 
   func sizeThatFits(
     _ proposal: ProposedViewSize,
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
-    let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
-    let textStyle = TextStyle(
-      families: resolvedSequoiaTheme(in: environment).typography.families,
-      size: metrics.fontSize,
-      weight: .regular,
-      color: Color.black)
-    let widestTitle =
-      entries.compactMap(\.item)
-      .map { textMeasurer.measure($0.title, style: textStyle, proposedWidth: nil).width }
-      .max() ?? 0
-    return Size(
-      width: widestTitle + MenuMetrics.itemHorizontalPadding * 2,
-      height: entry.item == nil ? 1 : metrics.height)
+    let theme = resolvedSequoiaTheme(in: environment)
+    let metrics = theme.metrics(for: environment.controlSize)
+    let height = entry.item == nil ? 1 : metrics.height
+    guard let proposedWidth = proposal.width, proposedWidth.isFinite else {
+      // Proposed no width, outside a `MenuList`: as wide as its own title and the padding.
+      let textStyle = TextStyle(
+        families: theme.typography.families, size: metrics.fontSize, weight: .regular, color: .black
+      )
+      let titleWidth =
+        entry.item.map {
+          textMeasurer.measure($0.title, style: textStyle, proposedWidth: nil).width
+        } ?? 0
+      return Size(width: titleWidth + MenuMetrics.itemHorizontalPadding * 2, height: height)
+    }
+    return Size(width: max(0, proposedWidth), height: height)
   }
 
   func draw(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
+  ) -> [DrawOp] {
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> [DrawOp] {
     let theme = resolvedSequoiaTheme(in: environment)
     guard let item = entry.item else {
@@ -490,20 +592,15 @@ struct MenuEntryRow: CustomPrimitiveView {
       color = item.role == .destructive ? theme.colors.destructive : theme.colors.labelPrimary
     }
     let textStyle = TextStyle(
-      families: theme.typography.families,
-      size: metrics.fontSize,
-      weight: .regular,
-      color: color)
-    let textMetrics =
-      measurerBox.measurer.measureMetrics(item.title, style: textStyle, proposedWidth: nil)
-    let textY = frame.y + (frame.height + textMetrics.capHeight) / 2 - textMetrics.firstBaseline
+      families: theme.typography.families, size: metrics.fontSize, weight: .regular, color: color)
+    let textMetrics = textMeasurer.measureMetrics(item.title, style: textStyle, proposedWidth: nil)
     ops.append(
       .text(
         item.title,
         textStyle,
         at: Point(
           x: frame.x + MenuMetrics.itemHorizontalPadding,
-          y: textY),
+          y: frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: textMetrics)),
         width: max(0, frame.width - MenuMetrics.itemHorizontalPadding * 2)
       )
     )
@@ -513,7 +610,8 @@ struct MenuEntryRow: CustomPrimitiveView {
   func accessibility(
     in frame: Rect,
     environment: EnvironmentValues,
-    interaction: PrimitiveInteractionState
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> AccessibilityInfo {
     guard let item = entry.item else {
       return AccessibilityInfo(
@@ -527,10 +625,29 @@ struct MenuEntryRow: CustomPrimitiveView {
       actions: interaction.isDisabled ? [] : [.press, .focus])
   }
 
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState
+  ) -> AccessibilityInfo {
+    fatalError(MenuAndPickerText.drawnWithoutMeasurer)
+  }
+
   func handlePointer(_ action: PointerAction, in frame: Rect) {
+    guard let item = entry.item, !item.isDisabled else { return }
     switch action {
-    case .hoverEntered:
+    case .hoverEntered, .pressed(_, .primary, _, _):
       highlightedIndex.wrappedValue = index
+    case .dragged(_, .primary, let position, _):
+      highlightedIndex.wrappedValue = enabledItemIndex(
+        at: position, in: listFrame(for: frame), rowHeight: frame.height)
+    case .released(_, .primary, let position, let isInside):
+      if !isInside,
+        let target = enabledItemIndex(
+          at: position, in: listFrame(for: frame), rowHeight: frame.height)
+      {
+        activate(target)
+      }
     case .clicked(_, .primary, _, _):
       activate(index)
     default:
@@ -539,14 +656,19 @@ struct MenuEntryRow: CustomPrimitiveView {
   }
 
   func handleKey(_ key: PrimitiveKey, shift: Bool) -> Bool {
+    let current = highlightedIndex.wrappedValue ?? index
     switch key {
     case .down:
-      highlightedIndex.wrappedValue = Self.nextEnabledIndex(
-        after: highlightedIndex.wrappedValue ?? index, in: entries)
+      highlightedIndex.wrappedValue = Self.nextEnabledIndex(after: current, in: entries)
       return true
     case .up:
-      highlightedIndex.wrappedValue = Self.previousEnabledIndex(
-        before: highlightedIndex.wrappedValue ?? index, in: entries)
+      highlightedIndex.wrappedValue = Self.previousEnabledIndex(before: current, in: entries)
+      return true
+    case .home:
+      highlightedIndex.wrappedValue = Self.enabledItemIndices(in: entries).first
+      return true
+    case .end:
+      highlightedIndex.wrappedValue = Self.enabledItemIndices(in: entries).last
       return true
     case .enter, .space:
       activate(highlightedIndex.wrappedValue ?? index)
@@ -570,58 +692,68 @@ struct MenuEntryRow: CustomPrimitiveView {
     entries.indices.filter { entries[$0].item?.isDisabled == false }
   }
 
-  /// The first item that can be picked after `current`, which is `current` itself where there is none.
+  /// The first item that can be picked after `current`, wrapping to the first of them where there is none, and
+  /// `current` where there is none at all.
   static func nextEnabledIndex(after current: Int, in entries: [MenuEntry]) -> Int {
     let enabled = enabledItemIndices(in: entries)
-    return enabled.first { $0 > current } ?? current
+    return enabled.first { $0 > current } ?? enabled.first ?? current
   }
 
-  /// The last item that can be picked before `current`, which is `current` itself where there is none.
+  /// The last item that can be picked before `current`, wrapping to the last of them where there is none, and
+  /// `current` where there is none at all.
   static func previousEnabledIndex(before current: Int, in entries: [MenuEntry]) -> Int {
     let enabled = enabledItemIndices(in: entries)
-    return enabled.last { $0 < current } ?? current
+    return enabled.last { $0 < current } ?? enabled.last ?? current
+  }
+
+  /// The frame of the whole list this row is in, from the row's own `frame`: `MenuMetrics.verticalPadding` and the
+  /// entries before this one above it, a row of the control's height for an item and 1 pt for a separator.
+  private func listFrame(for frame: Rect) -> Rect {
+    let heightBefore = entries[..<index].reduce(0.0) { $0 + ($1.item == nil ? 1 : frame.height) }
+    return Rect(
+      x: frame.x,
+      y: frame.y - MenuMetrics.verticalPadding - heightBefore,
+      width: frame.width,
+      height: MenuMetrics.verticalPadding * 2 + heightBefore + frame.height
+        + entries[(index + 1)...].reduce(0.0) { $0 + ($1.item == nil ? 1 : frame.height) })
+  }
+
+  /// The item that can be picked whose row, `rowHeight` tall, holds `position` in the list's `frame`, or `nil`.
+  private func enabledItemIndex(at position: Point, in list: Rect, rowHeight: Double) -> Int? {
+    var y = list.y + MenuMetrics.verticalPadding
+    for (entryIndex, entry) in entries.enumerated() {
+      let height = entry.item == nil ? 1 : rowHeight
+      if position.y >= y, position.y < y + height, list.contains(position),
+        entry.item?.isDisabled == false
+      {
+        return entryIndex
+      }
+      y += height
+    }
+    return nil
   }
 
   private func activate(_ target: Int?) {
-    guard let target, let item = entries[target].item, !item.isDisabled else { return }
+    guard let target, entries.indices.contains(target), let item = entries[target].item,
+      !item.isDisabled
+    else { return }
     isPresented.wrappedValue = false
     item.action()
   }
 }
 
-// MARK: - The surface and the view
+// MARK: - The view
 
-/// The surface a menu is shown on, on macOS 15 Sequoia: the `.popover` material of `SequoiaMaterialSurface` as a
-/// squircle of the panel corner radius over its shadow, in the Light or Dark theme of the environment, and the content
-/// in `SequoiaColors.labelPrimary`. A `.popover` presenting it draws no card of its own, as it is a
-/// `PresentationChromeView`.
-@MainActor
-public struct MenuSurface<Content: View>: View {
-  public var content: Content
-
-  @Environment(\.sequoiaTheme) private var theme
-
-  public init(@ViewBuilder content: () -> Content) {
-    self.content = content()
-  }
-
-  public var body: some View {
-    MaterialPanel(.popover, cornerRadius: theme.radii.panel, hasShadow: true) {
-      content.foregroundStyle(theme.colors.labelPrimary)
-    }
-  }
-}
-
-extension MenuSurface: PresentationChromeView {}
-
-/// A menu on macOS 15 Sequoia: a button showing `label` that opens the entries of `content` on a `MenuSurface`, as a
-/// popover below the button, over everything else on the surface and moved inside its edges where it would leave it.
-/// A click on the button, or Space or Return while it has the keyboard focus, opens the menu; a press outside it or
-/// Escape, handled by no row, closes it, as the popover presentation does.
+/// A menu on macOS 15 Sequoia: a button showing `label` that opens the entries of `content` on the popover material,
+/// as a popover below the button, `PresentationMetrics.popoverSpacing` under it and centered on it, over everything
+/// else on the surface, moved inside its edges where it would leave it and as tall as the surface has room for, its
+/// rows scrolling where there are more. A click on the button, or Space or Return while it has the keyboard focus,
+/// opens the menu; a press outside it or Escape, handled by no row, closes it, as the popover presentation does.
 ///
-/// The content is read by `MenuContentReader`: a `Button` titled by one `Text` is an item, a `Text` a disabled item
-/// and a `Divider` a separator. While the menu is open the keyboard focus ring holds its rows alone, so `Tab` moves
-/// the focus from the button into the menu, where Down, Up, Return and Space act as `MenuList` says.
+/// The content is read by `MenuContentReader`: a `Button` is an item, a `Text` a disabled item, a `Divider` a
+/// separator, a `Section` its header, content and footer, and a nested `Menu` a disabled item over its entries. While
+/// the menu is open the keyboard focus ring holds its rows alone, so `Tab` moves the focus from the button into the
+/// menu, where Down, Up, Home, End, Return and Space act as `MenuList` says.
 @MainActor
 public struct Menu<Label: View, Content: View>: View {
   public var content: Content
@@ -640,9 +772,7 @@ public struct Menu<Label: View, Content: View>: View {
     let entries = MenuContentReader.entries(of: content)
     trigger(for: entries)
       .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-        MenuSurface {
-          MenuList(entries: entries, highlightedIndex: $highlightedIndex, isPresented: $isPresented)
-        }
+        MenuList(entries: entries, highlightedIndex: $highlightedIndex, isPresented: $isPresented)
       }
   }
 
