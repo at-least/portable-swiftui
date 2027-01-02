@@ -105,6 +105,9 @@ internal final class Node {
   var paintSpec: NodePaintSpec = .passthrough
   var primitiveSpec: PrimitiveNodeSpec?
   var tapAction: (@MainActor () -> Void)?
+  /// What a `SecondaryClickView` runs with the place of a press of the secondary pointer button on what it stands
+  /// aside for; `nil` where the view is none.
+  var secondaryClickAction: (@MainActor (Point) -> Void)?
   var scrollAxes: Axis.Set?
   var scrollOffset = Point(x: 0, y: 0)
   var lastScrollContentSize = Size(width: 0, height: 0)
@@ -140,11 +143,6 @@ internal final class Node {
   var hasFiredAppear = false
   var lastOnChangeValue: Any?
   var lastAnimationValue: Any?
-  /// Evaluates again, tracked, what the node last evaluated under observation.
-  var trackAgain: (@MainActor (Node, ViewGraph) -> Void)?
-  /// Whether a model the node read has changed since: observation tells of the first change alone, and of no later one
-  /// until the node is evaluated again.
-  var isTrackingSpent = false
   /// What the node's view draws its content by, kept across its reconciles for an animation to run on.
   var animatedValues: [AnimatedProperty: AnimatedValue] = [:]
   /// The `AnimatableSpan` of the `animatableData` of the node's view, or of the modifier in it.
@@ -172,6 +170,7 @@ internal final class Node {
     paintSpec = .passthrough
     primitiveSpec = nil
     tapAction = nil
+    secondaryClickAction = nil
     scrollAxes = nil
     intrinsicAccessibility = nil
     accessibilityOverride = AccessibilityOverride()
@@ -472,8 +471,10 @@ public final class ViewGraph {
       info: rootInfo, children: collectAccessibilityNodes(from: root, in: entry))
   }
 
-  /// Every presentation showing content at or under `node`, in traversal order: a node as it is met, then its
-  /// children, then the content it presents. The last one is on top.
+  /// Every presentation showing content at or under `node`, in traversal order, the last one on top: first what the
+  /// nodes at or under `node` present, the content of a node's children before the node's own, so that of several
+  /// presentations chained on one view the outermost modifier is on top; then, for each of those in turn, what the
+  /// content it shows presents, which so sits on top of its host and of every presentation before it.
   internal func activePresentations(in node: Node) -> [ActivePresentation] {
     var presentations: [ActivePresentation] = []
     collectPresentations(from: node, into: &presentations)
@@ -483,14 +484,23 @@ public final class ViewGraph {
   private func collectPresentations(
     from node: Node, into presentations: inout [ActivePresentation]
   ) {
+    var own: [ActivePresentation] = []
+    collectOwnPresentations(from: node, into: &own)
+    presentations.append(contentsOf: own)
+    for presentation in own {
+      collectPresentations(from: presentation.content, into: &presentations)
+    }
+  }
+
+  /// What the nodes at or under `node` present, a node's children before the node itself.
+  private func collectOwnPresentations(
+    from node: Node, into presentations: inout [ActivePresentation]
+  ) {
+    for child in node.children {
+      collectOwnPresentations(from: child, into: &presentations)
+    }
     if node.isPresenting, let spec = node.presentationSpec, let presented = node.presentedChild {
       presentations.append(ActivePresentation(node: node, spec: spec, content: presented))
-    }
-    for child in node.children {
-      collectPresentations(from: child, into: &presentations)
-    }
-    if let presented = node.presentedChild {
-      collectPresentations(from: presented, into: &presentations)
     }
   }
 
@@ -518,9 +528,17 @@ public final class ViewGraph {
     reconcileView(view, in: presented, environment: environment)
   }
 
-  /// Unmounts the content `node` presents, if it presents any, firing the `onDisappear` of its views.
+  /// Unmounts the content `node` presents, if it presents any, firing the `onDisappear` of its views. The text input
+  /// among them that holds focus is told first, by `handleTextInputEnded()`, that it is no longer the input method's:
+  /// once the content is unmounted no pass finds it, and the layout that clears its focus could not reach it.
   internal func unmountPresented(of node: Node) {
     guard let presented = node.presentedChild else { return }
+    if let entry = surfaces[node.surfaceID], let focusedID = entry.focusManager.focusedID,
+      findNode(withPrimitiveID: focusedID, in: presented) != nil
+    {
+      notifyTextInputFocusEnded(for: focusedID, in: entry)
+      entry.focusManager.clearFocus()
+    }
     node.presentedChild = nil
     unmount(presented)
   }
@@ -547,21 +565,10 @@ public final class ViewGraph {
       if let node = nodesByID[nodeID], node.isMounted, !node.isFrozen {
         node.needsRebuild = true
         node.hasOnlyMoved = false
-        node.isTrackingSpent = true
         keepTransaction(for: node)
         surfaces[node.surfaceID]?.needsLayout = true
         dirtyNodeIDs.insert(nodeID)
       }
-    }
-  }
-
-  /// Has observation tell again of a change to what the nodes waiting for an update read, for a transaction about to
-  /// begin to be known to be the one of a change made under it. Only what they read is wanted: the update evaluates them
-  /// for what they show.
-  internal func trackChangedNodesAgain() {
-    for nodeID in dirtyNodeIDs {
-      guard let node = nodesByID[nodeID], node.isMounted, node.isTrackingSpent else { continue }
-      node.trackAgain?(node, self)
     }
   }
 
@@ -747,7 +754,6 @@ public final class ViewGraph {
     node.lastAnimationValue = nil
     node.pendingTransaction = nil
     node.transactionTransform = nil
-    node.trackAgain = nil
     for value in Array(node.animatedValues.values) + node.transitionEffects.map(\.amount) {
       if let trackID = value.trackID {
         surfaces[node.surfaceID]?.modifierTicker.cancel(id: trackID)
@@ -861,12 +867,12 @@ public final class ViewGraph {
     finalizeChildren(of: node, activeKeys: activeKeys)
   }
 
+  /// Evaluates `evaluate` under observation, so that a change of a model it reads marks the node dirty and wakes the
+  /// host; observation tells of the first change alone until this is called again, as the node's reconcile does.
   internal func evaluateObserved<Result>(
     for node: Node,
     _ evaluate: @escaping @MainActor () -> Result
   ) -> Result {
-    node.isTrackingSpent = false
-    node.trackAgain = { node, graph in _ = graph.evaluateObserved(for: node, evaluate) }
     let nodeID = node.id
     let dirtyBuffer = self.observedDirtyNodes
     let wake = self.onNeedsUpdate
@@ -934,7 +940,8 @@ public final class ViewGraph {
       let interaction = interactionState(for: current, in: entry)
       var effectiveEnvironment = current.lastEnvironment
       effectiveEnvironment.appearsActive = interaction.appearsActive
-      var intrinsic = primitive.accessibility(current.frame, effectiveEnvironment, interaction)
+      var intrinsic = primitive.accessibility(
+        current.frame, effectiveEnvironment, interaction, textMeasurer)
       intrinsic.bounds = current.surfaceTransform.applied(to: intrinsic.bounds)
       var info = combinedOverride.applied(to: intrinsic)
       if current.tapAction != nil {

@@ -50,6 +50,19 @@ extension EnvironmentValues {
   }
 }
 
+private struct PresentationDepthKey: EnvironmentKey {
+  static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+  /// How many presentations deep the content reading it is: 0 in the surface's own content, 1 in the content a
+  /// `.sheet` or a `.popover` presents, one more in a presentation that content presents.
+  package var presentationDepth: Int {
+    get { self[PresentationDepthKey.self] }
+    set { self[PresentationDepthKey.self] = newValue }
+  }
+}
+
 // MARK: - Kinds and metrics
 
 /// Where a popover is attached to the view presenting it: a rectangle of the view, or a point of it.
@@ -294,11 +307,12 @@ extension PresentationView: GraphReconcilable {
       let presented = presentedContent()
       node.presentationSpec = PresentationNodeSpec(
         kind: kind,
-        drawsPlainCard: !(presented is any PresentationChromeView),
+        drawsPlainCard: !bringsPresentationChrome(presented),
         isPresented: isPresented,
         onDismiss: onDismiss)
       var presentedEnvironment = environment
       presentedEnvironment.dismiss = DismissAction(presentation: node, in: graph)
+      presentedEnvironment.presentationDepth += 1
       graph.reconcilePresented(presented, of: node, environment: presentedEnvironment)
     } else if let previous = node.presentationSpec {
       // `isPresented` turned false outside the presentation: the content goes as a dismissal takes it.
@@ -307,6 +321,18 @@ extension PresentationView: GraphReconcilable {
       previous.onDismiss?()
     }
   }
+}
+
+/// Whether the content a presentation shows brings the chrome of it, as a `PresentationChromeView` does: itself, or
+/// through the views that stand aside for it, as the modifier `.frame(width:)` does, a `Group`, an `if` or an `if let`.
+/// The `body` of a view of its own is not read, as it reads no `@State` and no `@Environment` outside the graph.
+@MainActor
+private func bringsPresentationChrome(_ view: any View) -> Bool {
+  if view is any PresentationChromeView { return true }
+  for child in wrappingChildren(of: view) where bringsPresentationChrome(child) {
+    return true
+  }
+  return false
 }
 
 /// What a node presenting content holds while it presents it, read by the layout, paint, hit-testing, focus and

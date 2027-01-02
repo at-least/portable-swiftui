@@ -268,6 +268,14 @@ public struct EnvironmentModifierView<Content: View>: View {
   }
 }
 
+extension EnvironmentModifierView {
+  /// Changes `values` as this view changes the environment of its content, for a reader of views by value, outside the
+  /// graph, that is to know what the views inside are given.
+  package func apply(to values: inout EnvironmentValues) {
+    transform(&values)
+  }
+}
+
 extension View {
   /// Overrides a single environment value for this view's subtree without affecting siblings.
   public func environment<V>(
@@ -288,9 +296,12 @@ extension View {
     }
   }
 
-  /// Disables or enables interactive controls in this view's subtree via `EnvironmentValues.isEnabled`.
+  /// Disables the interactive controls in this view's subtree while `disabled` is true, whatever the views inside it
+  /// say: a `.disabled(false)` on one of them enables nothing, where `.environment(\.isEnabled, true)` on it does.
   public func disabled(_ disabled: Bool) -> EnvironmentModifierView<Self> {
-    environment(\.isEnabled, !disabled)
+    EnvironmentModifierView(content: self) { values in
+      if disabled { values.isEnabled = false }
+    }
   }
 
   /// Sets the default font for `Text` views in this subtree.

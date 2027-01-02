@@ -830,6 +830,31 @@ extension TapGestureView: GraphReconcilable {
   }
 }
 
+/// A view that runs `action` with the place at which the secondary pointer button is pressed on what it stands aside
+/// for, wherever a view inside takes the press as its own: a control, or a view with `.onTapGesture`. It lays its
+/// `content` out as the content is, draws nothing, and is nothing to assistive technology.
+@MainActor
+public struct SecondaryClickView<Content: View>: View {
+  public var content: Content
+  public var action: @MainActor (Point) -> Void
+
+  public init(content: Content, action: @escaping @MainActor (Point) -> Void) {
+    self.content = content
+    self.action = action
+  }
+
+  public var body: Never {
+    fatalError("PortableSwiftUI: SecondaryClickView is a primitive view and has no body.")
+  }
+}
+
+extension SecondaryClickView: GraphReconcilable {
+  internal func reconcile(node: Node, in graph: ViewGraph, environment: EnvironmentValues) {
+    node.secondaryClickAction = action
+    graph.reconcileOnlyChild(content, of: node, environment: environment)
+  }
+}
+
 // MARK: - Button Role & Submission
 
 /// What a `Button` is for, beyond its label: a destructive one is one the user may regret pressing, and a cancel one
@@ -1090,6 +1115,15 @@ extension View {
     perform action: @escaping @MainActor () -> Void
   ) -> TapGestureView<Self> {
     TapGestureView(content: self, action: action)
+  }
+
+  /// Runs `action` with the place, in the coordinate space this view is laid out in, at which the secondary pointer
+  /// button is pressed on this view: the press reaches it wherever a control or a view with `.onTapGesture` inside
+  /// takes the press as its own, and the frontmost of the views with one around a press takes it alone.
+  public func onSecondaryClick(
+    _ action: @escaping @MainActor (Point) -> Void
+  ) -> SecondaryClickView<Self> {
+    SecondaryClickView(content: self, action: action)
   }
 
   /// Runs `action` when a control inside this view submits with one of `triggers`: a text field, a secure field or a

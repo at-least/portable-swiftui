@@ -39,6 +39,8 @@ public struct Transaction: Hashable, Sendable {
 
 /// The graphs that are alive. Observation tells a graph on any thread that a model is about to change, and not under
 /// which transaction, so `withTransaction(_:_:)` has each graph take in what has changed while that one is in force.
+/// Nothing is evaluated here: a view is evaluated by the update of its own graph alone, under the transaction its node
+/// keeps, after everything it reads is as the change left it.
 @MainActor
 internal enum LiveGraphs {
   private struct Reference {
@@ -57,22 +59,21 @@ internal enum LiveGraphs {
   static func takeObservedChanges() {
     for reference in references { reference.graph?.takeObservedChanges() }
   }
-
-  /// Has every graph told again of a change to a model it has been told of once.
-  static func trackChangedNodesAgain() {
-    for reference in references { reference.graph?.trackChangedNodesAgain() }
-  }
 }
 
 /// Runs `body`, and has each change of state it makes carry `transaction`. The transaction before it is in force again
 /// when `body` returns or throws.
+///
+/// Observation tells of the first change of a model a view read and of none after it until the view is evaluated again,
+/// so of two changes of one model before an update, the first is what the view's node is told of: a change of `@State`
+/// carries its transaction always, as `markDirty` keeps the latest for the node, and a second change of a model inside
+/// this one, after one outside it, carries none.
 @MainActor
 public func withTransaction<Result>(
   _ transaction: Transaction, _ body: () throws -> Result
 ) rethrows -> Result {
   // What changed before belongs to the transaction around this one.
   LiveGraphs.takeObservedChanges()
-  LiveGraphs.trackChangedNodesAgain()
   return try Transaction.run(transaction) {
     defer { LiveGraphs.takeObservedChanges() }
     return try body()

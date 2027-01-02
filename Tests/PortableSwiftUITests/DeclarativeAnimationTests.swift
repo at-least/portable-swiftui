@@ -33,10 +33,46 @@ private struct StateOpacityView: View {
   }
 }
 
+/// A view that hands two values of its own `@State` out, an opacity and an offset, for a test to change under two
+/// transactions in one turn.
 @MainActor
-private struct ModelView<Content: View>: View {
-  let model: MotionModel
-  @ViewBuilder let content: @MainActor (MotionModel) -> Content
+private struct StateMotionView: View {
+  @State private var opacity = 0.0
+  @State private var x = 0.0
+  let expose: @MainActor (Binding<Double>, Binding<Double>) -> Void
+
+  var body: some View {
+    RedView().opacity(opacity).offset(x: x).onAppear { expose($opacity, $x) }
+  }
+}
+
+/// A model of a list and a panel, as an app's is: a change to one reaches the views that read it alone.
+@MainActor
+@Observable
+private final class ListModel {
+  var items = ["One", "Two"]
+  var panelOpen = false
+}
+
+/// A row of `ListModel`, which reads its item in `body` as a view of a list does, and counts the times it is asked
+/// for its `body`.
+@MainActor
+private struct RowView: View {
+  let model: ListModel
+  let index: Int
+  let onBody: @MainActor () -> Void
+
+  var body: some View {
+    onBody()
+    let title = model.items.indices.contains(index) ? model.items[index] : "missing"
+    return Text(title)
+  }
+}
+
+@MainActor
+private struct ModelView<Model, Content: View>: View {
+  let model: Model
+  @ViewBuilder let content: @MainActor (Model) -> Content
 
   var body: some View { content(model) }
 }
@@ -52,6 +88,13 @@ private struct AlikeView: View, @MainActor Equatable {
 }
 
 private struct Failure: Error {}
+
+/// The horizontal translation of the first `translate` of `ops`, which an `.offset` draws, or `nil` where there is
+/// none.
+private func translation(_ ops: [DrawOp]) -> Double? {
+  for case .translate(let x, _) in ops { return x }
+  return nil
+}
 
 /// One surface of a graph, rendered and ticked by a clock the test sets.
 @MainActor
@@ -449,28 +492,83 @@ private struct ProbeField: CustomPrimitiveView {
   }
 
   @Test
-  func `a change of a model moves with its animation after one of the same model without any`() {
+  func `an unrelated withAnimation does not animate an earlier change of a model`() {
     let model = MotionModel()
     let stage = Stage(model) { model in
       ZStack { Color(red: Double(model.count), green: 0, blue: 0) }.opacity(model.opacity)
         .offset(x: model.x)
     }
-    model.count += 1
-    withAnimation(oneSecond) { model.opacity = 1 }
-    #expect(stage.opacities(at: 0) == [0])
-    #expect(stage.opacities(at: 0.5) == [0.5])
-    #expect(stage.opacities(at: 1) == [1])
-
-    // Nothing the view reads is changed by the animated change, so the one before it is not animated.
     model.opacity = 0.5
+    // Nothing the view reads is changed by the animated change, so the one before it is not animated.
     withAnimation(oneSecond) { model.trigger += 1 }
     #expect(stage.opacities() == [0.5])
+  }
 
-    // One update sees both changes, and the last transaction is the one it runs under.
-    withAnimation(.linear(duration: 4)) { model.opacity = 1 }
-    withAnimation(oneSecond) { model.x = 10 }
+  @Test
+  func `repeated writes of a view's own state in one turn move with the latest transaction`() throws
+  {
+    var exposed: (Binding<Double>, Binding<Double>)?
+    let stage = Stage(StateMotionView { exposed = ($0, $1) })
+    let (opacity, x) = try #require(exposed)
+    withAnimation(.linear(duration: 4)) { opacity.wrappedValue = 0.5 }
+    withAnimation(oneSecond) { x.wrappedValue = 10 }
+    // One update sees both changes, and both move as the transaction of the last write.
     _ = stage.ops(at: 5)
-    #expect(stage.opacities(at: 5.5) == [0.75])
+    #expect(stage.opacities(at: 5.5) == [0.25])
+    #expect(translation(stage.ops(at: 5.5)) == 5)
+    #expect(translation(stage.ops(at: 6)) == 10)
+  }
+
+  @Test
+  func `withAnimation does not evaluate the body of a dirty observed node of another graph`() throws
+  {
+    let model = MotionModel()
+    var bodies = 0
+    let observed = Stage(model) { model in
+      bodies += 1
+      return RedView().opacity(model.opacity)
+    }
+    #expect(bodies == 1)
+    // The change makes the view dirty, to be evaluated by its own graph's next update and by nothing else.
+    model.opacity = 0.5
+    #expect(bodies == 1)
+
+    var exposed: Binding<Double>?
+    let other = Stage(StateOpacityView { exposed = $0 })
+    let opacity = try #require(exposed)
+    withAnimation(oneSecond) { opacity.wrappedValue = 1 }
+    #expect(bodies == 1)
+    #expect(other.opacities(at: 0) == [0])
+
+    #expect(observed.graph.update() == [observed.surface])
+    #expect(bodies == 2)
+    #expect(observed.opacities() == [0.5])
+  }
+
+  @Test
+  func `withAnimation does not evaluate the body of a row whose item an earlier change took away`()
+    throws
+  {
+    let model = ListModel()
+    var bodies = 0
+    let stage = Stage(
+      ModelView(model: model) { model in
+        VStack {
+          ForEach(model.items.indices, id: \.self) { index in
+            RowView(model: model, index: index) { bodies += 1 }
+          }
+        }
+      })
+    #expect(bodies == 2)
+
+    // The list and its rows all read `items`, so all are dirty; the rows stay mounted until the list's own reconcile
+    // takes them away, and are asked for nothing until then.
+    model.items.removeAll()
+    withAnimation(oneSecond) { model.panelOpen.toggle() }
+    #expect(bodies == 2)
+
+    #expect(stage.ops() == [])
+    #expect(bodies == 2)
   }
 
   @Test func `a change without an animation stops the one running and is there at once`() {
@@ -500,10 +598,6 @@ private struct ProbeField: CustomPrimitiveView {
   @Test func `a new target in mid flight is approached from the value on screen`() {
     let model = MotionModel()
     let stage = Stage(model) { Color.red.offset(x: $0.x) }
-    func translation(_ ops: [DrawOp]) -> Double? {
-      for case .translate(let x, _) in ops { return x }
-      return nil
-    }
     withAnimation(oneSecond) { model.x = 100 }
     _ = stage.ops(at: 10)
     #expect(translation(stage.ops(at: 10.5)) == 50)
