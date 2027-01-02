@@ -55,6 +55,11 @@ public struct NavigationPath: Equatable, Sendable {
     elements.append(NavigationPathElement(value))
   }
 
+  /// Appends `element`, an entry made already.
+  mutating func append(_ element: NavigationPathElement) {
+    elements.append(element)
+  }
+
   /// Removes the last `k` entries of the path.
   ///
   /// The process stops where `k` is negative or above `count`, as `Array.removeLast(_:)` does, saying so.
@@ -67,42 +72,47 @@ public struct NavigationPath: Equatable, Sendable {
     elements.removeLast(k)
   }
 
-  /// Appends `element`, an entry made already.
-  mutating func append(_ element: NavigationPathElement) {
-    elements.append(element)
-  }
-
   /// The entry on top of the path, which the stack shows as its page; `nil` for an empty path.
   var last: NavigationPathElement? { elements.last }
 }
 
 // MARK: - What the stack reaches its views by
 
-/// The stack a view is in, as `NavigationStack` sets it in the environment of its content: the coordinator a
+/// The stack a view is in, as `NavigationStack` sets it in the environment of each page it shows: the coordinator a
 /// `NavigationLink(value:)` pushes to, the path of the stack, the level of the view (0 in the root page, one more in
 /// each page a destination shows), and the page the view is shown as, whose title `.navigationTitle(_:)` sets.
 ///
-/// A site answers for the last entry of its type from the view's level on, and the destination it shows is one level
-/// past that entry: a destination pushed from inside a page of another type shows inside that page, the site of the
-/// root shows every page of its type, and a site nested in a destination for the same type never answers, as the
-/// entries it would answer for are the one the site around it shows. `NavigationStack` says it.
+/// A `.navigationDestination(for:)` site registers itself for its type at the level of its page, and shows its
+/// destination in place of the view it is applied to while the path holds an entry of its type from that level on and
+/// the entry on top of the path is shown through it: because that entry is of its type, or because the entry is of a
+/// type whose site is mounted deeper, in the destination the site shows, which shows its page inside that one. So a
+/// site applied to the root of a page replaces the whole page with each page pushed from inside it, a chain of sites
+/// on the root each answers its own type, and where a type is declared at two levels the one closer to the root shows
+/// it, as the one deeper is mounted only inside the page the other shows. The destination of an entry is mounted anew
+/// for each entry, under the entry's identity. `NavigationStack` says it.
 ///
 /// The stack writes a new context each time its path changes, and what differs in it makes the views inside
-/// re-evaluate: the coordinator and the page by identity, the rest by value.
+/// re-evaluate: the page by identity, the rest by value.
 struct NavigationStackContext: Equatable, Sendable {
   let coordinator: NavigationStackCoordinator
   let path: NavigationPath
   let level: Int
   let page: NavigationPageInfo
 
-  /// The last entry of the path from the view's level on whose value is a `Destination`, with its index in the
-  /// path; `nil` where the view shows its own content.
+  /// The entry a `.navigationDestination(for: type)` at this level shows its destination for, with its index in the
+  /// path: the last entry of the type from the level on, while the entry on top of the path is shown through the
+  /// site, as this type's own entry or as one of a type mounted deeper; `nil` where the site shows its content.
+  @MainActor
   func presented<Destination: Hashable & Sendable>(as type: Destination.Type)
     -> (value: Destination, index: Int)?
   {
+    guard let top = path.last else { return nil }
     for index in stride(from: path.elements.count - 1, through: level, by: -1) {
       if let value = path.elements[index].value as? Destination {
-        return (value, index)
+        let isShownThroughSite =
+          index == path.elements.count - 1
+          || coordinator.hasMountedSite(for: top.valueType, below: level)
+        return isShownThroughSite ? (value, index) : nil
       }
     }
     return nil
@@ -117,6 +127,11 @@ struct NavigationStackContext: Equatable, Sendable {
       path: path,
       level: index + 1,
       page: coordinator.pages.info(at: index + 1, value: path.elements[index]))
+  }
+
+  /// The identity of the page of the entry at `index`, which the destination shown for it is mounted under.
+  fileprivate func pageKey(at index: Int) -> NavigationPageKey {
+    NavigationPageKey(index: index, value: path.elements[index])
   }
 
   static func == (lhs: NavigationStackContext, rhs: NavigationStackContext) -> Bool {
@@ -138,18 +153,45 @@ extension EnvironmentValues {
   }
 }
 
-/// What the modifiers on a page of a `NavigationStack` set on it as they are evaluated: its title and its subtitle,
-/// which the stack's bar draws and reads at the time it measures and draws itself, after every view of the pass has
-/// been evaluated. Where two modifiers of a page set the title, the one applied innermost, evaluated last, wins.
+/// The texts the modifiers of one kind on a page set, in the order their sites first registered: the page shows the
+/// last, the one set innermost, as a view's modifiers are evaluated from the one around it to the ones inside.
+private struct RegisteredTexts {
+  private var texts: [(site: UUID, text: String)] = []
+
+  var last: String? { texts.last?.text }
+
+  mutating func set(_ text: String, for site: UUID) {
+    if let index = texts.firstIndex(where: { $0.site == site }) {
+      texts[index].text = text
+    } else {
+      texts.append((site, text))
+    }
+  }
+
+  mutating func remove(_ site: UUID) {
+    texts.removeAll { $0.site == site }
+  }
+}
+
+/// What the modifiers on a page of a `NavigationStack` set on it while they are mounted: its title and its subtitle,
+/// which the stack's bar draws and reads at the time it measures and draws itself. A modifier registers its text as
+/// its body is evaluated and takes it back as it unmounts, so the page keeps what the views it shows set, no longer;
+/// where two set the title, the innermost wins, whatever rebuilds around the inner one.
 @MainActor
 final class NavigationPageInfo {
-  var title: String?
-  var subtitle: String?
+  private var titles = RegisteredTexts()
+  private var subtitles = RegisteredTexts()
 
-  /// Whether the page sets a title or a subtitle that is not empty.
-  var hasText: Bool {
-    !(title ?? "").isEmpty || !(subtitle ?? "").isEmpty
-  }
+  /// The title the page shows: the one set innermost.
+  var title: String? { titles.last }
+
+  /// The subtitle the page shows: the one set innermost.
+  var subtitle: String? { subtitles.last }
+
+  func setTitle(_ title: String, for site: UUID) { titles.set(title, for: site) }
+  func removeTitle(for site: UUID) { titles.remove(site) }
+  func setSubtitle(_ subtitle: String, for site: UUID) { subtitles.set(subtitle, for: site) }
+  func removeSubtitle(for site: UUID) { subtitles.remove(site) }
 }
 
 /// The page key: the page's index, 0 for the root page and one more for each entry of the path, and the entry
@@ -163,11 +205,11 @@ private struct NavigationPageKey: Hashable {
 /// while the entry is in the path: a page that is shown again finds what its modifiers set on it, and a page shown
 /// for another entry than before starts with nothing set.
 @MainActor
-final class NavigationPages {
+struct NavigationPages {
   private var infos: [NavigationPageKey: NavigationPageInfo] = [:]
 
-  /// The page at `index`: the root page for 0, else the page of the entry pushed to it.
-  func info(at index: Int, value: NavigationPathElement?) -> NavigationPageInfo {
+  /// The page at `index`: the root page for 0, else the page of the entry pushed to it; made where there is none yet.
+  mutating func info(at index: Int, value: NavigationPathElement?) -> NavigationPageInfo {
     let key = NavigationPageKey(index: index, value: value)
     if let info = infos[key] { return info }
     let info = NavigationPageInfo()
@@ -176,12 +218,80 @@ final class NavigationPages {
   }
 
   /// Keeps the pages of the entries of `path` and the root's, and drops the rest.
-  func retain(_ path: NavigationPath) {
+  mutating func retain(_ path: NavigationPath) {
     var keys: Set<NavigationPageKey> = [NavigationPageKey(index: 0, value: nil)]
     for (index, element) in path.elements.enumerated() {
       keys.insert(NavigationPageKey(index: index + 1, value: element))
     }
     infos = infos.filter { keys.contains($0.key) }
+  }
+}
+
+/// A `.navigationDestination(for:)` site as the coordinator of its stack keeps it: the type it answers for, and
+/// whether the view holding it is mounted. The site of a page a deeper page is shown over is kept, unmounted, while
+/// its entry is in the path: a link in the deeper page still finds its type, as a link finds a type declared in the
+/// root from every page.
+private struct NavigationDestinationSite {
+  let id: UUID
+  let type: ObjectIdentifier
+  var isMounted: Bool
+}
+
+/// The `.navigationDestination(for:)` sites of a stack registered at each level, 0 for the root page and one more for
+/// the page of each entry of its path.
+@MainActor
+private struct NavigationDestinationSites {
+  private var byLevel: [Int: [NavigationDestinationSite]] = [:]
+  /// The level of the page on top of the path: a site of that page is dropped as it unmounts, and a site of a page
+  /// below kept, unmounted.
+  var shownLevel = 0
+
+  /// Registers the site `id` for `type` at `level`, or marks it mounted again.
+  mutating func register(_ id: UUID, for type: Any.Type, at level: Int) {
+    var sites = byLevel[level] ?? []
+    if let index = sites.firstIndex(where: { $0.id == id }) {
+      sites[index].isMounted = true
+    } else {
+      sites.append(NavigationDestinationSite(id: id, type: ObjectIdentifier(type), isMounted: true))
+    }
+    byLevel[level] = sites
+  }
+
+  /// Takes the site `id` of `level` as its view unmounts: away while its page is the one on top, kept unmounted while
+  /// a deeper page is on top.
+  mutating func unregister(_ id: UUID, at level: Int) {
+    guard let index = byLevel[level, default: []].firstIndex(where: { $0.id == id }) else { return }
+    if level < shownLevel {
+      byLevel[level]?[index].isMounted = false
+    } else {
+      byLevel[level]?.remove(at: index)
+    }
+  }
+
+  /// Whether a site for `type` is registered at `level` or at a page below it.
+  func hasSite(for type: Any.Type, atOrBelow level: Int) -> Bool {
+    let wanted = ObjectIdentifier(type)
+    return byLevel.contains { at, sites in
+      at <= level && sites.contains { $0.type == wanted }
+    }
+  }
+
+  /// Whether a mounted site for `type` is registered at a page deeper than `level`.
+  func hasMountedSite(for type: Any.Type, below level: Int) -> Bool {
+    let wanted = ObjectIdentifier(type)
+    return byLevel.contains { at, sites in
+      at > level && sites.contains { $0.type == wanted && $0.isMounted }
+    }
+  }
+
+  mutating func dropLevels(above level: Int) {
+    byLevel = byLevel.filter { $0.key <= level }
+  }
+
+  /// Drops the sites of `level` whose views are gone, as the page of that level is shown again and its views
+  /// register theirs anew.
+  mutating func dropUnmounted(at level: Int) {
+    byLevel[level]?.removeAll { !$0.isMounted }
   }
 }
 
@@ -192,9 +302,10 @@ struct NavigationPathAccess {
   var write: @MainActor (NavigationPath) -> Void
 }
 
-/// What a `NavigationStack` owns for its views to reach it by: its path, the sites registered for a destination type,
-/// and its pages. A `NavigationLink(value:)` pushes to the path and the back button pops from it; the stack's own
-/// `body` reads the path under observation, so that a push or a pop makes the stack show the page on top.
+/// What a `NavigationStack` owns for its views to reach it by: its path, the pages of its entries, and the sites
+/// registered for a destination type at each of them. A `NavigationLink(value:)` pushes to the path and the back
+/// button pops from it; the stack's own `body` reads the path under observation, so that a push or a pop makes the
+/// stack show the page on top.
 @MainActor
 final class NavigationStackCoordinator: Observable {
   private let observation = ObservationRegistrar()
@@ -202,9 +313,11 @@ final class NavigationStackCoordinator: Observable {
   private var access: NavigationPathAccess?
   /// The stack's own path, where it manages it.
   private var ownPath = NavigationPath()
-  /// The sites registered for a destination type, by the identity of the type: what `hasDestination(for:)` answers.
-  private var sites: [ObjectIdentifier: Set<UUID>] = [:]
-  let pages = NavigationPages()
+  private var sites = NavigationDestinationSites()
+  /// The page on top of the path as the stack last showed it; a change of it makes the sites of that page's level
+  /// that no view holds go.
+  private var shownTopKey: NavigationPageKey?
+  var pages = NavigationPages()
 
   init(access: NavigationPathAccess?) {
     self.access = access
@@ -235,9 +348,18 @@ final class NavigationStackCoordinator: Observable {
     return path
   }
 
-  /// The context of the root page of `path`: the pages of the entries of the path and the root's are kept, the rest
-  /// dropped.
+  /// Makes the stack show `path` and returns the context of its root page. The page on top sets the level whose sites
+  /// are live; the pages of the entries of the path and the root's are kept, the rest dropped; and where the page on
+  /// top is another than the last time, the sites of its level that no view holds are dropped, as the views of the
+  /// page register theirs as they mount.
   func rootContext(for path: NavigationPath) -> NavigationStackContext {
+    let topKey = NavigationPageKey(index: path.count, value: path.last)
+    sites.shownLevel = path.count
+    if topKey != shownTopKey {
+      sites.dropUnmounted(at: path.count)
+    }
+    sites.dropLevels(above: path.count)
+    shownTopKey = topKey
     pages.retain(path)
     return NavigationStackContext(
       coordinator: self,
@@ -246,27 +368,30 @@ final class NavigationStackCoordinator: Observable {
       page: pages.info(at: 0, value: nil))
   }
 
-  /// Registers the `.navigationDestination(for: type)` of `site` as answering for `type`.
-  func register(site: UUID, for type: Any.Type) {
-    sites[ObjectIdentifier(type), default: []].insert(site)
+  /// The page on top of `path`: the root page while the path is empty, else the page of its last entry.
+  func topPage(of path: NavigationPath) -> NavigationPageInfo {
+    pages.info(at: path.count, value: path.last)
   }
 
-  /// Forgets the site of `site` for `type`, as its view unmounts; the type is answered for while another site is.
-  func unregister(site: UUID, for type: Any.Type) {
-    let key = ObjectIdentifier(type)
-    guard var registered = sites[key] else { return }
-    registered.remove(site)
-    if registered.isEmpty {
-      sites.removeValue(forKey: key)
-    } else {
-      sites[key] = registered
-    }
+  /// Registers the `.navigationDestination(for: type)` of the site `id` shown at `level`.
+  func register(site id: UUID, for type: Any.Type, at level: Int) {
+    sites.register(id, for: type, at: level)
   }
 
-  /// Whether a `.navigationDestination(for: type)` inside the stack is registered, which a `NavigationLink(value:)`
-  /// of that type asks before pushing.
-  func hasDestination(for type: Any.Type) -> Bool {
-    sites[ObjectIdentifier(type)]?.isEmpty == false
+  /// Forgets the site `id` of `level` as its view unmounts; a page below the one on top keeps its sites.
+  func unregister(site id: UUID, at level: Int) {
+    sites.unregister(id, at: level)
+  }
+
+  /// Whether a `.navigationDestination(for: type)` is registered at `level` or at a page below it, which a
+  /// `NavigationLink(value:)` of that type at `level` asks before pushing.
+  func hasDestination(for type: Any.Type, atLevel level: Int) -> Bool {
+    sites.hasSite(for: type, atOrBelow: level)
+  }
+
+  /// Whether a mounted `.navigationDestination(for: type)` is registered at a page deeper than `level`.
+  func hasMountedSite(for type: Any.Type, below level: Int) -> Bool {
+    sites.hasMountedSite(for: type, below: level)
   }
 }
 
@@ -277,20 +402,22 @@ final class NavigationStackCoordinator: Observable {
 ///
 /// The bar is `38 pt` tall, filled with `SequoiaColors.windowBackground` over a `0.5 pt` hairline of
 /// `SequoiaColors.separator`, and shows a back button labeled "Back" that pops the top entry, from the depth of one
-/// entry on; the title the page sets with `.navigationTitle(_:)`, `13 pt` bold in the primary label color, and its
-/// subtitle from `.navigationSubtitle(_:)`, `11 pt` in the secondary one, centered in the bar. The bar is not drawn
-/// while the path is empty and the page sets neither a title nor a subtitle.
+/// entry on; the title the page sets with `.navigationTitle(_:)`, the theme's `13 pt` bold headline in the primary
+/// label color, and its subtitle from `.navigationSubtitle(_:)`, the `11 pt` subheadline in the secondary one,
+/// centered in the bar, their capitals at its middle, clipped to it. The bar is not drawn while the path is empty and
+/// the page sets neither a title nor a subtitle.
 ///
 /// A `NavigationLink(value:)` inside the stack appends its value to the path, where a `.navigationDestination(for:)`
-/// for the value's type is registered inside the stack; without one, or outside any stack, the link does nothing. A
-/// destination is shown by the `.navigationDestination(for: destination:)` applied to the view it replaces: the
-/// modifier shows `destination(value)` in place of the view it is applied to, for the last entry of its type in the
-/// path from its level on, and the view again once the path has no such entry left, mounted anew, its `@State` made
-/// over. A destination's own destinations answer for the entries pushed after the one it shows, so that a page of
-/// another type pushed from inside it shows in its place inside it, and a page of the same type, pushed from
-/// inside it too, is shown by the site closest to the root of the stack, as a site nested in a destination for
-/// its own type answers for the entries after the one that destination shows, which are not the one on top. The
-/// title and subtitle of a page are those its own modifiers set, as `NavigationPageInfo` says.
+/// for the value's type is registered inside the stack, at the link's page or a page below it; without one, or
+/// outside any stack, the link does nothing. A `.navigationDestination(for: destination:)` shows `destination(value)`
+/// in place of the view it is applied to, for the last entry of its type in the path from its level on, as
+/// `NavigationStackContext` says which site shows: applied to the page's root, it replaces the page whole, and the
+/// destinations chained there each answer their own type and stay registered while another shows; applied to a view
+/// inside the page, it takes that view's place alone, and the views around it stay. A page is mounted anew for each
+/// entry of the path under the entry's identity: its `@State` starts over, and `onDisappear` and `onAppear` fire as
+/// one page leaves and the next comes. A destination's own destinations answer for the entries pushed after the one
+/// it shows, so that a page of another type pushed from inside it shows in its place inside it, and the title and
+/// subtitle of a page are those its own mounted modifiers set, as `NavigationPageInfo` says.
 ///
 /// A stack that manages its own path keeps one; a stack given a `Binding<NavigationPath>` or a `Binding` to an array
 /// pushes to and pops from the bound one, and a change made to it from outside is shown as made from inside.
@@ -301,7 +428,6 @@ public struct NavigationStack<Data, Root: View>: View {
   private let pathAccess: NavigationPathAccess?
   /// The stack's coordinator: the one of the first of its values to mount, as `@State` keeps it.
   @State private var coordinator = NavigationStackCoordinator(access: nil)
-  @Environment(\.self) private var environment
 
   /// Creates a stack that manages its own path, showing `root` until a link in it pushes a value.
   public init(@ViewBuilder root: () -> Root) where Data == NavigationPath {
@@ -356,12 +482,18 @@ public struct NavigationStack<Data, Root: View>: View {
   public var body: some View {
     let path = coordinator.bind(pathAccess)
     let context = coordinator.rootContext(for: path)
-    // The bar shows the page on top; the content is the root page's subtree, where the sites lead up to it.
-    let topPage = coordinator.pages.info(at: path.count, value: path.last)
+    // The bar shows the page on top; the page is one layout node over the root's subtree, whatever the root holds:
+    // nothing, one view, or several overlaid at the page's top-leading corner, where the sites lead up to it.
     LayoutModifierView(
       content: TupleView(
-        NavigationBar(depth: path.count, page: topPage) { coordinator.path.removeLast() },
-        root.environment(\.navigationStackContext, context)),
+        NavigationBar(depth: path.count, page: coordinator.topPage(of: path)) {
+          // Pressed again before the next frame shows the pop, the button finds nothing left to pop.
+          guard !coordinator.path.isEmpty else { return }
+          coordinator.path.removeLast()
+        },
+        LayoutModifierView(
+          content: root.environment(\.navigationStackContext, context),
+          layout: ZStackLayout(alignment: .topLeading))),
       layout: NavigationStackLayout())
   }
 }
@@ -406,8 +538,8 @@ struct NavigationStackLayout: Layout {
 
 // MARK: - Bar
 
-/// The dimensions of the bar of a `NavigationStack`: the ones this wave's task gives, not ones measured in the
-/// macOS 15 Tart VM.
+/// The dimensions of the bar of a `NavigationStack`: no measurement in the macOS 15 Tart VM has checked them yet;
+/// `height` is the 38 pt of a Sequoia window's toolbar strip, as `ToolbarMetrics.height` gives it.
 enum NavigationBarMetrics: Sendable {
   static let height: Double = 38
   static let hairlineWidth = sequoiaHairlineWidth
@@ -420,14 +552,10 @@ enum NavigationBarMetrics: Sendable {
   static let backChevronThickness: Double = 2
   /// Between the back button's chevron and its title.
   static let backTitleGap: Double = 4
-  static let titleSize: Double = 13
-  static let titleWeight: FontWeight = .bold
-  static let subtitleSize: Double = 11
   /// Between the end of the title and the bar's trailing edge.
   static let titleTrailingInset: Double = 12
   /// How far the back button's highlight and focus ring stay inside its frame, around it.
   static let backHighlightInset: Double = 5
-  static let backHighlightCornerRadius: Double = 5
 }
 
 /// The bar of a `NavigationStack`: `NavigationBarContent`, the theme's window background under a hairline of its
@@ -492,9 +620,11 @@ struct NavigationBarLayout: Layout {
 
 /// The content of the bar of a `NavigationStack`, one primitive: the theme's window background over the bar's
 /// frame with a `0.5 pt` hairline of the separator color at its bottom, and the title and the subtitle of `page`,
-/// read from it each time the content measures or draws itself: the title `13 pt` bold in the primary label color
-/// over the subtitle `11 pt` in the secondary one, each centered past the back button where there is one, wrapped
-/// short of the trailing inset. Nothing is drawn while the bar has no height.
+/// read from it each time the content measures or draws itself: the title, the theme's headline in the primary label
+/// color, over the subtitle, its subheadline in the secondary one, each centered past the back button where there is
+/// one, wrapped short of the trailing inset, never started before the end of the back button, and clipped to the bar.
+/// The lines are stacked from the middle of the bar, the capitals of each line's first row at the middle of that
+/// row. Nothing is drawn while the bar has no height.
 ///
 /// Proposed a width, the content is the proposal, as the bar lays it out over itself; left unspecified, it is the
 /// size of its text, and no height while the page sets none, by which the bar knows to go. The content is one
@@ -503,22 +633,13 @@ struct NavigationBarLayout: Layout {
 private struct NavigationBarContent: CustomPrimitiveView {
   let page: NavigationPageInfo
   let hasBackButton: Bool
-  @State private var measurerBox = TextMeasurerBox()
 
   static func titleStyle(in theme: SequoiaTheme) -> TextStyle {
-    TextStyle(
-      families: theme.typography.families,
-      size: NavigationBarMetrics.titleSize,
-      weight: NavigationBarMetrics.titleWeight,
-      color: theme.colors.labelPrimary)
+    theme.typography.textStyle(for: .headline, color: theme.colors.labelPrimary)
   }
 
   static func subtitleStyle(in theme: SequoiaTheme) -> TextStyle {
-    TextStyle(
-      families: theme.typography.families,
-      size: NavigationBarMetrics.subtitleSize,
-      weight: .regular,
-      color: theme.colors.labelSecondary)
+    theme.typography.textStyle(for: .subheadline, color: theme.colors.labelSecondary)
   }
 
   /// The lines of the page with their styles: the title and the subtitle, those not empty.
@@ -540,7 +661,6 @@ private struct NavigationBarContent: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
     var textSize = Size(width: 0, height: 0)
     for line in Self.lines(of: page, in: resolvedSequoiaTheme(in: environment)) {
       let lineSize = textMeasurer.measure(line.text, style: line.style, proposedWidth: nil)
@@ -550,10 +670,24 @@ private struct NavigationBarContent: CustomPrimitiveView {
     return Size(width: proposal.width ?? textSize.width, height: proposal.height ?? textSize.height)
   }
 
+  /// The graph draws the content with `draw(in:environment:interaction:textMeasurer:)`, which a primitive that
+  /// does not override it forwards to this one; the content overrides that alone, to measure its text as it draws,
+  /// so the graph does not call this.
   func draw(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
+  ) -> [DrawOp] {
+    fatalError(
+      "PortableSwiftUIComponents: NavigationBarContent draws with draw(in:environment:interaction:textMeasurer:), "
+        + "which the graph calls; this one it does not.")
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> [DrawOp] {
     guard frame.width > 0, frame.height > 0 else { return [] }
     let theme = resolvedSequoiaTheme(in: environment)
@@ -568,25 +702,38 @@ private struct NavigationBarContent: CustomPrimitiveView {
     let lines = Self.lines(of: page, in: theme)
     guard !lines.isEmpty else { return ops }
 
-    // The text is centered from the end of the back button to the trailing edge, kept short of the trailing inset.
+    // The text is centered from the end of the back button to the trailing edge, kept short of the trailing inset
+    // and never started before the back button's end; the bar clips what it has no room for.
     let leading =
       hasBackButton
-      ? NavigationBarBackButton.width(in: theme, textMeasurer: measurerBox.measurer) : 0
+      ? NavigationBarBackButton.width(in: theme, textMeasurer: textMeasurer) : 0
     let regionWidth = max(0, frame.width - leading)
     let wrapWidth = max(0, regionWidth - NavigationBarMetrics.titleTrailingInset)
-    var lineSizes: [Size] = []
-    for line in lines {
-      lineSizes.append(
-        measurerBox.measurer.measure(line.text, style: line.style, proposedWidth: wrapWidth))
+    // Each line is measured as one line, for where its capitals lie in it, and wrapped at the bar's width, for the
+    // room it takes: the lines are stacked from the middle of the bar, each with the middle of its first line's
+    // capitals at the middle of that line.
+    let wrappedLines = lines.map {
+      textMeasurer.measureMetrics($0.text, style: $0.style, proposedWidth: wrapWidth)
     }
-    var top = frame.y + max(0, (frame.height - lineSizes.reduce(0) { $0 + $1.height }) / 2)
-    for (line, lineSize) in zip(lines, lineSizes) {
-      let x = min(
-        frame.x + leading + (regionWidth - lineSize.width) / 2,
-        frame.maxX - NavigationBarMetrics.titleTrailingInset - lineSize.width)
-      ops.append(.text(line.text, line.style, at: Point(x: x, y: top), width: wrapWidth))
-      top += lineSize.height
+    let linesHeight = wrappedLines.reduce(0) { $0 + $1.size.height }
+    ops.append(.save)
+    ops.append(.clip(frame))
+    var lineTop = frame.y + max(0, (frame.height - linesHeight) / 2)
+    for (line, wrapped) in zip(lines, wrappedLines) {
+      let box = textMeasurer.measureMetrics(line.text, style: line.style, proposedWidth: nil)
+      let centered = frame.x + leading + (regionWidth - wrapped.size.width) / 2
+      let x = max(
+        frame.x + leading,
+        min(centered, frame.maxX - NavigationBarMetrics.titleTrailingInset - wrapped.size.width))
+      ops.append(
+        .text(
+          line.text, line.style,
+          at: Point(
+            x: x, y: lineTop + sequoiaVerticallyCenteredTextY(in: box.size.height, metrics: box)),
+          width: wrapWidth))
+      lineTop += wrapped.size.height
     }
+    ops.append(.restore)
     return ops
   }
 
@@ -600,47 +747,18 @@ private struct NavigationBarContent: CustomPrimitiveView {
   }
 }
 
-/// The back button of the bar of a `NavigationStack`: a chevron pointing left and the title "Back" in the accent
-/// color, over the highlight of a toolbar button while hovered or pressed, and its focus ring while focused. A click,
-/// Space or Return pops the top entry of the stack. It is a button named "Back" in the accessibility tree.
+/// The back button of the bar of a `NavigationStack`: the theme's chevron pointing left and the title "Back" in the
+/// accent color, over the highlight of a toolbar button while hovered or pressed, and its focus ring while focused.
+/// A click, Space or Return pops the top entry of the stack. It is a button named "Back" in the accessibility tree.
 private struct NavigationBarBackButton: CustomPrimitiveView {
   let pop: @MainActor () -> Void
-  @State private var measurerBox = TextMeasurerBox()
 
   static let title = "Back"
 
   var isFocusable: Bool { true }
 
   static func titleStyle(in theme: SequoiaTheme, color: Color) -> TextStyle {
-    TextStyle(
-      families: theme.typography.families,
-      size: NavigationBarMetrics.titleSize,
-      weight: .regular,
-      color: color)
-  }
-
-  /// The chevron pointing left in `box`: two rounded bars from a vertex at the left of the box, one to the upper
-  /// right and one to the lower right, drawn in a rotated space; their ends, caps included, meet the edges of the
-  /// box.
-  static func backChevron(in box: Rect, color: Color) -> [DrawOp] {
-    let thickness = min(NavigationBarMetrics.backChevronThickness, min(box.width, box.height))
-    let radius = thickness / 2
-    let reachX = max(0, box.width - thickness)
-    let reachY = max(0, (box.height - thickness) / 2)
-    let leg = (reachX * reachX + reachY * reachY).squareRoot()
-    let vertex = Point(x: box.x + radius, y: box.y + box.height / 2)
-    let angle = (reachX == 0 && reachY == 0) ? 0 : atan2(reachY, reachX) * 180 / Double.pi
-    var ops: [DrawOp] = []
-    for degrees in [-angle, angle] {
-      ops.append(.save)
-      ops.append(.translate(x: vertex.x, y: vertex.y))
-      ops.append(.rotate(degrees: degrees))
-      ops.append(
-        .fillRoundedRect(
-          Rect(x: 0, y: -radius, width: leg, height: thickness), cornerRadius: radius, color))
-      ops.append(.restore)
-    }
-    return ops
+    theme.typography.textStyle(for: .body, color: color)
   }
 
   /// How wide the button is: an inset, the chevron, the gap, its title as `textMeasurer` measures it, an inset.
@@ -657,7 +775,6 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     textMeasurer: any TextMeasurer
   ) -> Size {
-    measurerBox.measurer = textMeasurer
     let width = Self.width(in: resolvedSequoiaTheme(in: environment), textMeasurer: textMeasurer)
     let height = proposal.replacingUnspecifiedDimensions(
       by: Size(width: 0, height: NavigationBarMetrics.height)
@@ -665,12 +782,17 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
     return Size(width: width, height: max(0, height))
   }
 
+  /// The graph draws and reads the button with the overloads that end in `textMeasurer:`, which a primitive that
+  /// does not override them forwards to these; the button overrides both, to measure its title as it draws and is
+  /// read, so the graph does not call these.
   func draw(
     in frame: Rect,
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> [DrawOp] {
-    render(frame: frame, environment: environment, interaction: interaction).drawOps
+    fatalError(
+      "PortableSwiftUIComponents: NavigationBarBackButton draws with draw(in:environment:interaction:textMeasurer:), "
+        + "which the graph calls; this one it does not.")
   }
 
   func accessibility(
@@ -678,7 +800,34 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
     environment: EnvironmentValues,
     interaction: PrimitiveInteractionState
   ) -> AccessibilityInfo {
-    render(frame: frame, environment: environment, interaction: interaction).accessibility
+    fatalError(
+      "PortableSwiftUIComponents: NavigationBarBackButton is read with "
+        + "accessibility(in:environment:interaction:textMeasurer:), which the graph calls; this one it does not."
+    )
+  }
+
+  func draw(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> [DrawOp] {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .drawOps
+  }
+
+  func accessibility(
+    in frame: Rect,
+    environment: EnvironmentValues,
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
+  ) -> AccessibilityInfo {
+    render(
+      frame: frame, environment: environment, interaction: interaction, textMeasurer: textMeasurer
+    )
+    .accessibility
   }
 
   func handlePointer(_ action: PointerAction, in frame: Rect) {
@@ -696,7 +845,8 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
   private func render(
     frame: Rect,
     environment: EnvironmentValues,
-    interaction: PrimitiveInteractionState
+    interaction: PrimitiveInteractionState,
+    textMeasurer: any TextMeasurer
   ) -> RenderedControl {
     let theme = resolvedSequoiaTheme(in: environment)
     let state = controlState(from: interaction)
@@ -704,17 +854,14 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
     let highlight = Rect(
       x: frame.x + inset, y: frame.y + inset,
       width: max(0, frame.width - inset * 2), height: max(0, frame.height - inset * 2))
+    let highlightRadius = theme.radii.control(for: .regular)
     var ops: [DrawOp] = []
     if state.isPressed {
       ops.append(
-        .fillRoundedRect(
-          highlight, cornerRadius: NavigationBarMetrics.backHighlightCornerRadius,
-          theme.colors.controlFillPressed))
+        .fillRoundedRect(highlight, cornerRadius: highlightRadius, theme.colors.controlFillPressed))
     } else if state.isHovered {
       ops.append(
-        .fillRoundedRect(
-          highlight, cornerRadius: NavigationBarMetrics.backHighlightCornerRadius,
-          theme.colors.controlFillHover))
+        .fillRoundedRect(highlight, cornerRadius: highlightRadius, theme.colors.controlFillHover))
     }
     let color = state.isDisabled ? theme.colors.labelDisabled : theme.colors.accent
     let chevronBox = Rect(
@@ -722,19 +869,21 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
       y: frame.y + (frame.height - NavigationBarMetrics.backChevronHeight) / 2,
       width: NavigationBarMetrics.backChevronWidth,
       height: NavigationBarMetrics.backChevronHeight)
-    ops.append(contentsOf: Self.backChevron(in: chevronBox, color: color))
+    ops.append(
+      contentsOf: SequoiaGlyphs.chevron(
+        in: chevronBox, direction: .left, color: color,
+        thickness: NavigationBarMetrics.backChevronThickness))
 
     let style = Self.titleStyle(in: theme, color: color)
     let titleX = chevronBox.maxX + NavigationBarMetrics.backTitleGap
     let titleWidth = max(0, frame.maxX - NavigationBarMetrics.backHorizontalInset - titleX)
-    let titleMetrics = measurerBox.measurer.measureMetrics(
-      Self.title, style: style, proposedWidth: nil)
+    let titleMetrics = textMeasurer.measureMetrics(Self.title, style: style, proposedWidth: nil)
     ops.append(
       .text(
         Self.title, style,
         at: Point(
           x: titleX,
-          y: frame.y + (frame.height + titleMetrics.capHeight) / 2 - titleMetrics.firstBaseline),
+          y: frame.y + sequoiaVerticallyCenteredTextY(in: frame.height, metrics: titleMetrics)),
         width: titleWidth))
 
     if state.showsFocusRing {
@@ -744,7 +893,7 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
           Rect(
             x: highlight.x - outset, y: highlight.y - outset,
             width: highlight.width + outset * 2, height: highlight.height + outset * 2),
-          cornerRadius: NavigationBarMetrics.backHighlightCornerRadius + outset,
+          cornerRadius: highlightRadius + outset,
           lineWidth: theme.radii.focusRingLineWidth,
           theme.colors.focusRing))
     }
@@ -763,11 +912,11 @@ private struct NavigationBarBackButton: CustomPrimitiveView {
 // MARK: - Destinations, titles, and links
 
 /// The `.navigationDestination(for: destination:)` of a view in a `NavigationStack`, a site: the view is shown while
-/// no entry of `Destination` is in the stack's path from the view's level on, and `destination(value)` in its place
-/// for the last such entry while there is one, with the page of that entry in the environment, where the title of
-/// the destination is set. The site registers itself for the type as its body is evaluated, before the views inside
-/// it are, so that a link pushed from an `onAppear` inside the content finds it; it is forgotten as the site
-/// unmounts.
+/// the path holds no entry of `Destination` the site shows, and `destination(value)` in its place for the entry
+/// `NavigationStackContext` says, with the page of that entry in the environment, where the title of the destination
+/// is set. The site registers itself for the type and its page's level as its body is evaluated, before the views
+/// inside it are, so that a link pushed from an `onAppear` inside the content finds it; it is forgotten as the site
+/// unmounts, unless a deeper page is on top, whose links still find the type.
 @MainActor
 private struct NavigationDestinationModifier<Destination: Hashable & Sendable, Dest: View>:
   ViewModifier
@@ -776,34 +925,37 @@ private struct NavigationDestinationModifier<Destination: Hashable & Sendable, D
   @Environment(\.navigationStackContext) private var context: NavigationStackContext?
   @State private var siteID = UUID()
 
-  /// The context of the stack around, with this site registered in it for `Destination`; `nil` outside any stack.
-  private func registeredContext() -> NavigationStackContext? {
-    guard let context else { return nil }
-    context.coordinator.register(site: siteID, for: Destination.self)
-    return context
-  }
-
   func body(content: Content) -> some View {
     let context = registeredContext()
     Group {
       if let context, let shown = context.presented(as: Destination.self) {
         destination(shown.value)
           .environment(\.navigationStackContext, context.showing(entryIndex: shown.index))
+          .id(context.pageKey(at: shown.index))
       } else {
         content
       }
     }
     .onDisappear {
-      context?.coordinator.unregister(site: siteID, for: Destination.self)
+      guard let context else { return }
+      context.coordinator.unregister(site: siteID, at: context.level)
     }
+  }
+
+  /// The context of the stack around, with this site registered in it for `Destination` at its page's level; `nil`
+  /// outside any stack.
+  private func registeredContext() -> NavigationStackContext? {
+    guard let context else { return nil }
+    context.coordinator.register(site: siteID, for: Destination.self, at: context.level)
+    return context
   }
 }
 
 extension View {
   /// Associates `destination` with values of `Destination` pushed onto the `NavigationStack` around this view: while
-  /// the stack's path holds such a value from this view's level on, `destination(value)` is shown in place of this
-  /// view for the last of them, and the view again once none is left. `NavigationStack` says which site answers
-  /// where there are several.
+  /// the stack's path holds such a value from this view's level on and the entry on top is shown through this site,
+  /// `destination(value)` is shown in place of this view, and the view again once none is left, mounted anew.
+  /// `NavigationStack` says which site answers where there are several.
   public func navigationDestination<D: Hashable & Sendable, C: View>(
     for data: D.Type,
     @ViewBuilder destination: @escaping @MainActor (D) -> C
@@ -811,52 +963,44 @@ extension View {
     modifier(NavigationDestinationModifier<D, C>(destination: destination))
   }
 
-  /// Sets the title of the page this view is shown as in the `NavigationStack` around it, which its bar draws `13 pt`
-  /// bold. Outside any stack the modifier changes nothing.
+  /// Sets the title of the page this view is shown as in the `NavigationStack` around it, which its bar draws as the
+  /// theme's headline. Outside any stack the modifier changes nothing.
   public func navigationTitle(_ title: String) -> some View {
     modifier(NavigationTitleModifier(title: title))
   }
 
-  /// Sets the subtitle of the page this view is shown as in the `NavigationStack` around it, which its bar draws
-  /// `11 pt` under the title. Outside any stack the modifier changes nothing.
+  /// Sets the subtitle of the page this view is shown as in the `NavigationStack` around it, which its bar draws as
+  /// the theme's subheadline under the title. Outside any stack the modifier changes nothing.
   public func navigationSubtitle(_ subtitle: String) -> some View {
     modifier(NavigationSubtitleModifier(subtitle: subtitle))
   }
 }
 
-/// `.navigationTitle(_:)`: writes the title to the page in the environment as its body is evaluated, and passes the
-/// content on.
+/// `.navigationTitle(_:)`: registers `title` as the page's while the site is mounted, as its body is evaluated, and
+/// takes it back as the site unmounts.
 @MainActor
 private struct NavigationTitleModifier: ViewModifier {
   let title: String
   @Environment(\.navigationStackContext) private var context: NavigationStackContext?
+  @State private var siteID = UUID()
 
   func body(content: Content) -> some View {
-    titled(content)
-  }
-
-  /// Writes `title` to the page of the stack around and returns `content`.
-  private func titled(_ content: Content) -> Content {
-    context?.page.title = title
-    return content
+    context?.page.setTitle(title, for: siteID)
+    return content.onDisappear { context?.page.removeTitle(for: siteID) }
   }
 }
 
-/// `.navigationSubtitle(_:)`: writes the subtitle to the page in the environment as its body is evaluated, and
-/// passes the content on.
+/// `.navigationSubtitle(_:)`: registers `subtitle` as the page's while the site is mounted, as its body is evaluated,
+/// and takes it back as the site unmounts.
 @MainActor
 private struct NavigationSubtitleModifier: ViewModifier {
   let subtitle: String
   @Environment(\.navigationStackContext) private var context: NavigationStackContext?
+  @State private var siteID = UUID()
 
   func body(content: Content) -> some View {
-    subtitled(content)
-  }
-
-  /// Writes `subtitle` to the page of the stack around and returns `content`.
-  private func subtitled(_ content: Content) -> Content {
-    context?.page.subtitle = subtitle
-    return content
+    context?.page.setSubtitle(subtitle, for: siteID)
+    return content.onDisappear { context?.page.removeSubtitle(for: siteID) }
   }
 }
 
@@ -864,8 +1008,8 @@ private struct NavigationSubtitleModifier: ViewModifier {
 /// while it has the keyboard focus: a `Button` with the label, which a `.navigationDestination(for:)` inside the stack
 /// resolves to the page shown.
 ///
-/// A link with a `nil` value is disabled. A link whose value has no `.navigationDestination(for:)` registered inside
-/// the stack, or that is outside any stack, does nothing: the process goes on.
+/// A link with a `nil` value is disabled. A link whose value has no `.navigationDestination(for:)` registered at its
+/// page or below, or that is outside any stack, does nothing: the process goes on.
 public struct NavigationLink<Label: View>: View {
   /// The value a click pushes; `nil` while the link is disabled.
   private let value: NavigationPathElement?
@@ -878,6 +1022,17 @@ public struct NavigationLink<Label: View>: View {
     self.label = label()
   }
 
+  @available(
+    *, unavailable,
+    message:
+      "Use NavigationLink(value:label:) with a .navigationDestination(for:) inside the NavigationStack instead of NavigationLink(destination:label:)."
+  )
+  public init<Destination: View>(
+    @ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label
+  ) {
+    fatalError("unavailable")
+  }
+
   public var body: some View {
     Button(action: push) { label }
       .disabled(value == nil)
@@ -885,7 +1040,9 @@ public struct NavigationLink<Label: View>: View {
 
   private func push() {
     guard let value, let context else { return }
-    guard context.coordinator.hasDestination(for: value.valueType) else { return }
+    guard context.coordinator.hasDestination(for: value.valueType, atLevel: context.level) else {
+      return
+    }
     context.coordinator.path.append(value)
   }
 }
@@ -894,6 +1051,15 @@ extension NavigationLink where Label == Text {
   /// Creates a link titled `title` that pushes `value`.
   public init<P: Hashable & Sendable>(_ title: String, value: P?) {
     self.init(value: value) { Text(title) }
+  }
+
+  @available(
+    *, unavailable,
+    message:
+      "Use NavigationLink(_:value:) with a .navigationDestination(for:) inside the NavigationStack instead of NavigationLink(_:destination:)."
+  )
+  public init<Destination: View>(_ title: String, @ViewBuilder destination: () -> Destination) {
+    fatalError("unavailable")
   }
 }
 
@@ -1007,7 +1173,9 @@ struct SafeAreaInsetLayout: Layout {
 
 extension View {
   /// Places `content` along `edge` of this view, `spacing` from it (`nil`, or `0`, flush against it), `alignment`
-  /// placing it along the other axis; this view takes the rest of the space. The modifier is as large as both.
+  /// placing it along the other axis; this view takes the rest of the space. The modifier is as large as both. The
+  /// content and the inset are each one layout node whatever they hold: nothing, one view, or several overlaid at
+  /// the slot's top-leading corner.
   public func safeAreaInset<V: View>(
     edge: Edge,
     alignment: Alignment = .center,
@@ -1015,7 +1183,11 @@ extension View {
     @ViewBuilder content: () -> V
   ) -> some View {
     LayoutModifierView(
-      content: TupleView(self, content()),
+      content: TupleView(
+        // Each slot is one layout node whatever it holds: nothing, one view, or several at the slot's corner.
+        LayoutModifierView(content: self, layout: ZStackLayout(alignment: .topLeading)),
+        LayoutModifierView(content: content(), layout: ZStackLayout(alignment: .topLeading))
+      ),
       layout: SafeAreaInsetLayout(edge: edge, alignment: alignment, spacing: spacing ?? 0))
   }
 }
