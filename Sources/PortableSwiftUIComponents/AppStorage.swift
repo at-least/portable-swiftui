@@ -17,17 +17,29 @@ enum AppStorageValue: Hashable, Sendable, Codable {
 
   init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
-    if let bool = try? container.decode(Bool.self) {
-      self = .bool(bool)
-    } else if let int = try? container.decode(Int.self) {
-      self = .int(int)
-    } else if let double = try? container.decode(Double.self) {
-      self = .double(double)
-    } else if let string = try? container.decode(String.self) {
-      self = .string(string)
-    } else {
+    do {
+      self = .bool(try container.decode(Bool.self))
+      return
+    } catch DecodingError.typeMismatch {}
+    do {
+      self = .string(try container.decode(String.self))
+      return
+    } catch DecodingError.typeMismatch {}
+    do {
+      self = .int(try container.decode(Int.self))
+      return
+    } catch {
+      // A number that is no `Int`, as a fraction or one past `Int`'s range is: Foundation says so by an error of a type
+      // of its own, which no `catch` can name. What is no number at all fails as a `Double` too.
+    }
+    do {
+      self = .double(try container.decode(Double.self))
+    } catch {
       throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "A stored value is a Bool, a number or a String.")
+        in: container,
+        debugDescription:
+          "A stored value is a Bool, a number or a String, and a number one a Double holds: \(error)"
+      )
     }
   }
 
@@ -47,6 +59,17 @@ enum AppStorageValue: Hashable, Sendable, Codable {
     case .int(let value): value
     case .double(let value): Int(exactly: value)
     case .bool, .string: nil
+    }
+  }
+
+  /// Whether `other` is what this holds: numbers are the same where they are equal, as `2.0` and `2` are, which JSON
+  /// writes alike.
+  func isUnchanged(by other: AppStorageValue) -> Bool {
+    switch (self, other) {
+    case (.int(let int), .double(let double)), (.double(let double), .int(let int)):
+      Int(exactly: double) == int
+    default:
+      self == other
     }
   }
 
@@ -92,6 +115,48 @@ public enum AppStorageStoreError: Error, Hashable, Sendable, CustomStringConvert
   }
 }
 
+// MARK: - Files
+
+/// How many symbolic links one after another `symbolicLinkTarget(of:)` follows, as Linux does.
+private let symbolicLinkLimit = 40
+
+/// A path that leads through more symbolic links one after another than are followed, as a loop of them does.
+private struct SymbolicLinkLimitError: Error, CustomStringConvertible {
+  var url: URL
+
+  var description: String {
+    "over \(symbolicLinkLimit) symbolic links at \(url.path); a loop of links is to be broken"
+  }
+}
+
+/// The file that `url` stands for: `url` itself where it is no symbolic link, and else what the link names, link after
+/// link, whether or not that file is there. A file is written there whole by a rename, which would put a regular file in
+/// the place of a link, and its size is read there, as a link has a size of its own.
+func symbolicLinkTarget(of url: URL) throws -> URL {
+  var target = url
+  for _ in 0..<symbolicLinkLimit {
+    let type: FileAttributeType?
+    do {
+      type =
+        try FileManager.default.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType
+    } catch CocoaError.fileReadNoSuchFile {
+      return target
+    } catch let error as CocoaError where (error.underlying as? POSIXError)?.code == .ENOTDIR {
+      // A file stands where a folder of the path would be: there is no link, and the write says what is in its way.
+      return target
+    }
+    guard type == .typeSymbolicLink else { return target }
+    let destination = try FileManager.default.destinationOfSymbolicLink(atPath: target.path)
+    // A relative destination starts at the folder of the link. It is joined as it is written, so that the system reads
+    // its "..". `NSString` takes a leading "~" for an absolute path, which in a link is a name like any other.
+    let isAbsolute = (destination as NSString).isAbsolutePath && !destination.hasPrefix("~")
+    target = URL(
+      filePath: isAbsolute
+        ? destination : "\(target.deletingLastPathComponent().path)/\(destination)")
+  }
+  throw SymbolicLinkLimitError(url: url)
+}
+
 // MARK: - Store
 
 /// A bounded store of values by `String` key, in memory alone or in a JSON file that each change rewrites whole, which
@@ -119,14 +184,8 @@ public final class AppStorageStore {
     return encoder
   }()
 
-  /// A store in memory alone, which touches no file. `inMemory` is `true`: a store of no file is what this makes, and
-  /// `AppStorageStore(fileURL:)` makes one of a file.
-  public init(inMemory: Bool = true, maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576) {
-    guard inMemory else {
-      fatalError(
-        "PortableSwiftUI: AppStorageStore(inMemory: false) has no file to keep its values in; make a store of a file "
-          + "with AppStorageStore(fileURL:)")
-    }
+  /// A store in memory alone, which touches no file: `AppStorageStore(fileURL:)` makes one of a file.
+  public init(maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576) {
     fileURL = nil
     self.maxEntries = maxEntries
     self.maxFileBytes = maxFileBytes
@@ -153,16 +212,10 @@ public final class AppStorageStore {
     self.maxFileBytes = maxFileBytes
   }
 
-  /// The file of the store of `appName` under the user's configuration, looked up in this process's environment:
-  /// `defaultConfigURL(appName:environment:)` says where.
-  public static func defaultConfigURL(appName: String = "portable-swiftui") -> URL {
-    defaultConfigURL(appName: appName, environment: processEnvironment())
-  }
-
   /// The file of the store of `appName` under the user's configuration: `$XDG_CONFIG_HOME/<appName>/preferences.json`,
   /// or `~/.config/<appName>/preferences.json` where it is not set, on Linux; `%APPDATA%\<appName>\preferences.json`, or
   /// `<home>\AppData\Roaming\<appName>\preferences.json` where it is not set, on Windows. `environment` is the one
-  /// looked in.
+  /// looked in, and a directory it names by a relative path is taken as not set.
   public static func defaultConfigURL(appName: String, environment: [String: String]) -> URL {
     let home = FileManager.default.homeDirectoryForCurrentUser
     #if os(Windows)
@@ -177,13 +230,25 @@ public final class AppStorageStore {
     return base.appending(path: "\(appName)/preferences.json")
   }
 
-  /// The directory a setting of the process's environment names, or `nil` where it is not set or empty.
+  /// The directory a setting of the process's environment names, or `nil` where it is not set or is not an absolute
+  /// path, as the XDG Base Directory Specification says to take it: a relative one would depend on the working
+  /// directory.
   private static func directory(_ setting: String?) -> URL? {
-    guard let setting, !setting.isEmpty else { return nil }
+    #if os(Windows)
+      // A drive and a separator, as in `C:\`, or a UNC path.
+      let absolute = #"^([A-Za-z]:[\\/]|\\\\|//)"#
+    #else
+      let absolute = "^/"
+    #endif
+    guard let setting, setting.range(of: absolute, options: .regularExpression) != nil else {
+      return nil
+    }
     return URL(filePath: setting, directoryHint: .isDirectory)
   }
 
   /// The keys that have a value, in order.
+  ///
+  /// - Complexity: O(*n* log *n*), where *n* is the number of keys.
   public var keys: [String] {
     values.keys.sorted()
   }
@@ -240,6 +305,7 @@ public final class AppStorageStore {
       if updated[key] == nil, updated.count >= maxEntries {
         throw AppStorageStoreError.entryLimitExceeded(limit: maxEntries)
       }
+      if let held = updated[key], held.isUnchanged(by: newValue) { return }
       updated[key] = newValue
     } else {
       updated.removeValue(forKey: key)
@@ -261,14 +327,16 @@ public final class AppStorageStore {
     values = updated
   }
 
-  /// Writes `json` to `url` whole, to a file beside it renamed over it, making the folder of the file where there is none.
+  /// Writes `json` whole to the file `url` stands for, to a file beside it renamed over it, making the folder of the file
+  /// where there is none.
   private func persist(_ json: Data, to url: URL) throws {
     do {
-      let directory = url.deletingLastPathComponent()
+      let target = try symbolicLinkTarget(of: url)
+      let directory = target.deletingLastPathComponent()
       if !FileManager.default.fileExists(atPath: directory.path) {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       }
-      try json.write(to: url, options: .atomic)
+      try json.write(to: target, options: .atomic)
     } catch {
       throw AppStorageStoreError.saveFailed(url: url, reason: "\(error)")
     }
@@ -278,8 +346,21 @@ public final class AppStorageStore {
   private static func load(_ url: URL, maxEntries: Int, maxFileBytes: Int) throws -> [String:
     AppStorageValue]
   {
-    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
-    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+    let target: URL
+    do {
+      target = try symbolicLinkTarget(of: url)
+    } catch {
+      throw AppStorageStoreError.loadFailed(url: url, reason: "the link was not followed: \(error)")
+    }
+    guard FileManager.default.fileExists(atPath: target.path) else { return [:] }
+    let fileSize: Int?
+    do {
+      fileSize = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    } catch {
+      throw AppStorageStoreError.loadFailed(
+        url: url, reason: "the size of the file was not read: \(error)")
+    }
+    guard let size = fileSize else {
       throw AppStorageStoreError.loadFailed(url: url, reason: "the size of the file was not read")
     }
     guard size <= maxFileBytes else {
@@ -288,7 +369,7 @@ public final class AppStorageStore {
     }
     let data: Data
     do {
-      data = try Data(contentsOf: url)
+      data = try Data(contentsOf: target)
     } catch {
       throw AppStorageStoreError.loadFailed(url: url, reason: "the file was not opened: \(error)")
     }

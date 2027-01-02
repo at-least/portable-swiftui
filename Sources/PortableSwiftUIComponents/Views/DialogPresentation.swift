@@ -107,9 +107,9 @@ struct DialogCard<Actions: View, Message: View>: View, PresentationChromeView {
     .padding(DialogMetrics.padding)
   }
 
-  /// The buttons of `actions` as `kind` lays them out, ending at the trailing edge of the card: in a row, or in a
-  /// column where the row would be wider than the card, for an alert; in a column for a confirmation dialog. The one
-  /// "OK" button is shown where there are none among them, as any other.
+  /// The buttons of `actions` as `kind` lays them out: for an alert in a row ending at the trailing edge of the card,
+  /// or in a column ending there where the row would be wider than the card; for a confirmation dialog in a column
+  /// centered in the card. The one "OK" button is shown where there are none among them, as any other.
   @ViewBuilder
   private var buttons: some View {
     switch kind {
@@ -292,7 +292,7 @@ private func laysOutContent(_ view: any View) -> Bool {
   // A view that stands aside for others lays out what they do; any other view lays itself out.
   guard
     view is any StructuralContentView || view is any ContentWrappingView
-      || view is any AnyContentWrappingView
+      || view is AnyView
   else { return true }
   return wrappingChildren(of: view).contains { laysOutContent($0) }
 }

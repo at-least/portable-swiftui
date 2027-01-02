@@ -59,14 +59,8 @@ public final class SceneStorageStore {
   public let maxFileBytes: Int
   private var scenes: Scenes = [:]
 
-  /// A store in memory alone, which touches no file. `inMemory` is `true`: a store of a file is made by
-  /// `SceneStorageStore(fileURL:)`.
-  public init(inMemory: Bool = true, maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576) {
-    guard inMemory else {
-      fatalError(
-        "PortableSwiftUI: SceneStorageStore(inMemory: false) has no file to keep its values in; make a store of a file "
-          + "with SceneStorageStore(fileURL:)")
-    }
+  /// A store in memory alone, which touches no file: `SceneStorageStore(fileURL:)` makes one of a file.
+  public init(maxEntries: Int = 1024, maxFileBytes: Int = 1_048_576) {
     fileURL = nil
     self.maxEntries = maxEntries
     self.maxFileBytes = maxFileBytes
@@ -91,11 +85,15 @@ public final class SceneStorageStore {
   }
 
   /// The scenes that have a value, in order.
+  ///
+  /// - Complexity: O(*n* log *n*), where *n* is the number of scenes.
   public var sceneIDs: [String] {
     scenes.keys.sorted()
   }
 
   /// The keys that have a value in the scene, in order.
+  ///
+  /// - Complexity: O(*n* log *n*), where *n* is the number of keys of the scene.
   public func keys(inScene sceneID: String) -> [String] {
     scenes[sceneID]?.keys.sorted() ?? []
   }
@@ -156,6 +154,7 @@ public final class SceneStorageStore {
     {
       throw SceneStorageStoreError.entryLimitExceeded(limit: maxEntries)
     }
+    if let newValue, let held = values[key], held.isUnchanged(by: newValue) { return }
     values[key] = newValue
     var updated = scenes
     updated[sceneID] = values.isEmpty ? nil : values
@@ -180,9 +179,10 @@ public final class SceneStorageStore {
     }
     if let fileURL {
       do {
+        let target = try symbolicLinkTarget(of: fileURL)
         try FileManager.default.createDirectory(
-          at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try json.write(to: fileURL, options: .atomic)
+          at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try json.write(to: target, options: .atomic)
       } catch {
         throw SceneStorageStoreError.saveFailed(url: fileURL, reason: "\(error)")
       }
@@ -192,10 +192,17 @@ public final class SceneStorageStore {
 
   /// What the file at `url` holds, or nothing where there is no file. The size is checked before the file is read.
   private static func load(_ url: URL, maxEntries: Int, maxFileBytes: Int) throws -> Scenes {
-    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+    let target: URL
+    do {
+      target = try symbolicLinkTarget(of: url)
+    } catch {
+      throw SceneStorageStoreError.loadFailed(
+        url: url, reason: "the link was not followed: \(error)")
+    }
+    guard FileManager.default.fileExists(atPath: target.path) else { return [:] }
     let scenes: Scenes
     do {
-      guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+      guard let size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
         throw SceneStorageStoreError.loadFailed(
           url: url, reason: "the size of the file was not read")
       }
@@ -203,7 +210,7 @@ public final class SceneStorageStore {
         throw SceneStorageStoreError.loadFailed(
           url: url, reason: "the file is \(size) bytes, over the limit of \(maxFileBytes)")
       }
-      scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url))
+      scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: target))
     } catch let error as SceneStorageStoreError {
       throw error
     } catch {
