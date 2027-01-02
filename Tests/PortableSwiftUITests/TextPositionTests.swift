@@ -113,4 +113,11 @@ let texts = [
     #expect(try TextRange(three, two).text(in: text) == "囉世")
     #expect(TextRange(two, two).isEmpty)
   }
+
+  @Test func `a position inside a scalar of another text is refused as inside it`() throws {
+    let position = try TextPosition(UTF8Offset(1), in: "ab")
+    #expect(throws: TextPositionError.insideScalar(offset: 1, unit: "UTF-8 byte")) {
+      try position.index(in: "\u{e9}")
+    }
+  }
 }

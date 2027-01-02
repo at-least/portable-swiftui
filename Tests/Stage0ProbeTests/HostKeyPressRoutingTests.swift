@@ -95,6 +95,12 @@ private struct ClipboardShortcuts: View {
         .keyboardShortcut("x")
       Button("Paste") { log.events.append("shortcut v") }
         .keyboardShortcut("v")
+      Button("Control Copy") { log.events.append("control c") }
+        .keyboardShortcut("c", modifiers: .control)
+      Button("Control Cut") { log.events.append("control x") }
+        .keyboardShortcut("x", modifiers: .control)
+      Button("Control Paste") { log.events.append("control v") }
+        .keyboardShortcut("v", modifiers: .control)
     }
   }
 }
@@ -113,11 +119,11 @@ private struct ClipboardForm: View {
 
 /// One rendered surface, driven by window events alone, as `ViewWindowHost.handleEvent` drives its own.
 @MainActor
-private struct Host {
+private final class Host {
   let log: Log
   let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
   let surface: SurfaceID
-  private let keptPress = ViewWindowHost.KeptKeyPress()
+  private var keptPress = ViewWindowHost.KeptKeyPress()
 
   init<Content: View>(_ log: Log, _ root: Content) {
     self.log = log
@@ -133,8 +139,8 @@ private struct Host {
   func send(_ event: WindowEvent) -> Bool {
     let handled = ViewWindowHost.dispatchEvent(
       event, to: graph, surfaceID: surface, timestamp: 0.0,
-      readClipboard: { log.clipboard }, writeClipboard: { log.clipboard = $0 }, keptPress: keptPress
-    )
+      readClipboard: { [log] in log.clipboard }, writeClipboard: { [log] in log.clipboard = $0 },
+      keptPress: &keptPress)
     render()
     return handled
   }
@@ -264,10 +270,15 @@ private struct Host {
     let log = Log()
     let host = Host(log, ClipboardShortcuts(log: log))
 
-    for key in [Key.c, .x, .v] {
-      #expect(host.down(key, [.command]))
+    for modifier in [KeyModifiers.command, .control] {
+      for key in [Key.c, .x, .v] {
+        #expect(host.down(key, modifier))
+      }
     }
-    #expect(log.events == ["shortcut c", "shortcut x", "shortcut v"])
+    #expect(
+      log.events == [
+        "shortcut c", "shortcut x", "shortcut v", "control c", "control x", "control v",
+      ])
   }
 
   @Test func aPressThatOnKeyPressKeepsTypesNothingIntoTheFocusedField() {
@@ -294,14 +305,34 @@ private struct Host {
     let host = Host(log, InterceptedField(log: log))
     host.down(.tab)
 
-    // A kept press whose text never came, as one under Control, does not outlast its release.
-    #expect(host.down(.a, [.control]))
-    host.up(.a, [.control])
+    // A kept press whose text never came does not outlast its release.
+    #expect(host.down(.a))
+    host.up(.a)
     #expect(host.send(.textCommitted("ime")))
+    // A kept press under Control or Command types nothing, so a text before its release is another key's.
+    for modifier in [KeyModifiers.control, .command] {
+      #expect(host.down(.a, [modifier]))
+      #expect(host.send(.textCommitted(",")))
+      host.up(.a, [modifier])
+    }
     // A key the field takes types nothing, so a key typed before its release, one that is no `Key`, keeps its text.
     #expect(host.down(.backspace))
     #expect(host.send(.textCommitted(".")))
-    #expect(log.name == "im.")
+    #expect(log.name == "ime,.")
+  }
+
+  @Test func textTypedBeforeASelectAllChordIsReleasedReachesTheField() {
+    let log = Log()
+    let host = Host(log, EditingForm(log: log))
+    host.down(.tab)
+    host.send(.textCommitted("note"))
+    for modifier in [KeyModifiers.control, .command] {
+      #expect(host.down(.a, [modifier]))
+      // A key that is no `Key` sends its text alone, here over the selection.
+      #expect(host.send(.textCommitted(".")))
+      #expect(log.name == ".")
+      host.up(.a, [modifier])
+    }
   }
 
   @Test func everyKeyHasAKeyEquivalent() {

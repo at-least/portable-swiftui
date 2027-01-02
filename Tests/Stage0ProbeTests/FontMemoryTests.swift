@@ -32,7 +32,12 @@ struct FontMemoryTests {
   /// fewer the longer the sample. The budget is one 4 kB page kept of each image, where the least the unpatched
   /// release kept was 15 kB and the most a sample here is wrong is 1.4 kB on a GitHub runner, a third of it.
   @Test func anOffscreenImageReleasesItsMemory() async throws {
-    let report = try await ProbeApp.run("offscreen-memory", on: .headless)
+    // Not `ProbeApp.run`, whose bound of 25 s a loaded Linux worker has passed with the many draws of this probe's
+    // samples (`OffscreenMemoryProbe`).
+    let app = Bundle.module.bundleURL.deletingLastPathComponent().appending(path: "Stage0ProbeApp")
+    let report = ProbeReport(
+      try await Command(app.path, ["offscreen-memory"]).output(within: .seconds(60)))
+    print("probe offscreen-memory:\n\(report)")
     let samples = try samples(of: report)
     let kept = try report.number("bytes-kept-of-an-image")
     // The median of seven samples, an odd number, is the fourth of them sorted: not a mean, which a one-time

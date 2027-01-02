@@ -1283,4 +1283,56 @@ struct GesturesAndDragDropTests {
     click(graph, surface, at: Point(x: 100, y: 110), time: 0)
     #expect(graph.focusedID(for: surface) == focused)
   }
+
+  @Test func `an accessibility modifier inside a tap of one click leaves the view a button`() throws
+  {
+    let square = Color.red.frame(width: 50, height: 50)
+    let clickable: [(name: String, view: AnyView)] = [
+      ("onTapGesture", AnyView(square.accessibilityLabel("Play").onTapGesture {})),
+      ("count 1", AnyView(square.accessibilityLabel("Play").onTapGesture(count: 1) {})),
+      ("gesture", AnyView(square.accessibilityLabel("Play").gesture(TapGesture()))),
+      (
+        "text",
+        AnyView(Text("x").accessibilityLabel("Play").onTapGesture(count: 1) {})
+      ),
+    ]
+    for (name, view) in clickable {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children.map(\.info.label) == ["Play"], "\(name)")
+      #expect(tree.children.map(\.info.role) == [.button], "\(name)")
+      #expect(tree.children.map(\.info.actions) == [[.press]], "\(name)")
+    }
+  }
+
+  @Test func `the actions a modifier names inside a tap of one click are not added to`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Color.red.frame(width: 50, height: 50).accessibilityLabel("Row").accessibilityActions([])
+        .onTapGesture {})
+    _ = graph.render(surface: surface, in: canvas)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(tree.children.map(\.info.label) == ["Row"])
+    #expect(tree.children.map(\.info.actions) == [[]])
+  }
+
+  @Test func `a tap gesture around a view drawn outside its frame ends on it`() {
+    let log = Log()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      VStack(spacing: 0) {
+        Color.red.frame(width: 40, height: 40).offset(x: 60, y: 0)
+        Color.blue.frame(width: 40, height: 40)
+      }
+      .gesture(TapGesture().onEnded { _ in log.singles += 1 }))
+    _ = graph.render(surface: surface, in: canvas)
+    click(graph, surface, at: Point(x: 160, y: 80), time: 0)
+    #expect(log.singles == 1)
+    // Where nothing of the view is drawn, a release ends no tap.
+    press(graph, surface, at: Point(x: 160, y: 80), time: 10)
+    release(graph, surface, at: Point(x: 160, y: 120), time: 10.1)
+    #expect(log.singles == 1)
+  }
 }

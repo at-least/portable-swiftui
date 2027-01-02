@@ -169,14 +169,20 @@ extension DesktopNotificationHandler {
   /// the order of the calls, and killed where it has not ended within `timeout`; at most 8 calls are in flight
   /// (`limitingInFlight(to:)`). What fails is thrown as `deliveryFailed` or `withdrawalFailed`.
   ///
+  /// A cancelled call throws `CancellationError`. One still waiting for its turn ends at once and runs no program, and
+  /// `whenQueued` is told of each call that has to wait. One whose program is running has it killed; what the desktop did
+  /// before that stays done, and a delivery cut short so leaves no id to withdraw it by. A program that ended well
+  /// despite the cancellation counts as done.
+  ///
   /// A request delivered under the id of one that is shown takes its place. On Linux the daemon names a notification by
   /// an id of its own, which this handler keeps for the `remembering` ids delivered last: `withdraw` of any other id,
-  /// as of one delivered by an earlier run of the app, does nothing.
+  /// as of one delivered by an earlier run of the app, does nothing. A `remembering` of zero or less keeps none.
   package static func system(
-    environment: [String: String], timeout: Duration = .seconds(10), remembering: Int = 1024
+    environment: [String: String], timeout: Duration = .seconds(10), remembering: Int = 1024,
+    whenQueued: @escaping @Sendable () -> Void = {}
   ) -> DesktopNotificationHandler {
     let notifier = SystemNotifier(
-      environment: environment, timeout: timeout, remembering: remembering)
+      environment: environment, timeout: timeout, remembering: remembering, whenQueued: whenQueued)
     return DesktopNotificationHandler(
       deliver: { request in try await notifier.deliver(request) },
       withdraw: { id in try await notifier.withdraw(id) }
@@ -191,16 +197,24 @@ private actor SystemNotifier {
   private let remembering: Int
   /// The daemon's id of each notification shown, the one delivered last at the end.
   private var shown: [(id: String, daemonID: UInt32)] = []
-  /// Ends when the call made last has ended.
-  private var lastCall: Task<Void, Never>?
+  /// Whether a call has its turn.
+  private var turnTaken = false
+  /// The calls waiting for their turn, the one made first at the front: finishing `turn` gives one its turn.
+  private var waiting: [(ticket: UUID, turn: AsyncStream<Never>.Continuation)] = []
 
   /// How much of what a program wrote is read.
   private let outputLimit = 4096
+  /// Told of each call that has to wait for its turn.
+  private let whenQueued: @Sendable () -> Void
 
-  init(environment: [String: String], timeout: Duration, remembering: Int) {
+  init(
+    environment: [String: String], timeout: Duration, remembering: Int,
+    whenQueued: @escaping @Sendable () -> Void
+  ) {
     self.environment = environment
     self.timeout = timeout
-    self.remembering = remembering
+    self.remembering = max(0, remembering)
+    self.whenQueued = whenQueued
   }
 
   func deliver(_ request: DesktopNotificationRequest) async throws {
@@ -213,15 +227,40 @@ private actor SystemNotifier {
     try await inTurn { try await self.takeAway(id) }
   }
 
-  /// Runs `call` after every call made before it, so that a withdrawal finds what a delivery before it showed.
-  private func inTurn(_ call: @escaping @Sendable () async throws -> Void) async throws {
-    let previous = lastCall
-    let mine = Task {
-      await previous?.value
-      try await call()
+  /// Runs `call` once every call made before it has ended, so that a withdrawal finds what a delivery before it showed.
+  /// `call` runs in the caller's task, which its cancellation so reaches.
+  private func inTurn(_ call: () async throws -> Void) async throws {
+    try await takeTurn()
+    defer { passTurn() }
+    try Task.checkCancellation()
+    try await call()
+  }
+
+  /// Returns with the turn taken, or throws `CancellationError` where the caller is cancelled while it waits.
+  private func takeTurn() async throws {
+    guard turnTaken else {
+      turnTaken = true
+      return
     }
-    lastCall = Task { _ = await mine.result }
-    try await mine.value
+    let ticket = UUID()
+    let (turn, continuation) = AsyncStream.makeStream(of: Never.self)
+    waiting.append((ticket, continuation))
+    whenQueued()
+    // Ends when `passTurn()` finishes the stream, or when the caller is cancelled.
+    for await _ in turn {}
+    // A call still in `waiting` was given no turn: the caller was cancelled.
+    if let index = waiting.firstIndex(where: { $0.ticket == ticket }) {
+      waiting.remove(at: index)
+      throw CancellationError()
+    }
+  }
+
+  private func passTurn() {
+    if waiting.isEmpty {
+      turnTaken = false
+    } else {
+      waiting.removeFirst().turn.finish()
+    }
   }
 
   private func show(_ request: DesktopNotificationRequest) async throws {
@@ -312,6 +351,14 @@ private actor SystemNotifier {
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = output
     process.standardError = errors
+    let killProgram: @Sendable () -> Void = {
+      guard process.isRunning else { return }
+      #if os(Windows)
+        process.terminate()
+      #else
+        _ = kill(process.processIdentifier, SIGKILL)
+      #endif
+    }
     // It starts once this call waits for the program below, so the program is running when it first looks.
     let deadline = Task {
       do {
@@ -320,23 +367,25 @@ private actor SystemNotifier {
         return false
       }
       guard process.isRunning else { return false }
-      #if os(Windows)
-        process.terminate()
-      #else
-        kill(process.processIdentifier, SIGKILL)
-      #endif
+      killProgram()
       return true
     }
     let status: Int32
     do {
-      status = try await withCheckedThrowingContinuation { continuation in
-        process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-        do {
-          try process.run()
-        } catch {
-          process.terminationHandler = nil
-          continuation.resume(throwing: error)
+      status = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+          do {
+            try process.run()
+            // A cancellation that came before the program was running found nothing to kill.
+            if Task.isCancelled { killProgram() }
+          } catch {
+            process.terminationHandler = nil
+            continuation.resume(throwing: error)
+          }
         }
+      } onCancel: {
+        killProgram()
       }
     } catch {
       deadline.cancel()
@@ -345,6 +394,9 @@ private actor SystemNotifier {
     deadline.cancel()
     if await deadline.value {
       throw failure("\(name) did not end within \(timeout) and was killed")
+    }
+    if status != 0 {
+      try Task.checkCancellation()
     }
     func head(of url: URL) throws -> String {
       do {

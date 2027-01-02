@@ -31,13 +31,6 @@ public struct LayerShellAnchor: OptionSet, Hashable, Sendable {
   public static let right = LayerShellAnchor(rawValue: 8)
 }
 
-/// Whether the compositor may give a layer surface the keyboard focus. `onDemand` needs version 4 of the protocol.
-public enum LayerShellKeyboardInteractivity: UInt32, Hashable, Sendable {
-  case none = 0
-  case exclusive = 1
-  case onDemand = 2
-}
-
 /// The distance in points from each anchored edge; that of an edge not anchored to has no effect.
 public struct LayerShellMargins: Hashable, Sendable {
   public var top: Int32
@@ -63,7 +56,6 @@ public struct LayerShellConfiguration: Hashable, Sendable {
   /// zones of others.
   public var exclusiveZone: Int32
   public var margins: LayerShellMargins
-  public var keyboardInteractivity: LayerShellKeyboardInteractivity
   /// What the surface is for, by which a compositor may treat it.
   public var namespace: String
   /// Whether the swapchain asks the compositor to blend what is behind the surface by the alpha drawn there.
@@ -75,7 +67,6 @@ public struct LayerShellConfiguration: Hashable, Sendable {
     size: Size,
     exclusiveZone: Int32 = 0,
     margins: LayerShellMargins = LayerShellMargins(),
-    keyboardInteractivity: LayerShellKeyboardInteractivity = .none,
     namespace: String,
     isTransparent: Bool = false
   ) {
@@ -84,7 +75,6 @@ public struct LayerShellConfiguration: Hashable, Sendable {
     self.size = size
     self.exclusiveZone = exclusiveZone
     self.margins = margins
-    self.keyboardInteractivity = keyboardInteractivity
     self.namespace = namespace
     self.isTransparent = isTransparent
   }
@@ -210,7 +200,7 @@ public struct LayerShellTracker: Hashable, Sendable {
   /// `Application.run()` delivers the compositor's `configure` and draws it once it has an `onDraw`, and the application
   /// holds it until `close()`, which the compositor's `closed` event and the end of `run()` call too.
   ///
-  /// It receives no pointer, keyboard or text input events.
+  /// It receives no pointer, keyboard or text input events, and asks the compositor never to give it the keyboard focus.
   @MainActor
   @safe
   public final class LayerSurface {
@@ -247,12 +237,6 @@ public struct LayerShellTracker: Hashable, Sendable {
       self.application = application
       self.tracker = tracker
       let configuration = tracker.configuration
-      if configuration.keyboardInteractivity == .onDemand,
-        unsafe zwlr_layer_shell_v1_get_version(shell)
-          < UInt32(ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION)
-      {
-        throw PlatformError.protocolMissing(name: "zwlr_layer_shell_v1 version 4 (onDemand)")
-      }
       guard let compositor = unsafe application.wlCompositor else {
         throw PlatformError.protocolMissing(name: "wl_compositor")
       }
@@ -297,7 +281,7 @@ public struct LayerShellTracker: Hashable, Sendable {
       unsafe zwlr_layer_surface_v1_set_margin(
         role, margins.top, margins.right, margins.bottom, margins.left)
       unsafe zwlr_layer_surface_v1_set_keyboard_interactivity(
-        role, configuration.keyboardInteractivity.rawValue)
+        role, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE.rawValue)
       // The commit with no buffer, which the compositor answers with the first `configure`.
       unsafe wl_surface_commit(surface)
     }
@@ -373,7 +357,8 @@ public struct LayerShellTracker: Hashable, Sendable {
       }
     }
 
-    func onClosedEvent() {
+    /// Takes the compositor's `closed` event.
+    package func onClosedEvent() {
       let handler = onClosed
       close()
       do {
@@ -383,7 +368,8 @@ public struct LayerShellTracker: Hashable, Sendable {
       }
     }
 
-    func onFractionalScale(numerator: UInt32) {
+    /// Takes the compositor's `preferred_scale` event, whose `numerator` is over 120.
+    package func onFractionalScale(numerator: UInt32) {
       guard numerator > 0 else { return }
       pixelsPerPoint = WindowGeometry.scale(fromFractionalNumerator: numerator)
       guard let current = geometry else { return }
@@ -432,8 +418,8 @@ public struct LayerShellTracker: Hashable, Sendable {
   }
 
   extension Application {
-    /// Makes a layer surface. Throws `PlatformError` where the compositor has no `zwlr_layer_shell_v1`, or not the
-    /// version `onDemand` needs, and `LayerShellError` for a configuration `validate()` refuses.
+    /// Makes a layer surface. Throws `PlatformError` where the compositor has no `zwlr_layer_shell_v1`, and
+    /// `LayerShellError` for a configuration `validate()` refuses.
     public func makeLayerSurface(_ configuration: LayerShellConfiguration) throws -> LayerSurface {
       guard let shell = unsafe layerShell else {
         throw PlatformError.protocolMissing(name: "zwlr_layer_shell_v1")

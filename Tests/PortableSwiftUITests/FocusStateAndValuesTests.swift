@@ -15,6 +15,7 @@ import Testing
 
 @MainActor private final class TextHandles {
   var text: Binding<String>?
+  var bodies = 0
 }
 
 private struct TextHolder: View {
@@ -24,6 +25,36 @@ private struct TextHolder: View {
   var body: some View {
     handles.text = text
     return Text("holder")
+  }
+}
+
+private struct SwitchingPublisher: View {
+  var model: Model
+  var texts: TwoTexts
+  var handles: TextHandles
+
+  var body: some View {
+    VStack(spacing: 0) {
+      KeyPad(name: "only", log: KeyLog())
+        .focusedValue(
+          \.testText, model.hidden ? Bindable(texts).second : Bindable(texts).first)
+      TextHolder(handles: handles)
+    }
+  }
+}
+
+/// A reader of the focused text that builds the view publishing it, which each notice to the reader builds again.
+private struct ReadingPublisher: View {
+  var texts: TwoTexts
+  var handles: TextHandles
+  @FocusedValue(\.testText) private var text
+
+  var body: some View {
+    handles.bodies += 1
+    return VStack(spacing: 0) {
+      KeyPad(name: "only", log: KeyLog()).focusedValue(\.testText, Bindable(texts).first)
+      Text(text?.wrappedValue ?? "-")
+    }
   }
 }
 
@@ -764,5 +795,35 @@ struct FocusStateAndValuesTests {
     try #require(handles.text).wrappedValue = "written"
     #expect(two.first == "same")
     #expect(two.second == "written")
+  }
+
+  @Test func `a reader has the Binding the focused view switched to, equal as its value is`() throws
+  {
+    let model = Model()
+    let two = TwoTexts()
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      SwitchingPublisher(model: model, texts: two, handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    _ = settle(graph, surface)
+    model.hidden = true
+    _ = settle(graph, surface)
+    try #require(handles.text).wrappedValue = "written"
+    #expect(two.first == "same")
+    #expect(two.second == "written")
+  }
+
+  @Test func `a reader that builds the publisher of its Binding comes to rest`() {
+    let handles = TextHandles()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ReadingPublisher(texts: TwoTexts(), handles: handles))
+    _ = settle(graph, surface)
+    graph.sendKey(surface: surface, .tab)
+    #expect(settle(graph, surface) == ["same"])
+    let bodies = handles.bodies
+    _ = settle(graph, surface)
+    #expect(handles.bodies == bodies)
   }
 }
