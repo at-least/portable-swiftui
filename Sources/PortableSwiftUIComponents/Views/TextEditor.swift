@@ -3,15 +3,17 @@ public import PortableSwiftUI
 /// A declarative macOS 15 Sequoia multi-line text editor backed by `TextEditEngine(mode: .multiLine)` and
 /// `SequoiaTextEditorRenderer`.
 ///
-/// Enter inserts a line break; nothing is submitted. The lines scroll vertically, by the view's own `scrollOffsetY`, to
-/// keep the caret inside the viewport as the caret moves by a key, a pointer press or an edit. A pointer drag or a wheel
-/// does not scroll them in v1, and a line longer than the viewport is clipped at its right edge.
+/// Enter inserts a line break; nothing is submitted. The lines scroll, by the view's own `scrollOffsetY` and
+/// `scrollOffsetX`, to keep the caret inside the viewport as the caret moves by a key, a pointer press or an edit; none
+/// is wrapped. A wheel does not scroll them in v1. `textEditorSyntaxHighlighter(_:)` colors them and
+/// `textEditorLineNumbers(_:)` numbers them.
 @MainActor
 public struct TextEditor: CustomPrimitiveView {
   public var text: Binding<String>
 
   @State private var engine = TextEditEngine(mode: .multiLine)
   @State private var scrollOffsetY: Double = 0
+  @State private var scrollOffsetX: Double = 0
   @State private var imeResetToken: UInt64 = 0
   @State private var isSelectingByDrag = false
   @State private var measurerBox = TextMeasurerBox()
@@ -21,6 +23,8 @@ public struct TextEditor: CustomPrimitiveView {
   @Environment(\.controlSize) private var controlSize
   @Environment(\.sequoiaTheme) private var sequoiaTheme
   @Environment(\.defaultFontFamilies) private var defaultFontFamilies
+  @Environment(\.textEditorSyntaxHighlighter) private var syntaxHighlighter
+  @Environment(\.textEditorShowsLineNumbers) private var showsLineNumbers
 
   /// Creates an editor of `text`. An empty editor shows nothing in place of its text.
   public init(text: Binding<String>) {
@@ -50,6 +54,7 @@ public struct TextEditor: CustomPrimitiveView {
     guard updated.hasPreedit else { return }
     updated.cancelPreedit()
     engine = updated
+    scrollToCaret()
   }
 
   public func sizeThatFits(
@@ -139,7 +144,9 @@ public struct TextEditor: CustomPrimitiveView {
         isSelectingByDrag = true
       }
       engine = updated
-      scrollToCaret()
+      // No margin for a pointer: a line that moved under it would put the next press or drag on another character. Nor
+      // does a word or a line selected whole move it sideways, whose end, the caret, may be far from the pointer.
+      scrollToCaret(margin: 0, sideways: clickCount == 1)
 
     case .dragged(_, .primary, let position, _):
       guard isSelectingByDrag else { return }
@@ -147,7 +154,7 @@ public struct TextEditor: CustomPrimitiveView {
       let textPosition = pointerPosition(position, of: updated, in: frame)
       try? updated.moveCaret(to: textPosition, extendingSelection: true)
       engine = updated
-      scrollToCaret()
+      scrollToCaret(margin: 0)
 
     case .released(_, .primary, _, _), .cancelled(_, .primary):
       isSelectingByDrag = false
@@ -258,6 +265,7 @@ public struct TextEditor: CustomPrimitiveView {
       guard updated.hasPreedit else { return false }
       updated.cancelPreedit()
       engine = updated
+      scrollToCaret()
       endedComposition()
       return true
 
@@ -343,7 +351,10 @@ public struct TextEditor: CustomPrimitiveView {
       state: controlState(from: interaction),
       frame: frame,
       theme: resolvedSequoiaTheme(in: environment),
-      textMeasurer: textMeasurer)
+      textMeasurer: textMeasurer,
+      scrollOffsetX: scrollOffsetX,
+      highlighter: environment.textEditorSyntaxHighlighter,
+      showsLineNumbers: environment.textEditorShowsLineNumbers)
   }
 
   private func renderEditor(
@@ -375,11 +386,17 @@ public struct TextEditor: CustomPrimitiveView {
       viewport: SequoiaTextEditorRenderer().viewportRect(in: frame),
       scrollOffsetY: scrollOffsetY,
       style: editorStyle(),
-      textMeasurer: measurerBox.measurer)
+      textMeasurer: measurerBox.measurer,
+      scrollOffsetX: scrollOffsetX,
+      highlighter: syntaxHighlighter,
+      showsLineNumbers: showsLineNumbers)
   }
 
-  /// Keeps the line of the caret inside the viewport of the last frame: sets `scrollOffsetY` where that moves it.
-  private func scrollToCaret() {
+  /// Keeps the caret inside the viewport of the last frame: sets `scrollOffsetY` and `scrollOffsetX` where that moves
+  /// them, the latter leaving `margin` beside the caret and left alone where `sideways` is false.
+  private func scrollToCaret(
+    margin: Double = SequoiaTextEditorRenderer.horizontalCaretMargin, sideways: Bool = true
+  ) {
     guard let frame = frameBox.frame else { return }
     let renderer = SequoiaTextEditorRenderer()
     let offset = renderer.scrollOffsetY(
@@ -391,6 +408,21 @@ public struct TextEditor: CustomPrimitiveView {
       textMeasurer: measurerBox.measurer)
     if offset != scrollOffsetY {
       scrollOffsetY = offset
+    }
+    guard sideways else { return }
+    let offsetX = renderer.scrollOffsetX(
+      keepingCaretVisible: engine.displayedCaret,
+      in: engine.displayedText,
+      current: scrollOffsetX,
+      scrollOffsetY: offset,
+      viewport: renderer.viewportRect(in: frame),
+      style: editorStyle(),
+      textMeasurer: measurerBox.measurer,
+      highlighter: syntaxHighlighter,
+      showsLineNumbers: showsLineNumbers,
+      margin: margin)
+    if offsetX != scrollOffsetX {
+      scrollOffsetX = offsetX
     }
   }
 
