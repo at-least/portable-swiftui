@@ -26,6 +26,52 @@ private let deadKeyKeymap = """
   };
   """
 
+/// A keymap of the ten digits and S, whose second level is its capital.
+private let letterAndDigitKeymap = """
+  xkb_keymap {
+    xkb_keycodes "(unnamed)" {
+      minimum = 8;
+      maximum = 255;
+      <AE01> = 10;
+      <AE02> = 11;
+      <AE03> = 12;
+      <AE04> = 13;
+      <AE05> = 14;
+      <AE06> = 15;
+      <AE07> = 16;
+      <AE08> = 17;
+      <AE09> = 18;
+      <AE10> = 19;
+      <S> = 39;
+    };
+    xkb_types "(unnamed)" {
+      type "ONE_LEVEL" { modifiers = none; map[none] = 1; level_name[1] = "Any"; };
+      type "TWO_LEVEL" {
+        modifiers = Shift;
+        map[Shift] = 2;
+        level_name[1] = "Base";
+        level_name[2] = "Shift";
+      };
+    };
+    xkb_compatibility "(unnamed)" {
+      interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
+    };
+    xkb_symbols "(unnamed)" {
+      key <AE01> { [ 1 ] };
+      key <AE02> { [ 2 ] };
+      key <AE03> { [ 3 ] };
+      key <AE04> { [ 4 ] };
+      key <AE05> { [ 5 ] };
+      key <AE06> { [ 6 ] };
+      key <AE07> { [ 7 ] };
+      key <AE08> { [ 8 ] };
+      key <AE09> { [ 9 ] };
+      key <AE10> { [ 0 ] };
+      key <S> { type = "TWO_LEVEL", [ s, S ] };
+    };
+  };
+  """
+
 /// A keymap of the Shift key alone.
 private let shiftKeymap = """
   xkb_keymap {
@@ -108,12 +154,12 @@ struct WindowModifiersTests {
     #expect(state.keyDown(virtualKey: shift, isKeyDown: isKeyDown) == [.modifiersChanged([.shift])])
     #expect(state.keyDown(virtualKey: shift, isKeyDown: isKeyDown).isEmpty)
     #expect(state.reportedModifiers == [.shift])
-    // A key under it carries it; a key that is neither a `Key` nor a modifier says nothing.
+    // A key under it carries it; a key that is neither a `Key` nor a modifier, as F1, says nothing.
     #expect(
       state.keyDown(virtualKey: Win32KeyMapping.vkA, isKeyDown: isKeyDown) == [
         .keyDown(.a, [.shift])
       ])
-    #expect(state.keyDown(virtualKey: 0x42, isKeyDown: isKeyDown).isEmpty)
+    #expect(state.keyDown(virtualKey: 0x70, isKeyDown: isKeyDown).isEmpty)
     // Shift comes up: its message reports none down.
     down.remove(shift)
     #expect(state.keyUp(virtualKey: shift, isKeyDown: isKeyDown) == [.modifiersChanged([])])
@@ -227,7 +273,45 @@ struct WindowModifiersTests {
     // Linux evdev codes, 8 below the keymap's: <DEAD> is 92 and <E> is 18.
     #expect(keyboard.handleKey(evdevKeycode: 92, pressed: true).isEmpty)
     _ = keyboard.release()
-    #expect(keyboard.handleKey(evdevKeycode: 18, pressed: true) == [.textCommitted("e")])
+    #expect(
+      keyboard.handleKey(evdevKeycode: 18, pressed: true) == [
+        .keyDown(.e, []), .textCommitted("e"),
+      ])
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func aWaylandKeyboardReportsLettersAndDigitsWithAndWithoutModifiers() throws {
+    let keyboard = try WaylandKeyboard()
+    #expect(keyboard.loadKeymap(string: letterAndDigitKeymap))
+    // Linux evdev codes: the digits 1 to 9 and then 0 are 2 to 11, and S is 31.
+    let digits: [(Key, String)] = [
+      (.digit1, "1"), (.digit2, "2"), (.digit3, "3"), (.digit4, "4"), (.digit5, "5"),
+      (.digit6, "6"), (.digit7, "7"), (.digit8, "8"), (.digit9, "9"), (.digit0, "0"),
+    ]
+    let cases = zip(UInt32(2)...11, digits).map { ($0, $1.0, $1.1) } + [(31, .s, "s")]
+    for (code, key, text) in cases {
+      #expect(
+        keyboard.handleKey(evdevKeycode: code, pressed: true) == [
+          .keyDown(key, []), .textCommitted(text),
+        ])
+      #expect(keyboard.handleKey(evdevKeycode: code, pressed: false) == [.keyUp(key, [])])
+    }
+    // XKB mod mask bits: Control is bit 2 and Logo, which is Command, bit 6. Neither types text.
+    let chords: [(UInt32, KeyModifiers)] = [(0x04, .control), (0x40, .command)]
+    for (mask, modifiers) in chords {
+      keyboard.applyModifiers(depressed: mask, latched: 0, locked: 0, group: 0)
+      for (code, key, _) in cases {
+        #expect(
+          keyboard.handleKey(evdevKeycode: code, pressed: true) == [.keyDown(key, modifiers)])
+        #expect(keyboard.handleKey(evdevKeycode: code, pressed: false) == [.keyUp(key, modifiers)])
+      }
+    }
+    // Shift (bit 0) makes the S its capital, which is the same key.
+    keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0)
+    #expect(
+      keyboard.handleKey(evdevKeycode: 31, pressed: true) == [
+        .keyDown(.s, [.shift]), .textCommitted("S"),
+      ])
   }
 
   @Test func aHostHoldsTheModifiersOfTheLastChangeAndNoneOnceDeactivated() throws {

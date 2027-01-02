@@ -303,6 +303,9 @@
       guard let state = unsafe state else { return nil }
       let sym = unsafe xkb_state_key_get_one_sym(state, xkbKeycode)
       switch Int32(bitPattern: sym) {
+      case XKB_KEY_a...XKB_KEY_z: return Key.letters[Int(Int32(bitPattern: sym) - XKB_KEY_a)]
+      case XKB_KEY_A...XKB_KEY_Z: return Key.letters[Int(Int32(bitPattern: sym) - XKB_KEY_A)]
+      case XKB_KEY_0...XKB_KEY_9: return Key.digits[Int(Int32(bitPattern: sym) - XKB_KEY_0)]
       case XKB_KEY_Left: return .left
       case XKB_KEY_Right: return .right
       case XKB_KEY_Up: return .up
@@ -317,11 +320,6 @@
       case XKB_KEY_Escape: return .escape
       case XKB_KEY_Tab, XKB_KEY_ISO_Left_Tab: return .tab
       case XKB_KEY_space: return .space
-      case XKB_KEY_a, XKB_KEY_A: return .a
-      case XKB_KEY_c, XKB_KEY_C: return .c
-      case XKB_KEY_v, XKB_KEY_V: return .v
-      case XKB_KEY_x, XKB_KEY_X: return .x
-      case XKB_KEY_z, XKB_KEY_Z: return .z
       default: return nil
       }
     }

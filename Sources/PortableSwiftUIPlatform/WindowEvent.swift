@@ -1,7 +1,6 @@
 public import PortableSwiftUI
 
-/// A key of `WindowEvent.keyDown` and `.keyUp`. Of the letters and digits, the Wayland and Win32 keyboards report
-/// `a`, `c`, `v`, `x` and `z` alone.
+/// A key of `WindowEvent.keyDown` and `.keyUp`.
 public enum Key: Hashable, Sendable {
   case left
   case right
@@ -53,6 +52,16 @@ public enum Key: Hashable, Sendable {
   case digit7
   case digit8
   case digit9
+
+  /// The letters from `a` to `z`, in the order of their codes in ASCII, which Win32's virtual keys and X's keysyms share.
+  static let letters: [Key] = [
+    .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m, .n, .o, .p, .q, .r, .s, .t, .u, .v, .w, .x,
+    .y, .z,
+  ]
+  /// The digits from `0` to `9`, in that order.
+  static let digits: [Key] = [
+    .digit0, .digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9,
+  ]
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
