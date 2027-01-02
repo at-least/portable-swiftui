@@ -53,6 +53,18 @@ private struct ExitAndDelete: View {
   }
 }
 
+private struct InterceptedField: View {
+  var log: Log
+
+  var body: some View {
+    TextField("Name", text: Binding(get: { log.name }, set: { log.name = $0 }))
+      .onKeyPress("a") {
+        log.events.append("kept a")
+        return .handled
+      }
+  }
+}
+
 private struct EditingForm: View {
   var log: Log
 
@@ -78,6 +90,7 @@ private struct Host {
   let log: Log
   let graph = ViewGraph(textMeasurer: FixedWidthTextMeasurer())
   let surface: SurfaceID
+  private let keptPress = ViewWindowHost.KeptKeyPress()
 
   init<Content: View>(_ log: Log, _ root: Content) {
     self.log = log
@@ -93,7 +106,8 @@ private struct Host {
   func send(_ event: WindowEvent) -> Bool {
     let handled = ViewWindowHost.dispatchEvent(
       event, to: graph, surfaceID: surface, timestamp: 0.0,
-      readClipboard: { log.clipboard }, writeClipboard: { log.clipboard = $0 })
+      readClipboard: { log.clipboard }, writeClipboard: { log.clipboard = $0 }, keptPress: keptPress
+    )
     render()
     return handled
   }
@@ -199,6 +213,40 @@ private struct Host {
 
     #expect(host.down(.enter))
     #expect(log.events == [])
+  }
+
+  @Test func aPressThatOnKeyPressKeepsTypesNothingIntoTheFocusedField() {
+    let log = Log()
+    let host = Host(log, InterceptedField(log: log))
+    host.down(.tab)
+
+    // The events of one press that types, as both keyboards send them, and of its repeat.
+    for _ in 0..<2 {
+      #expect(host.down(.a))
+      #expect(!host.send(.textCommitted("a")))
+    }
+    host.up(.a)
+    #expect(log.name == "")
+    #expect(log.events == ["kept a", "kept a"])
+
+    #expect(!host.down(.b))
+    #expect(host.send(.textCommitted("b")))
+    #expect(log.name == "b")
+  }
+
+  @Test func onlyTheTextOfAKeptPressIsDropped() {
+    let log = Log()
+    let host = Host(log, InterceptedField(log: log))
+    host.down(.tab)
+
+    // A kept press whose text never came, as one under Control, does not outlast its release.
+    #expect(host.down(.a, [.control]))
+    host.up(.a, [.control])
+    #expect(host.send(.textCommitted("ime")))
+    // A key the field takes types nothing, so a key typed before its release, one that is no `Key`, keeps its text.
+    #expect(host.down(.backspace))
+    #expect(host.send(.textCommitted(".")))
+    #expect(log.name == "im.")
   }
 
   @Test func everyKeyHasAKeyEquivalent() {

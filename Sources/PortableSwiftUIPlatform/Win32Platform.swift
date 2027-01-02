@@ -480,10 +480,9 @@
     @unsafe
     func refreshWin32Cursor(hwnd: HWND) {
       var point = POINT()
-      guard unsafe GetCursorPos(&point) else {
-        recordWin32Failure("GetCursorPos")
-        return
-      }
+      // Fails while the desktop is locked or another one has the input, where no cursor of this window is to be seen:
+      // the next `WM_SETCURSOR` sets it.
+      guard unsafe GetCursorPos(&point) else { return }
       guard unsafe WindowFromPoint(point) == hwnd else { return }
       guard unsafe ScreenToClient(hwnd, &point) else {
         recordWin32Failure("ScreenToClient")

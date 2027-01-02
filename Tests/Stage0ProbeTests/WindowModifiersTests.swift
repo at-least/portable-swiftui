@@ -26,7 +26,8 @@ private let deadKeyKeymap = """
   };
   """
 
-/// A keymap of the ten digits and S, whose second level is its capital.
+/// A keymap of the ten digits and S, whose second levels are those of a US layout, and of a key that has its digit
+/// on the second level, as `<AE01>` of a French one.
 private let letterAndDigitKeymap = """
   xkb_keymap {
     xkb_keycodes "(unnamed)" {
@@ -42,6 +43,7 @@ private let letterAndDigitKeymap = """
       <AE08> = 17;
       <AE09> = 18;
       <AE10> = 19;
+      <AE12> = 20;
       <S> = 39;
     };
     xkb_types "(unnamed)" {
@@ -57,16 +59,17 @@ private let letterAndDigitKeymap = """
       interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
     };
     xkb_symbols "(unnamed)" {
-      key <AE01> { [ 1 ] };
-      key <AE02> { [ 2 ] };
-      key <AE03> { [ 3 ] };
-      key <AE04> { [ 4 ] };
-      key <AE05> { [ 5 ] };
-      key <AE06> { [ 6 ] };
-      key <AE07> { [ 7 ] };
-      key <AE08> { [ 8 ] };
-      key <AE09> { [ 9 ] };
-      key <AE10> { [ 0 ] };
+      key <AE01> { type = "TWO_LEVEL", [ 1, exclam ] };
+      key <AE02> { type = "TWO_LEVEL", [ 2, at ] };
+      key <AE03> { type = "TWO_LEVEL", [ 3, numbersign ] };
+      key <AE04> { type = "TWO_LEVEL", [ 4, dollar ] };
+      key <AE05> { type = "TWO_LEVEL", [ 5, percent ] };
+      key <AE06> { type = "TWO_LEVEL", [ 6, asciicircum ] };
+      key <AE07> { type = "TWO_LEVEL", [ 7, ampersand ] };
+      key <AE08> { type = "TWO_LEVEL", [ 8, asterisk ] };
+      key <AE09> { type = "TWO_LEVEL", [ 9, parenleft ] };
+      key <AE10> { type = "TWO_LEVEL", [ 0, parenright ] };
+      key <AE12> { type = "TWO_LEVEL", [ ampersand, 1 ] };
       key <S> { type = "TWO_LEVEL", [ s, S ] };
     };
   };
@@ -306,11 +309,30 @@ struct WindowModifiersTests {
         #expect(keyboard.handleKey(evdevKeycode: code, pressed: false) == [.keyUp(key, modifiers)])
       }
     }
-    // Shift (bit 0) makes the S its capital, which is the same key.
+    // Shift (bit 0) makes the S its capital and a digit its punctuation, which are the same keys.
     keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0)
+    let shifted = ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "S"]
+    for ((code, key, _), text) in zip(cases, shifted) {
+      #expect(
+        keyboard.handleKey(evdevKeycode: code, pressed: true) == [
+          .keyDown(key, [.shift]), .textCommitted(text),
+        ])
+      #expect(keyboard.handleKey(evdevKeycode: code, pressed: false) == [.keyUp(key, [.shift])])
+    }
+    keyboard.applyModifiers(depressed: 0x41, latched: 0, locked: 0, group: 0)
+    for (code, key, _) in cases {
+      #expect(
+        keyboard.handleKey(evdevKeycode: code, pressed: true) == [
+          .keyDown(key, [.shift, .command])
+        ])
+      #expect(
+        keyboard.handleKey(evdevKeycode: code, pressed: false) == [.keyUp(key, [.shift, .command])])
+    }
+    // <AE12> is evdev 12: its digit is the key's on both levels, as Windows reports the key.
+    keyboard.applyModifiers(depressed: 0, latched: 0, locked: 0, group: 0)
     #expect(
-      keyboard.handleKey(evdevKeycode: 31, pressed: true) == [
-        .keyDown(.s, [.shift]), .textCommitted("S"),
+      keyboard.handleKey(evdevKeycode: 12, pressed: true) == [
+        .keyDown(.digit1, []), .textCommitted("&"),
       ])
   }
 
