@@ -1169,11 +1169,29 @@ public final class ViewGraph {
       return [element(intrinsic)]
     }
 
+    /// `single` as the behavior of `accessibilityElement(children:)` has it: what is inside left out, and by `.combine`
+    /// naming it where no modifier does.
+    func behaving(_ single: CollectedAccessibility) -> CollectedAccessibility {
+      var single = single
+      switch override.childBehavior {
+      case .ignore:
+        single.children = []
+      case .combine:
+        if override.label == nil {
+          let labels = CollectedAccessibility.labels(in: single.children)
+          if !labels.isEmpty { single.info.label = labels.joined(separator: ", ") }
+        }
+        single.children = []
+      case .contain, nil:
+        break
+      }
+      return single
+    }
+
     if isClickedOnce {
-      return [
-        element(
-          AccessibilityInfo(role: .button, label: "", value: nil, bounds: current.drawnBounds))
-      ]
+      let button = AccessibilityInfo(
+        role: .button, label: "", value: nil, bounds: current.drawnBounds)
+      return [behaving(element(button))]
     }
 
     guard !override.isEmpty else { return childElements }
@@ -1199,19 +1217,7 @@ public final class ViewGraph {
         info: container(), children: childElements, actions: actions,
         removedTraits: override.removedTraits)
     }
-    switch override.childBehavior {
-    case .ignore:
-      single.children = []
-    case .combine:
-      if override.label == nil {
-        let labels = CollectedAccessibility.labels(in: single.children)
-        if !labels.isEmpty { single.info.label = labels.joined(separator: ", ") }
-      }
-      single.children = []
-    case .contain, nil:
-      break
-    }
-    return [single]
+    return [behaving(single)]
   }
 }
 

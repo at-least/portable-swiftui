@@ -1335,6 +1335,38 @@ struct GesturesAndDragDropTests {
     #expect(tree.children.map { $0.children.map(\.info.label) } == [["a", "b"]])
   }
 
+  @Test func `combine and ignore inside a tap of one click make one button`() throws {
+    let row = HStack {
+      Text("a")
+      Text("b")
+    }
+    let combined = row.accessibilityElement(children: .combine)
+    let ignored = row.accessibilityElement(children: .ignore).accessibilityLabel("Row")
+    let views: [(name: String, view: AnyView, label: String, actions: Set<AccessibilityAction>)] = [
+      ("combine", AnyView(combined.onTapGesture {}), "a, b", [.press]),
+      (
+        "combine, no actions", AnyView(combined.accessibilityActions([]).onTapGesture {}), "a, b",
+        []
+      ),
+      ("ignore", AnyView(ignored.onTapGesture {}), "Row", [.press]),
+      ("ignore, no actions", AnyView(ignored.accessibilityActions([]).onTapGesture {}), "Row", []),
+      (
+        "tap inside the modifier",
+        AnyView(row.onTapGesture {}.accessibilityElement(children: .combine)), "a, b", [.press]
+      ),
+    ]
+    for (name, view, label, actions) in views {
+      let graph = ViewGraph()
+      let surface = graph.addSurface(view)
+      _ = graph.render(surface: surface, in: canvas)
+      let tree = try #require(graph.accessibilityTree(for: surface))
+      #expect(tree.children.map(\.info.label) == [label], "\(name)")
+      #expect(tree.children.map(\.info.role) == [.button], "\(name)")
+      #expect(tree.children.map(\.info.actions) == [actions], "\(name)")
+      #expect(tree.children.map(\.children.count) == [0], "\(name)")
+    }
+  }
+
   @Test func `naming the press inside a tap of one click leaves the view a button`() throws {
     let views: [(name: String, view: AnyView)] = [
       (
