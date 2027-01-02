@@ -355,8 +355,8 @@ extension View {
 
   /// Keeps this row of a `List` from being selected, by a click or by the arrow keys, while `isDisabled` is
   /// true: a click on it selects nothing and the arrow keys pass over it. The modifier is read from the modifiers
-  /// around the view the list's `rowContent` closure returns, and one around the list itself holds for every row in
-  /// it.
+  /// around the view the list's `rowContent` closure returns, or around a row, a `ForEach` or a `Section` of a
+  /// `List { ... }`, and one around the list itself holds for every row in it.
   public func selectionDisabled(_ isDisabled: Bool = true) -> EnvironmentModifierView<Self> {
     environment(\.listRowSelectionDisabled, isDisabled)
   }
@@ -369,7 +369,7 @@ extension View {
   /// keyboard focus.
   ///
   /// `forSelectionType` names the type of the rows' ids, which `menu` and `primaryAction` are given: the type the
-  /// list's `id:` reads, or `Int` for a list of a range. The list needs a `selection:` binding, as a row of a list
+  /// list's `id:` reads, or `Int` for a list of a range, and the selection's type in a `List(selection:) { ... }`. The list needs a `selection:` binding, as a row of a list
   /// without one is never selected; the modifier adds no menu to such a list.
   public func contextMenu<MenuItems: View, SelectionValue: Hashable>(
     forSelectionType: SelectionValue.Type,
@@ -411,7 +411,7 @@ struct ListSelectionContextMenuModifier<MenuItems: View, SelectionValue: Hashabl
           fatalError(
             "PortableSwiftUIComponents: contextMenu(forSelectionType:menu:primaryAction:) was given "
               + "\(SelectionValue.self) as the type of the rows' ids, and the list handed it \(type(of: id.base)); "
-              + "pass the type the list's id: reads, as the selection binding's element type.")
+              + "pass the selection binding's element type.")
         }
         return value
       })
@@ -924,6 +924,21 @@ extension Section: ListSectionContent {
   var listFooter: any View { footer }
 }
 
+/// An `if` with an `else`: which of its two views it shows, so that the rows of each have their own identity.
+@MainActor
+private protocol ListBranchContent: StructuralContentView {
+  var listBranch: Int { get }
+}
+
+extension ConditionalView: ListBranchContent {
+  var listBranch: Int {
+    switch self {
+    case .first: 0
+    case .second: 1
+    }
+  }
+}
+
 /// A `Group`, and a stack, which are `ContentWrappingView`s as the modifier views are, told apart from them.
 private protocol ListGroupContent {}
 private protocol ListStackContent {}
@@ -932,6 +947,9 @@ extension Group: ListGroupContent {}
 extension VStack: ListStackContent {}
 extension HStack: ListStackContent {}
 extension ZStack: ListStackContent {}
+extension LazyVStack: ListStackContent {}
+extension LazyHStack: ListStackContent {}
+extension LazyVGrid: ListStackContent {}
 
 /// What a view in the content of a list is, looked for through the modifiers around it.
 @MainActor
@@ -940,8 +958,10 @@ private enum ListContentShape {
   case row
   case section(any ListSectionContent, modifiers: ListWrappers)
   case forEach(any ForEachRowAccess, modifiers: ListWrappers)
-  /// The views of a `TupleView`, a `Group`, an `if`, or none.
+  /// The views of a `TupleView`, a `Group`, an `if` without `else`, or none.
   case several([any View], modifiers: ListWrappers)
+  /// The view an `if` with an `else` shows, and which of the two it is.
+  case branch(Int, any View, modifiers: ListWrappers)
 
   struct ListWrappers {
     /// The modifiers that change the environment, the outermost first.
@@ -960,6 +980,10 @@ private enum ListContentShape {
         self = .forEach(forEach, modifiers: wrappers)
       } else if current is EmptyView {
         self = .several([], modifiers: wrappers)
+      } else if let conditional = current as? any ListBranchContent,
+        let shown = conditional.shownViews.first
+      {
+        self = .branch(conditional.listBranch, shown, modifiers: wrappers)
       } else if let structural = current as? any StructuralContentView {
         self = .several(structural.shownViews, modifiers: wrappers)
       } else if current is any ListGroupContent {
@@ -1012,16 +1036,22 @@ struct ListContentReader {
   ) {
     switch ListContentShape(view) {
     case .row:
-      let row = row(view, path: path, kind: kind, environment: environment, elementID: elementID)
+      let row = Self.row(
+        view, path: path, kind: kind, environment: environment, elementID: elementID,
+        selectionValue: selectionValue)
       rows.append(count: 1) { _ in row }
     case .section(let section, let modifiers):
       let inner = environment + Self.checked(modifiers)
       read(section.listHeader, path: path + [ListValue(0)], kind: .header, environment: inner)
       read(section.listContent, path: path + [ListValue(1)], kind: kind, environment: inner)
       read(section.listFooter, path: path + [ListValue(2)], kind: .footer, environment: inner)
+    case .branch(let branch, let shown, let modifiers):
+      read(
+        shown, path: path + [ListValue(branch)], kind: kind,
+        environment: environment + Self.checked(modifiers), elementID: elementID)
     case .several(let views, let modifiers):
       let inner = environment + Self.checked(modifiers)
-      // An `if` is one view or none and hands the element's id on; several views share no id.
+      // An `if` without `else` is one view or none and hands the element's id on; several views share no id.
       let isIf = views.count == 1
       for (place, child) in views.enumerated() {
         read(
@@ -1033,8 +1063,9 @@ struct ListContentReader {
     }
   }
 
-  /// Appends the rows of the elements of `forEach`: one each, made as they are asked for, unless the view of the first
-  /// is a `Section`, a `ForEach`, several views or an `if`, where every element is read now.
+  /// Appends the rows of the elements of `forEach`: one each, made as they are asked for, where the view of the first
+  /// is one row with no `AnyView` around it, which its type then says of every element. Else every element is read
+  /// now.
   private mutating func read(
     _ forEach: any ForEachRowAccess,
     path: [ListValue],
@@ -1043,7 +1074,8 @@ struct ListContentReader {
   ) {
     let count = forEach.forEachRowCount
     guard count > 0 else { return }
-    guard case .row = ListContentShape(forEach.forEachRowView(at: 0)) else {
+    let first = forEach.forEachRowView(at: 0)
+    guard case .row = ListContentShape(first), !Self.isErased(first) else {
       for offset in 0..<count {
         let id = forEach.forEachRowID(at: offset)
         read(
@@ -1052,38 +1084,48 @@ struct ListContentReader {
       }
       return
     }
-    let reader = self
+    // The closure holds the selection's reading alone: holding `self` would copy every earlier row into it.
+    let selectionValue = self.selectionValue
     rows.append(count: count) { offset in
       let id = forEach.forEachRowID(at: offset)
-      let view = forEach.forEachRowView(at: offset)
-      guard case .row = ListContentShape(view) else {
-        fatalError(
-          "PortableSwiftUIComponents: a ForEach in a List made one row of its first element and found "
-            + "\(type(of: view)) for the element \(id); make every element's view of one shape, without AnyView."
-        )
-      }
-      return reader.row(
-        view, path: path + [ListValue(id)], kind: kind, environment: environment, elementID: id)
+      return Self.row(
+        forEach.forEachRowView(at: offset), path: path + [ListValue(id)], kind: kind,
+        environment: environment, elementID: id, selectionValue: selectionValue)
     }
   }
 
-  private func row(
+  /// Whether an `AnyView` is `view` or among the modifiers around it.
+  private static func isErased(_ view: any View) -> Bool {
+    var current = view
+    while true {
+      if current is AnyView { return true }
+      if current is any ListStackContent { return false }
+      let children = wrappingChildren(of: current)
+      guard children.count == 1 else { return false }
+      current = children[0]
+    }
+  }
+
+  private static func row(
     _ view: any View,
     path: [ListValue],
     kind: ListRowKind,
     environment: [any EnvironmentTransformingView],
-    elementID: (any Hashable & Sendable)?
+    elementID: (any Hashable & Sendable)?,
+    selectionValue: @MainActor (AnyHashable) -> ListValue?
   ) -> ListContentRow {
     var shown: any View = view
     if kind != .row {
+      // A badge set around a `Section` is its rows', not its header's or footer's.
       shown = ListSectionText(content: viewApplyingEnvironment(of: [], to: view), kind: kind)
+        .environment(\.listRowBadge, nil)
     }
     var wrapped = viewApplyingEnvironment(of: environment, to: shown)
     if let elementID { wrapped = viewIdentified(wrapped, by: elementID) }
     let value: ListValue?
     if kind != .row {
       value = nil
-    } else if let tag = Self.tag(of: view) {
+    } else if let tag = tag(of: view) {
       value = selectionValue(tag)
     } else {
       value = elementID.flatMap { selectionValue(AnyHashable($0)) }
@@ -1097,6 +1139,8 @@ struct ListContentReader {
     var current = view
     while true {
       if let tagged = current as? any TagValueCarrying { return tagged.carriedTag }
+      // A tag inside a stack is that view's, not the row's.
+      if current is any ListStackContent { return nil }
       let children = wrappingChildren(of: current)
       guard children.count == 1 else { return nil }
       current = children[0]
@@ -1189,18 +1233,19 @@ struct ListSlots<Data: RandomAccessCollection>: RandomAccessCollection {
 /// selected by neither and passed over by the keys. A row shows the badge its `.badge(_:)` sets at its trailing
 /// edge, and the list takes a `.contextMenu(forSelectionType:menu:primaryAction:)`.
 ///
-/// For accessibility the list is a group named "List"; each row a group named "Row n", `n` its index in `data`,
+/// For accessibility the list is a group named "List"; each row a group named "Row n", `n` its place among the rows,
 /// whose value is "selected" while it is selected and which can be pressed and focused where it can be selected,
 /// with the row's content and its badge under it.
 ///
 /// The content of a `List { ... }` is read by value: each view of a `Group`, a `TupleView` or an `if` and each element
 /// of a `ForEach` is a row, and a `Section` is a row for its header, its rows and a row for its footer, the header and
-/// the footer never selected. A view with a `body` of its own is one row, its `body` not read. With `selection:`, a
+/// the footer never selected and without a badge set around the `Section`. A stack is one row, and so is a view with a
+/// `body` of its own, its `body` not read. With `selection:`, a
 /// row is selected by its `.tag(_:)`, else by the id of the `ForEach` element it is, where that is of the selection's
 /// type, and a row with neither is never selected. A modifier around a `Section`, a `ForEach` or a `Group` changes
 /// the environment of each of its rows; one that does anything else ends the program. A `ForEach` whose first element
-/// is one row makes its rows as they are mounted; one whose elements are `Section`s, `ForEach`es, several views or
-/// `if`s is read whole.
+/// is one row makes its rows as they are mounted; one whose elements are `Section`s, `ForEach`es, several views,
+/// `if`s or `AnyView`s is read whole.
 @MainActor
 public struct List<Data: RandomAccessCollection, ID: Hashable & Sendable, RowContent: View>:
   View

@@ -399,7 +399,7 @@ extension View {
 enum TableMetrics: Sendable {
   static let headerHeight: Double = 28
   static let rowHeight: Double = 24
-  /// Rows mounted above and below the viewport, as a `List` mounts with `overscanRows:`.
+  /// Rows mounted above and below the viewport, as a `VirtualizedList` mounts with `overscanRows:`.
   static let overscanRows: Int = 2
   /// Between a column's leading edge and its text, and between the text and the column's trailing edge.
   static let cellInset: Double = 6

@@ -1227,6 +1227,160 @@ struct ListTests {
       texts(in: mounted.graph.drawOps(for: mounted.surface)).first { $0.string == "Row 9" })
     #expect(last.at.y < surfaceSize.height)
   }
+
+  @Test
+  func
+    `a static List reads if, if else, Group and a ForEach of ifs, each branch's rows with their own state`()
+    throws
+  {
+    var selection: Int?
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    func list(_ first: Bool) -> some View {
+      List(selection: binding) {
+        if first {
+          Remember(name: "first")
+        } else {
+          Remember(name: "second")
+        }
+        Group {
+          Text("Grouped")
+        }
+        .selectionDisabled()
+        ForEach(0..<4) { index in
+          if index.isMultiple(of: 2) { Text("Even \(index)") }
+        }
+      }
+      .listStyle(.plain)
+    }
+    let mounted = mountStatic(list(true))
+    func shown() -> [String] {
+      _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+      return texts(in: mounted.graph.drawOps(for: mounted.surface)).map(\.string)
+    }
+    #expect(shown() == ["first", "Grouped", "Even 0", "Even 2"])
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    #expect(selection == nil)
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(3)), timestamp: 1)
+    #expect(selection == 2)
+    mounted.graph.updateSurface(mounted.surface, with: list(false))
+    _ = shown()
+    #expect(shown() == ["second", "Grouped", "Even 0", "Even 2"])
+  }
+
+  @Test func `a stack is one row of a static List, and a tag inside it does not tag the row`()
+    throws
+  {
+    var selection: Int?
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    let mounted = mountStatic(
+      List(selection: binding) {
+        LazyVStack {
+          ForEach(0..<1) { Text("Lazy \($0)") }
+        }
+        VStack {
+          Text("Inner").tag(7)
+        }
+      }
+      .listStyle(.plain))
+    let tree = try #require(mounted.graph.accessibilityTree(for: mounted.surface))
+    #expect(nodes(labeled: "Row ", in: tree).count == 2)
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    #expect(selection == nil)
+  }
+
+  @Test func `a tag of another type than the selection's leaves a ForEach row unselectable`() throws
+  {
+    var selection: Int?
+    let binding = Binding<Int?>(get: { selection }, set: { selection = $0 })
+    let mounted = mountStatic(
+      List(selection: binding) {
+        ForEach(0..<2) { Text("Row \($0)").tag("row") }
+      }
+      .listStyle(.plain))
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    #expect(selection == nil)
+  }
+
+  @Test func `a ForEach whose views are AnyViews of differing shapes is read whole`() throws {
+    let list = List {
+      ForEach(0..<40) { index in
+        index == 30 ? AnyView(EmptyView()) : AnyView(Text("Row \(index)"))
+      }
+      Text("End")
+    }
+    #expect(list.data.count == 40)
+  }
+
+  @Test func `a badge around a Section is its rows' and not its header's or footer's`() throws {
+    let mounted = mountStatic(
+      List {
+        Section {
+          Text("Inbox")
+        } header: {
+          Text("Mail")
+        } footer: {
+          Text("Synced")
+        }
+        .badge(3)
+      }
+      .listStyle(.plain))
+    #expect(
+      texts(in: mounted.graph.drawOps(for: mounted.surface)).map(\.string)
+        == ["Mail", "Inbox", "3", "Synced"])
+  }
+
+  @Test func `a static List's context menu and primaryAction are given the selection's values`()
+    throws
+  {
+    var selection: Set<String> = []
+    let binding = Binding<Set<String>>(get: { selection }, set: { selection = $0 })
+    var primaries: [Set<String>] = []
+    let mounted = mountStatic(
+      List(selection: binding) {
+        Text("Inbox").tag("inbox")
+        Text("Sent").tag("sent")
+      }
+      .listStyle(.plain)
+      .contextMenu(forSelectionType: String.self) { ids in
+        Button("Open \(ids.sorted())") {}
+      } primaryAction: { ids in
+        primaries.append(ids)
+      })
+    secondaryClick(mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(1)))
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    #expect(selection == ["sent"])
+    #expect(
+      findNode("Popover", in: mounted.graph.accessibilityTree(for: mounted.surface))?.children.map(
+        \.info.label) == ["popover", "Open [\"sent\"]"])
+    click(mounted.graph, surface: mounted.surface, at: Point(x: 250, y: 230), timestamp: 1)
+    _ = mounted.graph.render(surface: mounted.surface, in: surfaceSize)
+    doubleClick(
+      mounted.graph, surface: mounted.surface, at: Point(x: 50, y: rowCenterY(0)), timestamp: 2)
+    #expect(primaries == [["inbox"]])
+  }
+
+  @Test
+  func
+    `a static List ends the program on a modifier around several rows that is not of the environment`()
+    async throws
+  {
+    let result = await #expect(
+      processExitsWith: .failure, observing: [\.standardErrorContent]
+    ) {
+      await MainActor.run {
+        _ = mountStatic(
+          List {
+            Group {
+              Text("A")
+              Text("B")
+            }
+            .padding()
+          })
+      }
+    }
+    let message = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+    #expect(message.contains("only modifiers that change the environment"))
+  }
 }
 
 private struct EnvironmentRow: View {
@@ -1243,4 +1397,13 @@ private func mountStatic<V: View>(_ view: V) -> (graph: ViewGraph, surface: Surf
   let surface = graph.addSurface(view, environment: themed(SequoiaTheme(colorScheme: .light)))
   _ = graph.render(surface: surface, in: surfaceSize)
   return (graph, surface)
+}
+
+private struct Remember: View {
+  var name: String
+  @State private var remembered: String?
+
+  var body: some View {
+    Text(remembered ?? name).onAppear { remembered = name }
+  }
 }

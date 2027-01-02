@@ -1,7 +1,7 @@
 /// Two-pass layout, `DrawOp` emission, and hit-testing integration on `ViewGraph`.
 extension ViewGraph {
   /// Runs two-pass layout for `surfaceID` within `size`, updating every mounted node's `frame`,
-  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, virtualized `List` rows,
+  /// `intrinsicAccessibility.bounds`, clamped `scrollOffset`, `VirtualizedList` rows,
   /// `PointerDispatcher` reconciliation, `FocusManager` ring, and `lastLayoutMeasurementCount`. The content of
   /// every sheet and popover presented is laid out after the surface's own content, over it.
   public func layout(surface id: SurfaceID, in size: Size) {
