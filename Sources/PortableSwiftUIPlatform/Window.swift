@@ -35,9 +35,7 @@ public final class Window {
     private var titlebarClickTracker = TitlebarClickTracker()
     private var textInputActive = false
     private var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
-    /// The size the window had when it asked to go fullscreen, which it takes back when the compositor's configure ends
-    /// fullscreen without naming a size.
-    private var sizeBeforeFullscreen: Size?
+    private var fullscreenReturnSize = FullscreenReturnSize()
     private unowned let application: Application
   #elseif os(Windows)
     var hwnd: HWND?
@@ -50,6 +48,11 @@ public final class Window {
     var lastCaretInSurface = PortableSwiftUI.Rect(x: 0, y: 0, width: 1, height: 1)
     /// What the window keeps of itself while it is fullscreen: its style and placement to put back.
     var fullscreen = Win32FullscreenState()
+    /// Whether the window is being moved into or out of fullscreen: the `WM_SIZE` that moving sends leaves
+    /// `.chromeChanged` to the move, which sends it once when done.
+    var isMovingForFullscreen = false
+    /// The show command `show()` passes `ShowWindow`: `SW_SHOWMAXIMIZED` once a maximized window left fullscreen hidden.
+    var showCommandOnceShown = UInt32(SW_SHOW)
     unowned let application: Application
   #endif
 
@@ -61,7 +64,7 @@ public final class Window {
   var swapchain: VulkanSwapchain?
 
   public private(set) var geometry: WindowGeometry
-  public internal(set) var chromeState: WindowChromeState
+  public private(set) var chromeState: WindowChromeState
   /// Font families used to render the centered title in the CSD titlebar. Leave empty to draw chrome without title text.
   public var titleFontFamilies: [String] = []
   /// How many frames have been presented.
@@ -340,10 +343,6 @@ public final class Window {
     #if os(Linux)
       guard let toplevel = unsafe xdgToplevel else { return }
       if fullscreen {
-        // Asked once more before the compositor answered, or while fullscreen: the size kept is the one from before.
-        if !chromeState.isFullscreen, sizeBeforeFullscreen == nil {
-          sizeBeforeFullscreen = geometry.size
-        }
         unsafe xdg_toplevel_set_fullscreen(toplevel, nil)
       } else {
         unsafe xdg_toplevel_unset_fullscreen(toplevel)
@@ -383,7 +382,8 @@ public final class Window {
     setObstacle(.hidden, false)
     #if os(Windows)
       if let hwnd = unsafe hwnd {
-        _ = unsafe ShowWindow(hwnd, SW_SHOW)
+        _ = unsafe ShowWindow(hwnd, Int32(showCommandOnceShown))
+        showCommandOnceShown = UInt32(SW_SHOW)
       }
     #endif
     wake()
@@ -616,6 +616,8 @@ public final class Window {
       // Destroy swapchain and Vulkan surface before destroying the HWND.
       swapchain = nil
       if let hwnd = unsafe hwnd {
+        // The window no longer gets the `WM_ACTIVATE` that destroying it sends, and the next one shares its keyboard.
+        if chromeState.isFocused { _ = application.win32Keyboard.deactivate() }
         _ = unsafe SetWindowLongPtrW(hwnd, Int32(GWLP_USERDATA), 0)
         _ = unsafe DestroyWindow(hwnd)
         unsafe self.hwnd = nil
@@ -722,15 +724,13 @@ public final class Window {
       let isResizing = stateSet.contains(XDG_TOPLEVEL_STATE_RESIZING.rawValue)
       let isSuspended = stateSet.contains(XDG_TOPLEVEL_STATE_SUSPENDED.rawValue)
 
-      if pendingConfigureWidth > 0 && pendingConfigureHeight > 0 {
-        let newSize = Size(
-          width: Double(pendingConfigureWidth), height: Double(pendingConfigureHeight))
-        geometry = WindowGeometry(size: newSize, pixelsPerPoint: geometry.pixelsPerPoint)
-      } else if wasFullscreen, !isFullscreen, let size = sizeBeforeFullscreen {
-        // The compositor ended fullscreen and leaves the size to the window: the one it had before.
-        geometry = WindowGeometry(size: size, pixelsPerPoint: geometry.pixelsPerPoint)
-      }
-      if wasFullscreen, !isFullscreen { sizeBeforeFullscreen = nil }
+      let namedSize =
+        pendingConfigureWidth > 0 && pendingConfigureHeight > 0
+        ? Size(width: Double(pendingConfigureWidth), height: Double(pendingConfigureHeight)) : nil
+      let size = fullscreenReturnSize.configure(
+        current: geometry.size, named: namedSize, wasFullscreen: wasFullscreen,
+        isFullscreen: isFullscreen)
+      geometry = WindowGeometry(size: size, pixelsPerPoint: geometry.pixelsPerPoint)
 
       // Keep focused true on initial headless configure if compositor sent empty states, otherwise mirror ACTIVATED.
       if isConfigured || !stateSet.isEmpty {

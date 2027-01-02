@@ -9,10 +9,7 @@ import Testing
 private let black = PortableSwiftUI.Color(red: 0, green: 0, blue: 0)
 
 /// P0-5.
-// Serialized: each test makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at
-// once exhaust the memory of `windows-2022`.
 @MainActor
-@Suite(.serialized)
 struct FontTests {
   private func frame(
     _ text: String, _ families: [String], weight: PortableSwiftUI.FontWeight = .regular
@@ -24,7 +21,7 @@ struct FontTests {
   }
 
   private func image(_ frame: [DrawOp], _ fonts: FontRegistry) throws -> PixelImage {
-    try OffscreenRenderer(fonts: fonts).image(
+    try SharedOffscreenRenderer.renderer(for: fonts).image(
       of: frame, size: PortableSwiftUI.Size(width: 400, height: 60), scale: 1)
   }
 
@@ -34,7 +31,7 @@ struct FontTests {
   }
 
   @Test func aFamilyThatIsNotRegisteredIsRefused() throws {
-    let fonts = try TestFonts.registry(missingGlyphs: .drawnAsBoxes)
+    let fonts = try SharedOffscreenRenderer.fonts(.notoDrawnAsBoxes)
     #expect(
       throws: FontError.unregisteredFamily(
         "Noto Sans CJK TC", registered: TestFonts.families.sorted())
@@ -45,17 +42,17 @@ struct FontTests {
 
   @Test func aMissingGlyphIsRefusedInATest() throws {
     #expect(throws: FontError.missingGlyph(scalars: ["U+99AC"], families: TestFonts.families)) {
-      try image(frame("你馬", TestFonts.families), try TestFonts.registry())
+      try image(frame("你馬", TestFonts.families), try SharedOffscreenRenderer.fonts(.noto))
     }
   }
 
   @Test func aMissingGlyphIsDrawnAsABoxWhereThatIsAsked() throws {
-    let fonts = try TestFonts.registry(missingGlyphs: .drawnAsBoxes)
+    let fonts = try SharedOffscreenRenderer.fonts(.notoDrawnAsBoxes)
     #expect(ink(try image(frame("馬", TestFonts.families), fonts)) > 0)
   }
 
   @Test func eachCharacterIsDrawnWithTheFirstFamilyThatHasIt() throws {
-    let fonts = try TestFonts.registry()
+    let fonts = try SharedOffscreenRenderer.fonts(.noto)
     let mixed = try image(frame("A你", TestFonts.families), fonts)
     let latin = try image(frame("A", [TestFonts.latin]), fonts)
     #expect(ink(mixed) > ink(latin))
@@ -74,7 +71,7 @@ struct FontTests {
   }
 
   @Test func theWeightChoosesTheFace() throws {
-    let fonts = try TestFonts.registry()
+    let fonts = try SharedOffscreenRenderer.fonts(.noto)
     let regular = ink(try image(frame("測試字型粗細", [TestFonts.chinese]), fonts))
     let bold = ink(try image(frame("測試字型粗細", [TestFonts.chinese], weight: .bold), fonts))
     print("P0-5 weights: ink \(regular) regular, \(bold) bold")
@@ -153,7 +150,7 @@ struct FontTests {
 
   /// The bundled Inter 4.1 faces: four weights under one family, each drawing its own ink, and the family's cap height.
   @Test func theBundledInterIsRegisteredUnderItsFamilyWithItsCapHeight() throws {
-    let fonts = try TestFonts.registryWithInter()
+    let fonts = try SharedOffscreenRenderer.fonts(.inter)
     #expect(fonts.capHeightRatio(of: TestFonts.inter) == 1490.0 / 2048.0)
     #expect(fonts.capHeightRatio(of: TestFonts.latin) == 714.0 / 1000.0)
     #expect(fonts.capHeightRatio(of: "No Such Family") == FontRegistry.defaultCapHeightRatio)

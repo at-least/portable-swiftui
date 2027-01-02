@@ -594,7 +594,7 @@ public final class Application {
           _ = unsafe wl_keyboard_add_listener(kbd, &WaylandListeners.keyboard, selfPtr)
         }
       } else if !hasKeyboard, let kbd = unsafe wlKeyboard {
-        keyboard.disarmRepeat()
+        releaseKeyboardWindow()
         unsafe wl_keyboard_destroy(kbd)
         unsafe wlKeyboard = nil
       }
@@ -690,19 +690,22 @@ public final class Application {
     @unsafe
     func onKeyboardEnter(surface: OpaquePointer?, serial: UInt32) {
       lastInputSerial = serial
+      // A surface destroyed while it had the keyboard may get no `leave`.
+      releaseKeyboardWindow()
       keyboardWindow = unsafe window(forSurface: surface)
+    }
+
+    /// The keyboard leaves the window it was in, if that window is still there.
+    private func releaseKeyboardWindow() {
+      for event in keyboard.release() { keyboardWindow?.dispatchEvent(event) }
+      keyboardWindow = nil
     }
 
     @unsafe
     func onKeyboardLeave(surface: OpaquePointer?, serial: UInt32) {
       _ = serial
       _ = unsafe surface
-      keyboard.disarmRepeat()
-      keyboard.resetCompose()
-      if let target = keyboardWindow {
-        for event in keyboard.leave() { target.dispatchEvent(event) }
-      }
-      keyboardWindow = nil
+      releaseKeyboardWindow()
     }
 
     func onKeyboardKey(serial: UInt32, time: UInt32, key: UInt32, state: UInt32) {

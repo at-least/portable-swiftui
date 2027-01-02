@@ -131,9 +131,15 @@
         _ = unsafe xkb_state_update_mask(state, 0, 0, 0, 0, 0, 0)
       }
       modifiers = []
-      let events: [WindowEvent] = reportedModifiers.report([]).map { [.modifiersChanged($0)] } ?? []
-      reportedModifiers.forget()
-      return events
+      return reportedModifiers.release().map { [.modifiersChanged($0)] } ?? []
+    }
+
+    /// The keyboard is gone from its window, by `wl_keyboard.leave` or with the seat's keyboard: repeating and any
+    /// compose sequence stop, and the events are those of `leave()`, cleared whether or not a window is left to get them.
+    func release() -> [WindowEvent] {
+      disarmRepeat()
+      resetCompose()
+      return leave()
     }
 
     /// The `KeyModifiers` of the modifiers that `xkb_state_mod_name_is_active` finds effective in `state`.
@@ -340,17 +346,20 @@
     }
   }
 #else
-  /// Stub allowing Linux-gated `Stage2PlatformInteractionTests` to compile without `#if` in `Tests/`.
+  /// Stub allowing the Linux-gated tests of `Stage2PlatformInteractionTests` and `WindowModifiersTests` to compile
+  /// without `#if` in `Tests/`.
   @MainActor
   final class WaylandKeyboard {
     init() throws { throw PlatformError.unsupportedPlatform }
     var hasComposeTable: Bool { false }
+    var modifiers: KeyModifiers { [] }
     func loadKeymap(string: String) -> Bool { false }
     @discardableResult
     func applyModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32)
       -> [WindowEvent]
     { [] }
     func leave() -> [WindowEvent] { [] }
+    func release() -> [WindowEvent] { [] }
     func handleKey(evdevKeycode: UInt32, pressed: Bool) -> [WindowEvent] { [] }
   }
 #endif

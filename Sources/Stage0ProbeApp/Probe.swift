@@ -310,16 +310,27 @@ private func driveFullscreen() throws {
   let application = try Application(fonts: try FontRegistry(missingGlyphs: .refused))
   let window = try plainWindow(application)
   var (fullscreenChanges, restoredChanges) = (0, 0)
+  // The frames presented when the chrome last went into or out of fullscreen. A frame presented between the request and
+  // the compositor's answer shows the window as it was, so the count at the request says nothing.
+  var framesAtChange: Int?
+  var wasFullscreen = false
   window.onEvent = { event in
     if case .chromeChanged(let state) = event {
       if state.isFullscreen { fullscreenChanges += 1 } else { restoredChanges += 1 }
+      if state.isFullscreen != wasFullscreen {
+        wasFullscreen = state.isFullscreen
+        framesAtChange = window.frameCount
+      }
     }
   }
 
-  /// Waits until the window is or is not fullscreen, as the compositor answered, then for a frame drawn since
-  /// `framesBefore`, the count before the request.
-  func settle(fullscreen: Bool, framesBefore: Int) async throws {
-    for _ in 0..<200 where window.isFullscreen != fullscreen || window.frameCount == framesBefore {
+  /// Waits until the window is or is not fullscreen, as the compositor answered, then for a frame drawn since the chrome
+  /// said so.
+  func settle(fullscreen: Bool) async throws {
+    func isDrawn() -> Bool {
+      window.isFullscreen == fullscreen && framesAtChange.map { window.frameCount > $0 } == true
+    }
+    for _ in 0..<200 where !isDrawn() {
       try await Task.sleep(for: .milliseconds(10))
     }
     guard window.isFullscreen == fullscreen else {
@@ -328,7 +339,7 @@ private func driveFullscreen() throws {
           "the window did not become \(fullscreen ? "fullscreen" : "a window again") within 2 seconds"
       )
     }
-    guard window.frameCount > framesBefore else {
+    guard isDrawn() else {
       throw ProbeError(description: "no frame was drawn after the window changed")
     }
   }
@@ -344,15 +355,14 @@ private func driveFullscreen() throws {
   try run(application) {
     try await waitForFirstFrame(window)
     report("before")
-    var framesBefore = window.frameCount
     window.setFullscreen(true)
-    try await settle(fullscreen: true, framesBefore: framesBefore)
+    try await settle(fullscreen: true)
     report("fullscreen")
     print("fullscreen-changes=\(fullscreenChanges)")
     print("restored-so-far=\(restoredChanges)")
-    framesBefore = window.frameCount
+    framesAtChange = nil
     window.setFullscreen(false)
-    try await settle(fullscreen: false, framesBefore: framesBefore)
+    try await settle(fullscreen: false)
     report("after")
     print("fullscreen-changes-after=\(fullscreenChanges)")
     print("restored-changes=\(restoredChanges)")

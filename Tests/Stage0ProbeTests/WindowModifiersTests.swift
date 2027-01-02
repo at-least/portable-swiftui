@@ -4,9 +4,53 @@ import Testing
 
 @testable import PortableSwiftUIPlatform
 
+/// A keymap of the acute dead key and E.
+private let deadKeyKeymap = """
+  xkb_keymap {
+    xkb_keycodes "(unnamed)" {
+      minimum = 8;
+      maximum = 255;
+      <E> = 26;
+      <DEAD> = 100;
+    };
+    xkb_types "(unnamed)" {
+      type "ONE_LEVEL" { modifiers = none; map[none] = 1; level_name[1] = "Any"; };
+    };
+    xkb_compatibility "(unnamed)" {
+      interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
+    };
+    xkb_symbols "(unnamed)" {
+      key <E> { [ e ] };
+      key <DEAD> { [ dead_acute ] };
+    };
+  };
+  """
+
+/// A keymap of the Shift key alone.
+private let shiftKeymap = """
+  xkb_keymap {
+    xkb_keycodes "(unnamed)" {
+      minimum = 8;
+      maximum = 255;
+      <LFSH> = 50;
+    };
+    xkb_types "(unnamed)" {
+      type "ONE_LEVEL" { modifiers = none; map[none] = 1; level_name[1] = "Any"; };
+    };
+    xkb_compatibility "(unnamed)" {
+      interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
+    };
+    xkb_symbols "(unnamed)" {
+      key <LFSH> { [ Shift_L ] };
+      modifier_map Shift { <LFSH> };
+    };
+  };
+  """
+
 /// The modifier keys a window is told of, on both systems: the tracker that reports a change once, the Win32 key
-/// messages that read the keys again at each message, and what `ViewWindowHost` keeps of them. The Wayland keyboard
-/// reads the modifiers through libxkbcommon alone, which `Stage2PlatformInteractionTests` covers on Linux.
+/// messages that read the keys again at each message, what `ViewWindowHost` keeps of them, and what either keyboard says
+/// as its window loses it. The Wayland keyboard reads the modifiers through libxkbcommon, on Linux alone, as
+/// `Stage2PlatformInteractionTests` covers.
 @MainActor
 struct WindowModifiersTests {
   @Test func aTrackerReportsAModifierChangeOnceAndANewReportAfterForgetting() {
@@ -114,7 +158,7 @@ struct WindowModifiersTests {
     #expect(
       state.keyDown(virtualKey: Win32ModifierKeys.vkShift, isKeyDown: isKeyDown)
         == [.modifiersChanged([.shift])])
-    state.deactivated()
+    #expect(state.deactivate() == .modifiersChanged([]))
     #expect(state.reportedModifiers == nil)
     // Held down through the deactivation: Shift is reported again, as the window was told none down when it lost focus.
     #expect(
@@ -122,12 +166,68 @@ struct WindowModifiersTests {
         == [.modifiersChanged([.shift]), .keyDown(.a, [.shift])])
     // Released while another window had the keys: none down is the change it is for this window.
     down = []
-    state.deactivated()
+    #expect(state.deactivate() == .modifiersChanged([]))
     #expect(
       state.keyUp(virtualKey: Win32KeyMapping.vkA, isKeyDown: isKeyDown)
         == [.modifiersChanged([]), .keyUp(.a, [])])
     #expect(
       state.keyUp(virtualKey: Win32KeyMapping.vkA, isKeyDown: isKeyDown) == [.keyUp(.a, [])])
+  }
+
+  @Test func aWin32DeactivationSaysNoneDownOnlyWhereSomeWereReportedDown() {
+    var state = Win32KeyboardState()
+    // Nothing reported yet.
+    #expect(state.deactivate() == nil)
+    var down: Set<UInt32> = []
+    func isKeyDown(_ key: UInt32) -> Bool { down.contains(key) }
+    // None down reported.
+    _ = state.keyDown(virtualKey: Win32KeyMapping.vkA, isKeyDown: isKeyDown)
+    #expect(state.reportedModifiers == [])
+    #expect(state.deactivate() == nil)
+    down = [Win32ModifierKeys.vkControl]
+    _ = state.keyDown(virtualKey: Win32ModifierKeys.vkControl, isKeyDown: isKeyDown)
+    #expect(state.deactivate() == .modifiersChanged([]))
+    // Once.
+    #expect(state.deactivate() == nil)
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func aWaylandKeyboardThatNeverReportedAModifierLeavesInSilence() throws {
+    let keyboard = try WaylandKeyboard()
+    #expect(keyboard.leave() == [])
+    #expect(keyboard.loadKeymap(string: shiftKeymap))
+    #expect(keyboard.leave() == [])
+  }
+
+  /// A window that closed while a modifier was held leaves no window to tell; the keyboard is cleared all the same.
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func aWaylandKeyboardReleasedWithNoWindowForgetsTheModifiers() throws {
+    let keyboard = try WaylandKeyboard()
+    #expect(keyboard.loadKeymap(string: shiftKeymap))
+    // XKB mod mask bit 0 is Shift.
+    #expect(
+      keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([.shift])
+      ])
+    _ = keyboard.release()
+    #expect(keyboard.modifiers == [])
+    // The next window is told of the Shift still held.
+    #expect(
+      keyboard.applyModifiers(depressed: 0x01, latched: 0, locked: 0, group: 0) == [
+        .modifiersChanged([.shift])
+      ])
+    #expect(keyboard.release() == [.modifiersChanged([])])
+  }
+
+  @Test(.enabled(if: Machine.isLinux, "WaylandKeyboard uses libxkbcommon and Linux timerfd"))
+  func aReleasedWaylandKeyboardDropsADeadKeyThatWaits() throws {
+    let keyboard = try WaylandKeyboard()
+    #expect(keyboard.hasComposeTable)
+    #expect(keyboard.loadKeymap(string: deadKeyKeymap))
+    // Linux evdev codes, 8 below the keymap's: <DEAD> is 92 and <E> is 18.
+    #expect(keyboard.handleKey(evdevKeycode: 92, pressed: true).isEmpty)
+    _ = keyboard.release()
+    #expect(keyboard.handleKey(evdevKeycode: 18, pressed: true) == [.textCommitted("e")])
   }
 
   @Test func aHostHoldsTheModifiersOfTheLastChangeAndNoneOnceDeactivated() throws {

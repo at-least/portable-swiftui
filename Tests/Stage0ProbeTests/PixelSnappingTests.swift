@@ -8,10 +8,7 @@ import Testing
 /// What a frame drawn with no window looks like on `lavapipe` at the four scales a window has: the multisampling of the
 /// pinned Impeller, the hairline of `innerBorder`, the device pixels `SceneEncoder` puts edges on, and the pixels a
 /// window and an offscreen frame of one size agree on.
-// Serialized: each case makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at once
-// exhaust the memory of `windows-2022`.
 @MainActor
-@Suite(.serialized)
 struct PixelSnappingTests {
   private static let scales = [1.0, 1.25, 1.5, 2.0]
   private static let black = Color(red: 0, green: 0, blue: 0)
@@ -142,7 +139,7 @@ struct PixelSnappingTests {
   /// samples a pixel, a quarter, a half and three quarters of the ink, where a surface without multisampling takes
   /// whole pixels only.
   @Test func anOffscreenSquircleEdgeTakesTheCoveragesOfFourSamples() throws {
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [.fillSquircle(Rect(x: 12, y: 12, width: 96, height: 96), cornerRadius: 24, Self.black)],
       size: Size(width: 120, height: 120), scale: 1)
     let (all, partlyCovered) = alphas(image)
@@ -160,7 +157,7 @@ struct PixelSnappingTests {
   func aStraightInnerBorderIsASolidLineOfWholePixels(border: Border) throws {
     let (scale, width, continuous) = (border.scale, border.width, border.continuous)
     let rect = fractionalRect
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [
         .innerBorder(
           rect, cornerRadius: continuous ? 8 : 0, continuous: continuous, width: width,
@@ -210,7 +207,7 @@ struct PixelSnappingTests {
     let scale = example.scale
     let rect = fractionalRect
     let thick = max(1, Int((1 * scale).rounded(.down)))
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let fill = try renderer.image(
       of: [.fillSquircle(rect, cornerRadius: 8, Self.white)], size: Self.page, scale: scale)
     let bordered = try renderer.image(
@@ -259,7 +256,7 @@ struct PixelSnappingTests {
   @Test(arguments: Scale.all)
   func aFillInsideATranslatedSpaceIsSnappedToThePixelsOfItsPlace(scale: Scale) throws {
     let scale = scale.scale
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [
         .save, .translate(x: 5.3, y: 7.25),
         .fillSquircle(Rect(x: 10.3, y: 10.6, width: 10, height: 8), cornerRadius: 0, Self.black),
@@ -296,7 +293,7 @@ struct PixelSnappingTests {
     let layer: [DrawOp] = [
       .saveLayer(bounds: content, opacity: 0.5), .fillRect(content, Self.white), .restore,
     ]
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let withLayer = try renderer.image(of: around + layer + after, size: Self.page, scale: scale)
     let withoutLayer = try renderer.image(of: around + after, size: Self.page, scale: scale)
 
@@ -324,7 +321,7 @@ struct PixelSnappingTests {
   /// comes of a width that asks for none, and no whole rect of an infinite one.
   @Test(arguments: [0.0, -1.0, Double.infinity, Double.nan])
   func anInnerBorderOfNoWidthDrawsNothing(width: Double) throws {
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [
         .innerBorder(
           fractionalRect, cornerRadius: 8, continuous: true, width: width, stops: blackStops())
@@ -337,7 +334,7 @@ struct PixelSnappingTests {
   /// is not taken by dividing by the scale that collapsed the space.
   @Test(arguments: CollapsedScale.all)
   func anInnerBorderInACollapsedSpaceDrawsNothing(collapsed: CollapsedScale) throws {
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let border = DrawOp.innerBorder(
       fractionalRect, cornerRadius: 8, continuous: true, width: 1, stops: blackStops())
     let after: [DrawOp] = [.fillSquircle(fractionalRect, cornerRadius: 8, Self.black)]
@@ -361,7 +358,7 @@ struct PixelSnappingTests {
     let scale = example.scale
     let fill = Rect(x: 15.6, y: 17.85, width: 10, height: 8)
     let local = Rect(x: 0, y: 0, width: fill.width, height: fill.height)
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let plain = try renderer.image(
       of: [.fillSquircle(fill, cornerRadius: 0, Self.black)], size: Self.page, scale: scale)
     #expect(alphas(plain).partlyCovered == 0)
@@ -405,7 +402,7 @@ struct PixelSnappingTests {
         Rect(x: 5.15, y: 5.3, width: 10, height: 8)
       ),
     ]
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     var problems: [String] = []
     for example in cases {
       let image = try renderer.image(
@@ -429,7 +426,7 @@ struct PixelSnappingTests {
     let scale = example.scale
     let local = Rect(x: 10.3, y: 10.6, width: 40.65, height: 30.4)
     let place = Rect(x: 15.6, y: 17.85, width: 40.65, height: 30.4)
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let corners: [(cornerRadius: Double, continuous: Bool)] = [(0, false), (8, false), (8, true)]
     for corner in corners {
       let name =
@@ -457,19 +454,25 @@ struct PixelSnappingTests {
   }
 
   /// A clip in a space turned by a rotation stays at its points, as a fill does: its edges lie between pixels, which
-  /// the multisampling covers in part.
+  /// the multisampling covers in part. Its corners are round, as the rectangular clip of no radius covers pixels in part
+  /// wherever it lies, and the edge looked at is the bottom one, at 30.2 points of the window, which the four samples of
+  /// a pixel split at every scale.
   @Test(arguments: Scale.all)
   func aClipInARotatedSpaceKeepsItsPoints(scale example: Scale) throws {
     let scale = example.scale
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [
         .save, .translate(x: 48, y: 0), .rotate(degrees: 90),
         .clipRoundedRect(
-          Rect(x: 10.3, y: 10.6, width: 20, height: 20), cornerRadius: 0, continuous: false),
+          Rect(x: 10.2, y: 10.6, width: 20, height: 20), cornerRadius: 8, continuous: false),
         .fill(Self.black),
         .restore,
       ], size: Self.page, scale: scale)
-    #expect(alphas(image).partlyCovered > 0)
+    // Turned, the rect is at x 17.4 to 37.4 and y 10.2 to 30.2 of the window.
+    let column = Int(27.4 * scale)
+    #expect(image[column, Int(20.3 * scale)] == Self.ink)
+    let edge = image[column, Int(30.2 * scale)].alpha
+    #expect((1...254).contains(edge), "the bottom edge has alpha \(edge)")
   }
 
   /// A backdrop blur in a space moved to a fractional place has the edges of its material on the pixels of its place in
@@ -481,7 +484,7 @@ struct PixelSnappingTests {
     let scale = example.scale
     let local = Rect(x: 10.3, y: 10.6, width: 40.4, height: 30.7)
     let place = Rect(x: 15.6, y: 17.85, width: 40.4, height: 30.7)
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     for cornerRadius in [0.0, 8.0] {
       let name = "a material of corner radius \(cornerRadius)"
       let image = try renderer.image(
@@ -517,7 +520,7 @@ struct PixelSnappingTests {
     let theme = SequoiaTheme.light
     let fill = Pixel(0x0A, 0x82, 0xFF, 255)
     let unfilled = Pixel(0xE8, 0xE8, 0xE8, 255)
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     var problems: [String] = []
     for size in ControlSize.allCases {
       let metrics = theme.metrics(for: size)
@@ -594,7 +597,7 @@ struct PixelSnappingTests {
   func aFillInARotatedSpaceKeepsItsPoints(scale: Scale) throws {
     let scale = scale.scale
     let square = Rect(x: 10.3, y: 10.6, width: 20, height: 20)
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     // A quarter turn about the origin, then into the page: its edges stay at fractional points, whichever way it
     // turns.
     let turned = try renderer.image(
@@ -614,7 +617,7 @@ struct PixelSnappingTests {
   /// An inner border is filled from the stop at the top of its rect to the one at the bottom.
   @Test func anInnerBorderIsFilledFromItsTopStopToItsBottomStop() throws {
     let rect = Rect(x: 10, y: 10, width: 40, height: 30)
-    let image = try OffscreenRenderer(fonts: try TestFonts.registry()).image(
+    let image = try SharedOffscreenRenderer.renderer(.noto).image(
       of: [
         .innerBorder(
           rect, cornerRadius: 0, continuous: false, width: 1,
@@ -641,7 +644,7 @@ struct PixelSnappingTests {
 
   /// An inner border with fewer than two stops is refused, as a gradient fill is.
   @Test func anInnerBorderNeedsTwoStops() throws {
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     let oneStop = [GradientStop(color: Self.black, location: 0)]
     #expect(throws: SceneEncoderError.invalidGradientStops(count: 1)) {
       try renderer.image(
@@ -660,7 +663,7 @@ struct PixelSnappingTests {
       Size(width: 640, height: 512),
       Size(width: 1.4, height: 0.6),
     ]
-    let renderer = try OffscreenRenderer(fonts: try TestFonts.registry())
+    let renderer = try SharedOffscreenRenderer.renderer(.noto)
     for scale in Self.scales {
       for size in sizes {
         let window = WindowGeometry(size: size, pixelsPerPoint: scale).pixels
