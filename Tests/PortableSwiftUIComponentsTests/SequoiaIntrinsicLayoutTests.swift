@@ -80,8 +80,11 @@ import Testing
     #expect(button.height == measured.button)
     let fontSize = SequoiaTheme.light.metrics(for: size).fontSize
     #expect(abs(button.width - (7 * 0.6 * fontSize + measured.buttonPadding * 2)) < 1e-9)
-    #expect(
-      try bounds(of: Menu("Control") { Button("Item") {} }, at: size).size == button.size)
+    // A menu's button is a button's, with its indicator, the chevron after its title, in the checkmark column of a
+    // picker's popup button: 8 pt of gap and a 6 pt chevron.
+    let menu = try bounds(of: Menu("Control") { Button("Item") {} }, at: size)
+    #expect(menu.height == button.height)
+    #expect(menu.width == button.width + 14)
 
     let toggle = Toggle("Control", isOn: .constant(true))
     #expect(try bounds(of: toggle.toggleStyle(.switch), at: size).height == measured.switchHeight)

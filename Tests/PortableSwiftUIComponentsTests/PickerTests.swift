@@ -1114,7 +1114,7 @@ struct PickerTests {
 
   @Test
   func
-    `a disabled option of a segmented picker and of a radio group picker takes no click and is drawn disabled`()
+    `a disabled option of a segmented picker and of a radio group picker takes no click, is drawn disabled, and the arrows skip it`()
     throws
   {
     let theme = SequoiaTheme.light
@@ -1131,10 +1131,14 @@ struct PickerTests {
         .segmented))
     let group = try #require(findNode(role: .group, label: "Flavor", in: segmented.tree))
     let rects = SequoiaSegmentedRenderer().segmentRects(count: 3, in: group.info.bounds)
+    #expect(colors(of: "Vanilla", in: segmented.ops) == [theme.colors.labelDisabled])
     _ = segmented.click(at: center(of: rects[1]))
     #expect(segmentedSelection.value == "chip")
+    // Right steps over Vanilla to Strawberry, and Left back over it to Chocolate.
     #expect(segmented.key(.tab))
     #expect(segmented.key(.right))
+    #expect(segmentedSelection.value == "berry")
+    #expect(segmented.key(.left))
     #expect(segmentedSelection.value == "chip")
 
     let radioSelection = SelectionBox("chip")

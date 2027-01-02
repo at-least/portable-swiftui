@@ -73,6 +73,12 @@ private func gradientStops(_ op: DrawOp) -> [GradientStop]? {
   return nil
 }
 
+/// Whether `op` is the line a link draws under its title, a flat `fillRect` no bezel is.
+private func isLinkUnderline(_ op: DrawOp) -> Bool {
+  if case .fillRect = op { return true }
+  return false
+}
+
 /// The rect that `op`, which paints a bezel or a focus ring, names.
 private func rectOf(_ op: DrawOp) -> Rect? {
   switch op {
@@ -146,7 +152,8 @@ private let bezelStates: [(name: String, state: ControlState)] = [
           let rendered = render(style, state: focused, theme: theme)
           let comment = "\(scheme) \(style) \(stateName)"
           #expect(rendered.accessibility.bounds == frame, Comment(rawValue: comment))
-          let ops = chrome(rendered.drawOps)
+          // A link's underline is a line under its title, not a bezel: Wave5AComponentsTests holds where it lies.
+          let ops = chrome(rendered.drawOps).filter { !isLinkUnderline($0) }
           for op in ops {
             if isStrokeSquircle(op) {
               #expect(rectOf(op) == ring, "\(comment): \(op)")

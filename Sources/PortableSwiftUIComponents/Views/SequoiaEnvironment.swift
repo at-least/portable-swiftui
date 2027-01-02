@@ -30,6 +30,11 @@ private struct TextFieldStyleKey: EnvironmentKey {
   static let defaultValue = SequoiaTextFieldStyle.roundedBorder
 }
 
+@MainActor
+private struct LabelsHiddenKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
   /// The active macOS 15 Sequoia visual theme for controls and material surfaces in this subtree.
   public var sequoiaTheme: SequoiaTheme {
@@ -65,6 +70,14 @@ extension EnvironmentValues {
   public var textFieldStyle: SequoiaTextFieldStyle {
     get { self[TextFieldStyleKey.self] }
     set { self[TextFieldStyleKey.self] = newValue }
+  }
+
+  /// Whether the labels of the controls in this subtree are hidden, as `labelsHidden()` sets it for them; `false`
+  /// where none is set. A `Picker`, a `TextField`, a `SecureField` and a `ProgressView` whose label is hidden draws
+  /// no label and still names itself by it to assistive technology.
+  public var labelsHidden: Bool {
+    get { self[LabelsHiddenKey.self] }
+    set { self[LabelsHiddenKey.self] = newValue }
   }
 }
 
@@ -138,5 +151,12 @@ extension View {
   /// Sets the style for `TextField` and `SecureField` views within this view's subtree.
   public func textFieldStyle(_ style: SequoiaTextFieldStyle) -> EnvironmentModifierView<Self> {
     environment(\.textFieldStyle, style)
+  }
+
+  /// Hides the labels of the `Picker`, `TextField`, `SecureField` and `ProgressView` views in this view's subtree:
+  /// a picker shows its options alone, a field shows no placeholder, and a progress view, which draws no label
+  /// whatever, names itself as before. Each still names itself by its label to assistive technology.
+  public func labelsHidden() -> EnvironmentModifierView<Self> {
+    environment(\.labelsHidden, true)
   }
 }

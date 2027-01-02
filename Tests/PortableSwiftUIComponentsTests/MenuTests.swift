@@ -724,10 +724,11 @@ struct MenuTests {
     let options = try #require(findNode("Options", in: tree)).info.bounds
     let button = try #require(findNode(role: .button, value: "collapsed", in: tree)).info.bounds
     let metrics = SequoiaTheme.light.metrics(for: .regular)
-    // The chrome is at least a button's height, with a button's padding on either side of the label.
+    // The chrome is at least a button's height, with a button's padding on either side of the label and the room of
+    // its indicator, the chevron after the label, at the trailing edge.
     #expect(button.height >= metrics.buttonHeight)
     #expect(options.x == button.x + metrics.buttonHorizontalPadding)
-    #expect(button.width == options.width + 4 + 8 + metrics.buttonHorizontalPadding * 2)
+    #expect(button.width == options.width + 4 + 8 + metrics.buttonHorizontalPadding * 2 + 8 + 6)
 
     // A click on the label opens the menu, and picking the item runs it.
     click(graph, surface: surface, at: center(of: options), timestamp: 0)

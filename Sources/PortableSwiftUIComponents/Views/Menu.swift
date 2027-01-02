@@ -244,12 +244,117 @@ enum MenuAndPickerText {
     + "accessibility(in:environment:interaction:) are not called on it."
 }
 
+// MARK: - Style
+
+/// How a `Menu`'s button looks, as the built-in `MenuStyle` of its `menuStyle(_:)` resolves on the macOS 15 Sequoia
+/// desktop.
+public enum ResolvedMenuStyle: Hashable, Sendable {
+  /// A push button, as `SequoiaButtonStyle` draws it for the `buttonStyle(_:)` of the environment, `.bordered` where
+  /// none is set.
+  case button
+  /// Its title, and its indicator, alone over a faint tint while hovered or pressed: what a `SequoiaButtonStyle`
+  /// `.borderless` button is, whatever the `buttonStyle(_:)` of the environment says.
+  case borderlessButton
+}
+
+/// The built-in look of the button that opens a `Menu`, as `menuStyle(_:)` sets it for a subtree: a style says how the
+/// button of a menu of it looks.
+public protocol MenuStyle: Sendable {
+  /// How the button of a `Menu` of this style looks.
+  var resolved: ResolvedMenuStyle { get }
+}
+
+/// The style a `Menu` takes where none is set: `.automatic`, the push button of the macOS 15 Sequoia desktop.
+public struct DefaultMenuStyle: MenuStyle {
+  public init() {}
+
+  public var resolved: ResolvedMenuStyle { .button }
+}
+
+/// A push button.
+public struct ButtonMenuStyle: MenuStyle {
+  public init() {}
+
+  public var resolved: ResolvedMenuStyle { .button }
+}
+
+/// A button with no bezel: its title and its indicator over a faint tint while hovered or pressed.
+public struct BorderlessButtonMenuStyle: MenuStyle {
+  public init() {}
+
+  public var resolved: ResolvedMenuStyle { .borderlessButton }
+}
+
+extension MenuStyle where Self == DefaultMenuStyle {
+  /// The push button of the macOS 15 Sequoia desktop.
+  public static var automatic: DefaultMenuStyle { DefaultMenuStyle() }
+}
+
+extension MenuStyle where Self == ButtonMenuStyle {
+  /// A push button.
+  public static var button: ButtonMenuStyle { ButtonMenuStyle() }
+}
+
+extension MenuStyle where Self == BorderlessButtonMenuStyle {
+  /// A button with no bezel.
+  public static var borderlessButton: BorderlessButtonMenuStyle { BorderlessButtonMenuStyle() }
+}
+
+@MainActor
+private struct MenuStyleKey: EnvironmentKey {
+  static let defaultValue: ResolvedMenuStyle = DefaultMenuStyle().resolved
+}
+
+@MainActor
+private struct MenuIndicatorKey: EnvironmentKey {
+  static let defaultValue: Visibility = .automatic
+}
+
+extension EnvironmentValues {
+  /// How the buttons of the `Menu` views of this subtree look, as the `menuStyle(_:)` around them resolves; `.button`
+  /// where none is set.
+  public var menuStyle: ResolvedMenuStyle {
+    get { self[MenuStyleKey.self] }
+    set { self[MenuStyleKey.self] = newValue }
+  }
+
+  /// Whether the button of a `Menu` in this subtree shows its indicator, the chevron after its title that says it opens
+  /// a list, as the `menuIndicator(_:)` around it says; `.automatic` where none is set, which shows it.
+  public var menuIndicator: Visibility {
+    get { self[MenuIndicatorKey.self] }
+    set { self[MenuIndicatorKey.self] = newValue }
+  }
+
+  /// Whether the button of a `Menu` shows its indicator under `menuIndicator`.
+  var showsMenuIndicator: Bool {
+    menuIndicator != .hidden
+  }
+}
+
+extension View {
+  /// Sets the style of the buttons of the `Menu` views of this view's subtree: `.automatic`, `.button` or
+  /// `.borderlessButton`, which a `Menu` reads from `EnvironmentValues.menuStyle`.
+  public func menuStyle<S: MenuStyle>(_ style: S) -> EnvironmentModifierView<Self> {
+    environment(\.menuStyle, style.resolved)
+  }
+
+  /// Sets whether the buttons of the `Menu` views of this view's subtree show their indicator, the chevron after the
+  /// title: `.automatic` and `.visible` show it, and `.hidden` leaves it out, so that the button is its title alone.
+  public func menuIndicator(_ visibility: Visibility) -> EnvironmentModifierView<Self> {
+    environment(\.menuIndicator, visibility)
+  }
+}
+
 // MARK: - The trigger
 
 /// The button that opens a `Menu`: a `SequoiaButtonRenderer` button titled by the menu's label, or the chrome of one
-/// behind a label of any other view, as `TitleButton` and `ButtonChrome` are a `Button`'s. A click, Space or Return
-/// opens the menu and a click closes it; opened by the keyboard, the menu highlights its first item that can be
-/// picked. While the menu is open the button is drawn pressed and tells "expanded" as its value.
+/// behind a label of any other view, as `TitleButton` and `ButtonChrome` are a `Button`'s, with the menu's indicator
+/// after the title: a chevron pointing down, as the popup button of a `Picker` shows, in the accent color, which
+/// `menuIndicator(.hidden)` leaves out. How the button looks comes from `menuStyle(_:)` in its environment, `.button`
+/// where none is set, a push button as `buttonStyle(_:)` draws it, or `.borderlessButton`, a `.borderless` button
+/// whatever `buttonStyle(_:)` says. A click, Space or Return opens the menu and a click closes it; opened by the
+/// keyboard, the menu highlights its first item that can be picked. While the menu is open the button is drawn pressed
+/// and tells "expanded" as its value.
 @MainActor
 struct MenuTrigger: CustomPrimitiveView {
   /// The title drawn in the button, or `nil` behind a label of any other view.
@@ -277,8 +382,11 @@ struct MenuTrigger: CustomPrimitiveView {
       weight: SequoiaButtonRenderer().titleWeight(for: environment.buttonStyle),
       color: theme.colors.labelPrimary)
     let textWidth = textMeasurer.measure(title, style: textStyle, proposedWidth: nil).width
+    // The indicator, where there is one, takes the checkmark column of a picker's popup button after the title.
+    let indicatorWidth = environment.showsMenuIndicator ? PickerMenuMetrics.checkColumnWidth : 0
     return Size(
-      width: textWidth + metrics.buttonHorizontalPadding * 2, height: metrics.buttonHeight)
+      width: textWidth + metrics.buttonHorizontalPadding * 2 + indicatorWidth,
+      height: metrics.buttonHeight)
   }
 
   func draw(
@@ -348,15 +456,32 @@ struct MenuTrigger: CustomPrimitiveView {
     if isPresented.wrappedValue {
       state.isPressed = true
     }
-    return SequoiaButtonRenderer().render(
+    let theme = resolvedSequoiaTheme(in: environment)
+    let button = SequoiaButtonRenderer().render(
       title: title ?? "",
-      style: environment.buttonStyle,
+      style: Self.buttonStyle(for: environment),
       role: nil,
       size: environment.controlSize,
       state: state,
       frame: frame,
-      theme: resolvedSequoiaTheme(in: environment),
+      theme: theme,
       textMeasurer: textMeasurer)
+    guard environment.showsMenuIndicator else { return button }
+    let metrics = theme.metrics(for: environment.controlSize)
+    let chevronColor = state.isDisabled ? theme.colors.labelDisabled : theme.colors.accent
+    let indicator = SequoiaGlyphs.chevron(
+      in: PickerMenuRenderer.chevronBox(in: frame, horizontalPadding: metrics.horizontalPadding),
+      direction: .down,
+      color: chevronColor,
+      thickness: PickerMenuMetrics.chevronThickness)
+    return RenderedControl(
+      drawOps: button.drawOps + indicator, accessibility: button.accessibility)
+  }
+
+  /// The `SequoiaButtonStyle` the button is drawn with: the one of the environment for a push button, and `.borderless`
+  /// for a `.borderlessButton` menu.
+  private static func buttonStyle(for environment: EnvironmentValues) -> SequoiaButtonStyle {
+    environment.menuStyle == .borderlessButton ? .borderless : environment.buttonStyle
   }
 }
 
@@ -750,6 +875,10 @@ struct MenuEntryRow: CustomPrimitiveView {
 /// rows scrolling where there are more. A click on the button, or Space or Return while it has the keyboard focus,
 /// opens the menu; a press outside it or Escape, handled by no row, closes it, as the popover presentation does.
 ///
+/// The button shows the menu's indicator, a chevron after its title, unless `menuIndicator(.hidden)` hides it, and
+/// looks as `menuStyle(_:)` in its environment says: `.automatic`, a push button as `buttonStyle(_:)` draws it, or
+/// `.borderlessButton`, its title and indicator over a faint tint while hovered or pressed.
+///
 /// The content is read by `MenuContentReader`: a `Button` is an item, a `Text` a disabled item, a `Divider` a
 /// separator, a `Section` its header, content and footer, and a nested `Menu` a disabled item over its entries. While
 /// the menu is open the keyboard focus ring holds its rows alone, so `Tab` moves the focus from the button into the
@@ -788,8 +917,16 @@ public struct Menu<Label: View, Content: View>: View {
       )
     } else {
       let metrics = resolvedSequoiaTheme(in: environment).metrics(for: environment.controlSize)
+      // The indicator, where there is one, is drawn by the chrome behind the label, in the room left after it.
+      let indicatorWidth = environment.showsMenuIndicator ? PickerMenuMetrics.checkColumnWidth : 0
       label
-        .padding(.horizontal, metrics.buttonHorizontalPadding)
+        .padding(
+          EdgeInsets(
+            top: 0,
+            leading: metrics.buttonHorizontalPadding,
+            bottom: 0,
+            trailing: metrics.buttonHorizontalPadding + indicatorWidth)
+        )
         .frame(minHeight: metrics.buttonHeight)
         .background {
           MenuTrigger(
