@@ -21,8 +21,8 @@ public struct ScrollViewProxy {
   /// of a `ForEach`, so that the view's `anchor` point is at the same point of what the scroll view shows, as far as its
   /// content lets it. With no `anchor` it scrolls the least that shows the view: to its top or leading edge where that
   /// is before what is shown, or the view is longer than that. A later call before that layout takes this one's place;
-  /// an `id` no mounted view has is passed over, as a row a `List` has not mounted is, and a proxy kept past its reader
-  /// does nothing.
+  /// an `id` no mounted view has is passed over, as a row a `VirtualizedList` has not mounted is, and a proxy kept
+  /// past its reader does nothing.
   public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
     guard let graph, let reader, reader.isMounted,
       let entry = graph.surfaces[reader.surfaceID]
@@ -100,7 +100,11 @@ extension ViewGraph {
       let anchor = node.lastEnvironment.defaultScrollAnchor
     else { return false }
     let content = node.lastScrollContentSize
-    guard content.width > 0, content.height > 0 else { return false }
+    // Content may have no size across the axis it scrolls, as a lone `Spacer` has none.
+    let hasContent =
+      (axes.contains(.horizontal) && content.width > 0)
+      || (axes.contains(.vertical) && content.height > 0)
+    guard hasContent else { return false }
     node.hasAppliedScrollAnchor = true
     let offset = Point(
       x: anchor.x * max(0, content.width - node.frame.width),
@@ -181,8 +185,8 @@ extension View {
     environment(\.defaultScrollAnchor, anchor)
   }
 
-  /// Keeps the scroll events of this view's `ScrollView`s and `List`s from scrolling them while `disabled`; a scroll view
-  /// around this view takes them, and `ScrollViewProxy.scrollTo` still scrolls.
+  /// Keeps the scroll events of this view's `ScrollView`s and `VirtualizedList`s from scrolling them while
+  /// `disabled`; a scroll view around this view takes them, and `ScrollViewProxy.scrollTo` still scrolls.
   public func scrollDisabled(_ disabled: Bool) -> EnvironmentModifierView<Self> {
     environment(\.isScrollDisabled, disabled)
   }

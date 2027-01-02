@@ -315,6 +315,59 @@ private struct NumbersScene: View {
   }
 }
 
+/// A reader 40 by 30 points under a block of 10 in the space `panel`, which `scale` draws at that scale.
+@MainActor
+private struct ScaledPanelScene: View {
+  let scale: Double
+  let proxies: Log<GeometryProxy>
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Box(width: 40, height: 10)
+      GeometryReader { proxy in
+        let _ = proxies.values.append(proxy)
+        Box(width: 5, height: 5)
+      }
+      .frame(width: 40, height: 30)
+    }
+    .coordinateSpace(name: "panel")
+    .scaleEffect(scale)
+  }
+}
+
+@Suite
+@MainActor
+struct NamedCoordinateSpaceTests {
+  @Test(arguments: [2.0, 0.5, -1.0])
+  func `a frame in a named space is in its points, whatever scales the space`(scale: Double) {
+    let proxies = Log<GeometryProxy>()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ScaledPanelScene(scale: scale, proxies: proxies))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    #expect(
+      proxies.values.last?.frame(in: .named("panel")) == Rect(x: 0, y: 10, width: 40, height: 30))
+  }
+
+  @Test func `a sheet's content does not see the named spaces of the view that presents it`() throws
+  {
+    let proxies = Log<GeometryProxy>()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      Box()
+        .sheet(isPresented: .constant(true)) {
+          GeometryReader { proxy in
+            let _ = proxies.values.append(proxy)
+            Box()
+          }
+          .frame(width: 40, height: 30)
+        }
+        .coordinateSpace(name: "behind"))
+    _ = graph.render(surface: surface, in: surfaceSize)
+    let proxy = try #require(proxies.values.last)
+    #expect(proxy.frame(in: .named("behind")) == proxy.frame(in: .global))
+  }
+}
+
 @Suite
 @MainActor
 struct PreferenceTests {

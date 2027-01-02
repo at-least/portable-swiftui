@@ -1103,6 +1103,8 @@ public final class ViewGraph {
     from node: Node,
     in entry: SurfaceEntry
   ) -> [CollectedAccessibility] {
+    // The root of a surface or of a presentation has no parent's `shownChildren` to leave it out.
+    guard !node.isHiddenMounted else { return [] }
     var override = node.accessibilityOverride
     var actions = node.customAccessibilityActions
     var current = node
@@ -1139,7 +1141,9 @@ public final class ViewGraph {
     func element(_ info: AccessibilityInfo) -> CollectedAccessibility {
       var base = override.applied(to: info)
       base.actions.formUnion(press)
-      return CollectedAccessibility(info: base, children: childElements, actions: actions)
+      return CollectedAccessibility(
+        info: base, children: childElements, actions: actions,
+        removedTraits: override.removedTraits)
     }
 
     if let primitive = current.primitiveSpec {
@@ -1166,7 +1170,11 @@ public final class ViewGraph {
 
     guard !override.isEmpty else { return childElements }
     if override.childBehavior == .contain {
-      return [CollectedAccessibility(info: container(), children: childElements, actions: actions)]
+      return [
+        CollectedAccessibility(
+          info: container(), children: childElements, actions: actions,
+          removedTraits: override.removedTraits)
+      ]
     }
 
     var single: CollectedAccessibility
@@ -1174,11 +1182,14 @@ public final class ViewGraph {
       override.role == nil || override.role == childElements[0].info.role
     {
       single = childElements[0]
+      single.removedTraits.formUnion(override.removedTraits)
       single.info = override.applied(to: single.info)
+      single.info.traits.subtract(single.removedTraits)
       single.actions = actions.merged(over: single.actions)
     } else {
       single = CollectedAccessibility(
-        info: container(), children: childElements, actions: actions)
+        info: container(), children: childElements, actions: actions,
+        removedTraits: override.removedTraits)
     }
     switch override.childBehavior {
     case .ignore:
@@ -1203,6 +1214,9 @@ struct CollectedAccessibility {
   var info: AccessibilityInfo
   var children: [CollectedAccessibility] = []
   var actions: [CustomAccessibilityAction] = []
+  /// The traits the modifiers read into this element so far took from it, which those around a wrapper that lays it
+  /// out do not add back.
+  var removedTraits: AccessibilityTraits = []
 
   var node: AccessibilityNode {
     AccessibilityNode(info: info, children: children.map(\.node))
@@ -1210,7 +1224,9 @@ struct CollectedAccessibility {
 
   /// The labels of `elements` and of what is under each, in order, the empty ones left out.
   static func labels(in elements: [CollectedAccessibility]) -> [String] {
-    elements.flatMap { $0.info.label.isEmpty ? [] : [$0.info.label] + labels(in: $0.children) }
+    elements.flatMap {
+      ($0.info.label.isEmpty ? [] : [$0.info.label]) + labels(in: $0.children)
+    }
   }
 }
 
