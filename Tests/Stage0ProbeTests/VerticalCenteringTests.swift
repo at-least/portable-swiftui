@@ -7,7 +7,10 @@ import Testing
 /// of the control, with the bundled Inter at every text size, control height and scale. That holds where the measurer's
 /// `firstBaseline` is where Impeller draws a line's baseline and its `capHeight` is the font's own, to the pixel that
 /// the rasterizer's hinting moves.
+// Serialized: each case makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at once
+// exhaust the memory of `windows-2022`.
 @MainActor
+@Suite(.serialized)
 struct VerticalCenteringTests {
   private let black = Color(red: 0, green: 0, blue: 0)
 

@@ -60,6 +60,11 @@ private func texts(in ops: [DrawOp]) -> [DrawnText] {
   }
 }
 
+/// The `.text` op drawing `string`, or `nil` where none does.
+private func drawnText(_ string: String, in ops: [DrawOp]) -> DrawnText? {
+  texts(in: ops).first { $0.text == string }
+}
+
 /// The bars of `color` that the back button's chevron is drawn with: two, in rotated spaces.
 private func chevronBars(of color: Color, in ops: [DrawOp]) -> [Rect] {
   ops.compactMap { op in
@@ -67,6 +72,14 @@ private func chevronBars(of color: Color, in ops: [DrawOp]) -> [Rect] {
       return nil
     }
     return rect
+  }
+}
+
+/// Whether `ops` holds `run` whole, one command after another.
+private func contains(_ run: [DrawOp], in ops: [DrawOp]) -> Bool {
+  guard run.count <= ops.count else { return false }
+  return ops.indices.dropLast(max(0, run.count - 1)).contains { index in
+    Array(ops[index..<index + run.count]) == run
   }
 }
 
@@ -79,6 +92,23 @@ private func clickedActions(in actions: [PointerAction]) -> [PointerAction] {
   actions.filter {
     guard case .clicked = $0 else { return false }
     return true
+  }
+}
+
+/// A measurer of the vertical metrics of the bundled Inter: a line `1.25` of the size rounded up, its first baseline
+/// at the ascent rounded, `0.969` of the size, and its capitals `1490/2048` of it. The baseline is not the middle of
+/// the line's capitals, as `FixedWidthTextMeasurer` puts it, so a text centered by its line and one centered by its
+/// capitals lie at different heights.
+@MainActor
+private struct AscentTextMeasurer: TextMeasurer {
+  static let ascentRatio = 0.969
+
+  func measureMetrics(_ text: String, style: TextStyle, proposedWidth: Double?) -> TextMetrics {
+    let size = FixedWidthTextMeasurer().measure(text, style: style, proposedWidth: proposedWidth)
+    return TextMetrics(
+      size: size,
+      firstBaseline: (style.size * Self.ascentRatio).rounded(),
+      capHeight: style.size * FixedWidthTextMeasurer.capHeightRatio)
   }
 }
 
@@ -98,6 +128,110 @@ private struct Other: Hashable, Sendable {
 @Observable @MainActor private final class PathModel {
   var path = NavigationPath()
   var items: [Item] = []
+}
+
+/// Whether the root of a stack shows its subtitle, as an app holds such a flag: in an `@Observable` model.
+@Observable @MainActor private final class LoadingModel {
+  var loading = true
+}
+
+/// A count an app shows in a title, held as an app holds it.
+@Observable @MainActor private final class CountModel {
+  var count = 0
+}
+
+/// The pages of a stack that appeared and disappeared, in their order.
+@MainActor private final class PageLog {
+  var appeared: [String] = []
+  var disappeared: [String] = []
+}
+
+/// The path of a stack given a binding and whether its page for an `Item` declares a destination for `Other`, as an
+/// app holds them.
+@Observable @MainActor private final class ConditionalModel {
+  var path = NavigationPath()
+  var declares = true
+}
+
+/// The root of a stack whose page for an `Item` declares a destination for `Other` while `model.declares`, with a
+/// link to that type and one to a deeper page of `Item`.
+private struct ConditionalRoot: View {
+  var model: ConditionalModel
+
+  var body: some View {
+    NavigationStack(path: Bindable(model).path) {
+      VStack(alignment: .leading, spacing: 4) {
+        NavigationLink("Open A", value: Item(name: "A"))
+        NavigationLink("Root other", value: Other(id: 9))
+      }
+      .navigationDestination(for: Item.self) { item in
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Page \(item.name)")
+          NavigationLink("Open other", value: Other(id: 1))
+          if model.declares {
+            EmptyView().navigationDestination(for: Other.self) { other in
+              Text("Other page \(other.id)")
+            }
+          }
+          NavigationLink("Deeper", value: Item(name: "A2"))
+        }
+      }
+    }
+  }
+}
+
+/// The root of a stack whose subtitle comes and goes with `model.loading`, as a view's body reads the model.
+private struct LoadingRoot: View {
+  var model: LoadingModel
+
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 4) {
+        NavigationLink("Open", value: Item(name: "A"))
+        if model.loading {
+          EmptyView().navigationSubtitle("Loading...")
+        }
+      }
+      .navigationTitle("Home")
+      .navigationDestination(for: Item.self) { item in Text("Detail \(item.name)") }
+    }
+  }
+}
+
+/// A view setting the title of its page from `model.count`, around an inner view that sets its own.
+private struct TitledOuter: View {
+  var model: CountModel
+
+  var body: some View {
+    TitledInner().navigationTitle("Outer \(model.count)")
+  }
+}
+
+/// An inner view that sets the title of its page and compares equal to any other of its kind, so a rebuild of the
+/// view around it passes it over.
+private struct TitledInner: View, Equatable {
+  var body: some View {
+    Text("Inner").navigationTitle("Inner")
+  }
+
+  nonisolated static func == (lhs: TitledInner, rhs: TitledInner) -> Bool { true }
+}
+
+/// A page of a folder: its name with a count of its own state, a button counting, and a link to a folder under it.
+private struct FolderPage: View {
+  var folder: String
+  var log: PageLog
+  @State private var count = 0
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Folder \(folder) count \(count)")
+      Button("Increment \(folder)") { count += 1 }
+      NavigationLink("Open \(folder)/sub", value: Item(name: folder + "/sub"))
+    }
+    .onAppear { log.appeared.append(folder) }
+    .onDisappear { log.disappeared.append(folder) }
+  }
 }
 
 /// The window the stacks of the tests are laid out in. Text is measured by `ViewGraph()`'s own
@@ -192,6 +326,55 @@ struct NavigationStackTests {
     // The link is a button of the Sequoia theme.
     #expect(link.info.role == .button)
     #expect(link.info.actions == [.press, .focus])
+  }
+
+  @Test func `a stack whose root is an EmptyView lays out no page and draws no bar`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(NavigationStack { EmptyView() })
+    let ops = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // The bar's content alone is under the window: no page node, no back button and no fill.
+    #expect(tree.children.count == 1)
+    #expect(tree.children[0].info.role == .staticText)
+    #expect(fills(of: theme.colors.windowBackground, in: ops).isEmpty)
+    #expect(!hasNode("Back", in: tree))
+  }
+
+  @Test func `a stack whose root is a false condition lays out no page`() throws {
+    let show = false
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        if show { Text("Shown") }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    #expect(!hasNode("Shown", in: tree))
+    #expect(tree.children.count == 1)
+  }
+
+  @Test func `a stack whose root holds two views lays both out in its page`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        Text("First")
+        Text("Second")
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // Each view is laid out in the page at the stack's top-leading corner, as the surface lays a root of several
+    // views out: neither is left with no frame.
+    let first = try requireNode("First", tree: tree).info.bounds
+    let second = try requireNode("Second", tree: tree).info.bounds
+    #expect(first.width > 0)
+    #expect(first.height > 0)
+    #expect(second.width > 0)
+    #expect(second.height > 0)
+    #expect(Point(x: first.x, y: first.y) == Point(x: 0, y: 0))
+    #expect(Point(x: second.x, y: second.y) == Point(x: 0, y: 0))
   }
 
   @Test
@@ -300,6 +483,30 @@ struct NavigationStackTests {
     let poppedTree = try #require(graph.accessibilityTree(for: surface))
     #expect(!hasNode("Detail A", in: poppedTree))
     #expect(hasNode("Open A", in: poppedTree))
+  }
+
+  @Test func `pressing the back button twice before the next frame pops once`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open A", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in Text("Detail \(item.name)") }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open A", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+    let back = try requireNode("Back", tree: graph.accessibilityTree(for: surface))
+
+    // The back button is still in the tree until the next frame: a second press on it finds nothing to pop, and
+    // the process goes on.
+    click(graph, surface: surface, back, timestamp: 1)
+    click(graph, surface: surface, back, timestamp: 2)
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Open A", in: tree))
+    #expect(!hasNode("Back", in: tree))
   }
 
   @Test
@@ -424,12 +631,14 @@ struct NavigationStackTests {
     _ = graph.render(surface: inside, in: stackSize)
     #expect(!hasNode("Back", in: graph.accessibilityTree(for: inside)))
 
-    // A link with a nil value is disabled: no action, and a press on it reaches no handler.
+    // A link with a nil value is disabled: no action, and a press and a release on it reach no handler.
     #expect(nilItem.info.actions.isEmpty)
-    let pressActions = graph.sendPointerEvent(
-      surface: inside,
-      .down(button: .primary, position: center(of: nilItem.info.bounds), timestamp: 1))
-    #expect(clickedActions(in: pressActions).isEmpty)
+    let point = center(of: nilItem.info.bounds)
+    _ = graph.sendPointerEvent(
+      surface: inside, .down(button: .primary, position: point, timestamp: 1))
+    let releaseActions = graph.sendPointerEvent(
+      surface: inside, .up(button: .primary, position: point, timestamp: 1.1))
+    #expect(clickedActions(in: releaseActions).isEmpty)
     #expect(model.path.isEmpty)
 
     // Outside any stack a link pushes nothing, and the process goes on.
@@ -448,6 +657,39 @@ struct NavigationStackTests {
     #expect(!hasNode("Back", in: graph.accessibilityTree(for: outside)))
     // The title set outside any stack draws no bar either.
     #expect(fills(of: theme.colors.windowBackground, in: graph.drawOps(for: outside)).isEmpty)
+  }
+
+  @Test func `a disabled link takes no press, no focus and no action`() throws {
+    let model = PathModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack(path: Bindable(model).path) {
+        VStack(alignment: .leading, spacing: 4) {
+          NavigationLink("Own disabled", value: Item(name: "A")).disabled(true)
+          VStack(alignment: .leading, spacing: 4) {
+            NavigationLink("Inside disabled", value: Item(name: "B"))
+          }
+          .disabled(true)
+          NavigationLink("Enabled", value: Item(name: "C"))
+        }
+        .navigationDestination(for: Item.self) { item in Text("Detail \(item.name)") }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // A link disabled by its own modifier or by one around it is no button to assistive technology, and a press
+    // and a release on it reach no handler.
+    for label in ["Own disabled", "Inside disabled"] {
+      let node = try requireNode(label, tree: tree)
+      #expect(node.info.actions.isEmpty, "\(label) offers no action")
+      click(graph, surface: surface, node, timestamp: 1)
+    }
+    #expect(model.path.isEmpty)
+
+    // Tab passes the disabled links over: Space on the focused view is the enabled link's push.
+    #expect(graph.sendKey(surface: surface, .tab))
+    #expect(graph.sendKey(surface: surface, .space))
+    #expect(model.path == NavigationPath([Item(name: "C")]))
   }
 
   @Test
@@ -516,6 +758,7 @@ struct NavigationStackTests {
       graph, surface: surface,
       try requireNode("Root other", tree: graph.accessibilityTree(for: surface)),
       timestamp: 6)
+    _ = graph.render(surface: surface, in: stackSize)
     let afterOtherTree = try #require(graph.accessibilityTree(for: surface))
     #expect(!hasNode("Other 1", in: afterOtherTree))
     #expect(!hasNode("Back", in: afterOtherTree))
@@ -581,7 +824,190 @@ struct NavigationStackTests {
     #expect(hasNode("Root text", in: rootTree))
   }
 
+  @Test func `chained destinations show the page of the top entry alone`() throws {
+    let model = PathModel()
+    model.path.append(Item(name: "first"))
+    model.path.append(Other(id: 2))
+    model.path.append(Item(name: "top"))
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack(path: Bindable(model).path) {
+        VStack(alignment: .leading, spacing: 4) {
+          NavigationLink("Open", value: Item(name: "x"))
+          Text("Root text")
+        }
+        .navigationDestination(for: Item.self) { item in Text("Page A \(item.name)") }
+        .navigationDestination(for: Other.self) { other in Text("Page B \(other.id)") }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+
+    // The destinations chained on the root each answer their own type: the page shown is the top entry's, not
+    // the one of the type declared last, and nothing of the root stays beside it.
+    #expect(hasNode("Page A top", in: tree))
+    #expect(!hasNode("Page B 2", in: tree))
+    #expect(!hasNode("Root text", in: tree))
+    #expect(hasNode("Back", in: tree))
+  }
+
+  @Test
+  func `a value pushed from inside the page of another type resolves its chained destination`()
+    throws
+  {
+    let model = PathModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack(path: Bindable(model).path) {
+        VStack(alignment: .leading, spacing: 4) {
+          NavigationLink("Open B", value: Other(id: 1))
+          NavigationLink("Open A", value: Item(name: "x"))
+        }
+        .navigationDestination(for: Item.self) { item in
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Page A \(item.name)")
+            NavigationLink("Open B again", value: Other(id: 9))
+          }
+        }
+        .navigationDestination(for: Other.self) { other in
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Page B \(other.id)")
+            NavigationLink("Open A from B", value: Item(name: "from B"))
+          }
+        }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open B", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Page B 1", in: graph.accessibilityTree(for: surface)))
+
+    // The destination for Item, chained beside the one for Other that shows this page, still answers a link
+    // inside the page.
+    click(
+      graph, surface: surface,
+      try requireNode("Open A from B", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    #expect(model.path.count == 2)
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Page A from B", in: tree))
+    #expect(!hasNode("Page B 1", in: tree))
+  }
+
+  @Test func `a pushed destination replaces the page it was pushed from, alone`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Sidebar")
+          NavigationLink("Open", value: Item(name: "x"))
+        }
+        .navigationDestination(for: Item.self) { item in
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Page \(item.name)")
+            NavigationLink("Deeper", value: Item(name: "y"))
+          }
+        }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+
+    // The destination takes the page's place whole: nothing of the root stays beside it.
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+    let pushedTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Page x", in: pushedTree))
+    #expect(!hasNode("Sidebar", in: pushedTree))
+    #expect(!hasNode("Open", in: pushedTree))
+
+    // As it does again one level deeper.
+    click(
+      graph, surface: surface,
+      try requireNode("Deeper", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    _ = graph.render(surface: surface, in: stackSize)
+    let deeperTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Page y", in: deeperTree))
+    #expect(!hasNode("Page x", in: deeperTree))
+    #expect(!hasNode("Sidebar", in: deeperTree))
+  }
+
+  @Test
+  func
+    `pushing a value of the same type mounts the page anew, with fresh state and its own appear and disappear`()
+    throws
+  {
+    let log = PageLog()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open A", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            FolderPage(folder: item.name, log: log)
+          }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open A", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Increment A", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Folder A count 1", in: graph.accessibilityTree(for: surface)))
+
+    // A/sub pushed from inside A: the page of A disappears with its state, and the page of A/sub starts afresh.
+    click(
+      graph, surface: surface,
+      try requireNode("Open A/sub", tree: graph.accessibilityTree(for: surface)), timestamp: 2)
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Folder A/sub count 0", in: tree))
+    #expect(!hasNode("Folder A count 1", in: tree))
+    #expect(log.appeared == ["A", "A/sub"])
+    #expect(log.disappeared == ["A"])
+  }
+
   // MARK: Bar
+
+  @Test func `a destination gone from a page shown again no longer answers`() throws {
+    let model = ConditionalModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(ConditionalRoot(model: model))
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open A", tree: graph.accessibilityTree(for: surface)))
+    _ = graph.render(surface: surface, in: stackSize)
+
+    // The page declares the destination: its link pushes.
+    click(
+      graph, surface: surface,
+      try requireNode("Open other", tree: graph.accessibilityTree(for: surface)), timestamp: 1)
+    #expect(model.path.count == 2)
+    click(
+      graph, surface: surface, try requireNode("Back", tree: graph.accessibilityTree(for: surface)),
+      timestamp: 2)
+    _ = graph.render(surface: surface, in: stackSize)
+
+    // A deeper page is pushed over it, the declaration leaves the model, and the page is shown again: the
+    // declaration it had is gone with its view, and the link pushes nothing.
+    click(
+      graph, surface: surface,
+      try requireNode("Deeper", tree: graph.accessibilityTree(for: surface)), timestamp: 3)
+    _ = graph.render(surface: surface, in: stackSize)
+    model.declares = false
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface, try requireNode("Back", tree: graph.accessibilityTree(for: surface)),
+      timestamp: 4)
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open other", tree: graph.accessibilityTree(for: surface)), timestamp: 5)
+    #expect(model.path.count == 1)
+  }
 
   @Test
   func `the bar shows the title and subtitle of the page, and is drawn for a title at depth 0`()
@@ -672,6 +1098,149 @@ struct NavigationStackTests {
     #expect(hasNode("Back", in: pushedBareTree))
     #expect(hasNode("Detail A", in: pushedBareTree))
     #expect(texts(in: pushedBareOps).map(\.text) == ["Back", "Detail A"])
+  }
+
+  @Test func `a subtitle removed from the page leaves the bar at once`() throws {
+    let model = LoadingModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(LoadingRoot(model: model))
+    let loadingOps = graph.render(surface: surface, in: stackSize)
+    let loadingTree = try #require(graph.accessibilityTree(for: surface))
+
+    // While the page sets its subtitle, the bar shows it under the title.
+    #expect(drawnText("Home", in: loadingOps) != nil)
+    #expect(drawnText("Loading...", in: loadingOps) != nil)
+    #expect(try requireNode("Home", tree: loadingTree).info.value == "Loading...")
+
+    // The modifier gone from the page, the bar shows the title alone.
+    model.loading = false
+    let bareOps = graph.render(surface: surface, in: stackSize)
+    let bareTree = try #require(graph.accessibilityTree(for: surface))
+    #expect(drawnText("Home", in: bareOps) != nil)
+    #expect(drawnText("Loading...", in: bareOps) == nil)
+    #expect(try requireNode("Home", tree: bareTree).info.value == nil)
+  }
+
+  @Test func `the innermost title wins while an outer view rebuilds around an equal inner view`()
+    throws
+  {
+    let model = CountModel()
+    let graph = ViewGraph()
+    let surface = graph.addSurface(NavigationStack { TitledOuter(model: model) })
+    _ = graph.render(surface: surface, in: stackSize)
+    #expect(hasNode("Inner", in: graph.accessibilityTree(for: surface)))
+
+    // The outer view rebuilds for its model and sets its title again; the inner one, equal, is passed over, and
+    // its title stays the page's.
+    model.count = 1
+    _ = graph.render(surface: surface, in: stackSize)
+    let tree = try #require(graph.accessibilityTree(for: surface))
+    #expect(hasNode("Inner", in: tree))
+    #expect(!hasNode("Outer 1", in: tree))
+  }
+
+  @Test func `a narrow bar keeps its title past the back button and clips it to the bar`() throws {
+    let graph = ViewGraph()
+    // Narrower than the back button and a title together.
+    let narrow = Size(width: 40, height: 100)
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            Text("Detail \(item.name)").navigationTitle("Title A")
+          }
+      })
+    _ = graph.render(surface: surface, in: narrow)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: narrow)
+
+    // The title never starts left of the back button's end, and what the bar draws of it stays inside the bar: the
+    // bar's content saves the clip of the bar around its text.
+    let title = try #require(drawnText("Title A", in: ops))
+    #expect(title.at.x >= backRect.maxX)
+    let titleIndex = try #require(
+      ops.firstIndex {
+        guard case .text("Title A", _, _, _) = $0 else { return false }
+        return true
+      })
+    #expect(
+      Array(ops[(titleIndex - 2)..<titleIndex])
+        == [.save, .clip(Rect(x: 0, y: 0, width: 40, height: 38))])
+    #expect(ops[titleIndex + 1] == .restore)
+  }
+
+  @Test func `the bar centers the capitals of its title`() throws {
+    let graph = ViewGraph(textMeasurer: AscentTextMeasurer())
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            Text("Detail \(item.name)").navigationTitle("Title A")
+          }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: stackSize)
+
+    // A title of 13 pt: its capitals are 13 x 1490/2048 pt tall and its baseline 13 x 0.969 pt rounded below the
+    // top of its line. Their middle is the middle of the 38 pt bar, which the middle of the 17 pt line is not.
+    let capHeight = 13 * FixedWidthTextMeasurer.capHeightRatio
+    let baseline = (13 * AscentTextMeasurer.ascentRatio).rounded()
+    let title = try #require(drawnText("Title A", in: ops))
+    #expect(abs(title.at.y - ((38 + capHeight) / 2 - baseline)) < 1e-9)
+  }
+
+  @Test func `the bar centers the capitals of a wrapped title on its first line`() throws {
+    let measurer = AscentTextMeasurer()
+    let graph = ViewGraph(textMeasurer: measurer)
+    // Past the back button (66.2 pt) and the trailing inset, 21.8 pt are left for the title: "Title A" at 13 pt wraps
+    // onto four lines of two, two, one and one character, 15.6 pt at the widest and 68 pt tall, more than the bar.
+    let narrow = Size(width: 100, height: 100)
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in
+            Text("Detail \(item.name)").navigationTitle("Title A")
+          }
+      })
+    _ = graph.render(surface: surface, in: narrow)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: narrow)
+
+    // The block starts at the bar's top, as it is taller than the bar, and its first line's capitals at the middle of
+    // that line, not of the block: the title is drawn wrapped at 21.8 pt, from 12 pt inside the trailing edge.
+    let style = TextStyle(families: [], size: 13, weight: .bold, color: Color.primary)
+    let line = measurer.measureMetrics("Title A", style: style, proposedWidth: nil)
+    let title = try #require(drawnText("Title A", in: ops))
+    #expect(abs(title.at.y - ((line.size.height + line.capHeight) / 2 - line.firstBaseline)) < 1e-9)
+    #expect(abs(title.width - 21.8) < 1e-9)
+    #expect(abs(title.at.x - (100 - 12 - 15.6)) < 1e-9)
+  }
+
+  @Test func `the back button draws the shared left chevron`() throws {
+    let graph = ViewGraph()
+    let surface = graph.addSurface(
+      NavigationStack {
+        NavigationLink("Open", value: Item(name: "A"))
+          .navigationDestination(for: Item.self) { item in Text("Detail \(item.name)") }
+      })
+    _ = graph.render(surface: surface, in: stackSize)
+    click(
+      graph, surface: surface,
+      try requireNode("Open", tree: graph.accessibilityTree(for: surface)))
+    let ops = graph.render(surface: surface, in: stackSize)
+
+    // The chevron of the theme's glyphs, 12 pt in and 13 pt down, 7 x 12 pt, each leg 2 pt wide.
+    let chevron = SequoiaGlyphs.chevron(
+      in: Rect(x: 12, y: 13, width: 7, height: 12), direction: .left,
+      color: theme.colors.accent, thickness: 2)
+    #expect(contains(chevron, in: ops))
   }
 
   @Test func `the back button highlights on hover and presses on press`() throws {
@@ -824,5 +1393,47 @@ struct NavigationStackTests {
     let fillingOps = graph.drawOps(for: filling)
     #expect(fills(of: .red, in: fillingOps) == [Rect(x: 0, y: 0, width: 200, height: 180)])
     #expect(fills(of: .blue, in: fillingOps) == [Rect(x: 0, y: 180, width: 200, height: 20)])
+  }
+
+  @Test func `safeAreaInset lays out a content of several views, and an inset that is nothing`()
+    throws
+  {
+    let graph = ViewGraph()
+    let size = Size(width: 200, height: 200)
+    let show = false
+
+    // A content of two views is one content: each view is laid out, and the inset under the two, 4 pt below, as wide
+    // as the layout, which is as wide as the wider of the two.
+    let grouped = graph.addSurface(
+      Group {
+        Text("A")
+        Text("B")
+      }
+      .safeAreaInset(edge: .bottom, spacing: 4) { Text("Bar") })
+    _ = graph.render(surface: grouped, in: size)
+    let groupedTree = try #require(graph.accessibilityTree(for: grouped))
+    for label in ["A", "B", "Bar"] {
+      let bounds = try requireNode(label, tree: groupedTree).info.bounds
+      #expect(bounds.width > 0, "\(label) is laid out")
+      #expect(bounds.height > 0, "\(label) is laid out")
+    }
+    let content = try requireNode("A", tree: groupedTree).info.bounds
+    let bar = try requireNode("Bar", tree: groupedTree).info.bounds
+    #expect(content.size == Size(width: 7.8, height: 17))
+    #expect(bar.size == Size(width: 23.4, height: 17))
+    #expect(bar.y == content.maxY + 4)
+    #expect(bar.x == content.x)
+
+    // An inset of a false condition is no inset: the content is laid out as the view itself, and no node of an
+    // inset is in the tree.
+    let bare = graph.addSurface(
+      Text("Content").safeAreaInset(edge: .bottom, spacing: 4) {
+        if show { Text("Inset") }
+      })
+    _ = graph.render(surface: bare, in: size)
+    let bareTree = try #require(graph.accessibilityTree(for: bare))
+    #expect(!hasNode("Inset", in: bareTree))
+    #expect(
+      try requireNode("Content", tree: bareTree).info.bounds.size == Size(width: 54.6, height: 17))
   }
 }

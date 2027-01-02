@@ -9,7 +9,10 @@ import Testing
 private let black = PortableSwiftUI.Color(red: 0, green: 0, blue: 0)
 
 /// P0-5.
+// Serialized: each test makes its own `OffscreenRenderer`, and many `lavapipe` devices and LLVM JIT contexts at
+// once exhaust the memory of `windows-2022`.
 @MainActor
+@Suite(.serialized)
 struct FontTests {
   private func frame(
     _ text: String, _ families: [String], weight: PortableSwiftUI.FontWeight = .regular
